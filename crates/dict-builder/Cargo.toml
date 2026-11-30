@@ -1,0 +1,8 @@
+[package]
+name = "dict-builder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+migala-core.workspace = true

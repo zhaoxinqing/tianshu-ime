@@ -1,0 +1,28 @@
+{
+  "schemeId": "migala3",
+  "displayName": "米旮旯3",
+  "version": 1,
+  "zeroInitialKey": "2",
+  "initials": {
+    "2": ["b", "c"],
+    "3": ["d", "f", "ch"],
+    "4": ["g", "h", "r"],
+    "5": ["j", "k", "l"],
+    "6": ["m", "n"],
+    "7": ["p", "q", "s"],
+    "8": ["t", "zh", "sh"],
+    "9": ["w", "x", "y", "z"]
+  },
+  "finals": {
+    "1": ["ong", "ou", "ing"],
+    "2": ["a", "iang", "ai"],
+    "3": ["e", "ve", "ue", "er", "en"],
+    "4": ["i", "ia", "uang", "ie"],
+    "5": ["ang", "an"],
+    "6": ["o", "in", "uo", "iong", "ui"],
+    "7": ["ao", "uan"],
+    "8": ["un", "iu", "eng"],
+    "9": ["ian", "ua", "uai", "iao"],
+    "0": ["u", "v", "ei"]
+  }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "migala-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+crc32fast = "1"
+memmap2 = "0.9"
+rusqlite = { version = "0.33", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
