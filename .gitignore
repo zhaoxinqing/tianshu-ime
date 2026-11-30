@@ -1,0 +1,33 @@
+# Rust / Cargo
+/target/
+**/target/
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+.cxx/
+**/.cxx/
+captures/
+.externalNativeBuild/
+.idea/
+*.iml
+
+# iOS / Xcode
+DerivedData/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+build/
+
+# OS & Temp
+.DS_Store
+*.swp
+*.tmp
+
+# Large runtime / user imported models (never commit user models)
+*.onnx
+!shared-assets/**
