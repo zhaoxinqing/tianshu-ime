@@ -3,6 +3,7 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
@@ -121,23 +122,29 @@ abstract class VerifyVariantNetworkPermissions : DefaultTask() {
     @TaskAction
     fun verify() {
         val file = manifest.get().asFile
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        }
-        val document = factory.newDocumentBuilder().parse(file)
-        val names = setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
-        for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
-            val permissions = document.getElementsByTagName(tag)
-            for (index in 0 until permissions.length) {
-                val permission = permissions.item(index).attributes
-                    .getNamedItemNS("http://schemas.android.com/apk/res/android", "name")?.nodeValue
-                check(permission !in names) { "$permission in merged manifest $file" }
-            }
-        }
+        verifyManifest(file)
         val output = verified.get().asFile
         output.parentFile.mkdirs()
         file.copyTo(output, overwrite = true)
+    }
+
+    companion object {
+        fun verifyManifest(file: File) {
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            }
+            val document = factory.newDocumentBuilder().parse(file)
+            val names = setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
+            for (tag in listOf("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m")) {
+                val permissions = document.getElementsByTagName(tag)
+                for (index in 0 until permissions.length) {
+                    val permission = permissions.item(index).attributes
+                        .getNamedItemNS("http://schemas.android.com/apk/res/android", "name")?.nodeValue
+                    if (permission in names) throw GradleException("$permission in <$tag> in merged manifest $file")
+                }
+            }
+        }
     }
 }
 
@@ -145,6 +152,30 @@ val verifiedVariants = mutableListOf<String>()
 val verifyZeroNetworkPermissions by tasks.registering {
     group = "verification"
     doLast { check(verifiedVariants.isNotEmpty()) { "No merged manifests to verify" } }
+}
+
+val testNetworkPermissionGuard by tasks.registering {
+    group = "verification"
+    doLast {
+        val fixture = temporaryDir.resolve("AndroidManifest.xml")
+        val networkNames = listOf("INTERNET", "ACCESS_NETWORK_STATE")
+        for (tag in listOf("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m")) {
+            for (name in networkNames + "RECORD_AUDIO") {
+                fixture.writeText("""<manifest xmlns:a="http://schemas.android.com/apk/res/android">
+                    <$tag a:name="android.permission.$name" />
+                    </manifest>""".trimIndent())
+                var rejected = false
+                try {
+                    VerifyVariantNetworkPermissions.verifyManifest(fixture)
+                } catch (error: GradleException) {
+                    check(error.message.orEmpty().contains("android.permission.$name in <$tag>"))
+                    rejected = true
+                }
+                check(rejected == (name in networkNames)) { "Unexpected guard result for <$tag> and $name" }
+            }
+        }
+        logger.lifecycle("Manifest guard passed 9 permission/tag fixtures")
+    }
 }
 
 val workspace = rootProject.layout.projectDirectory.dir("../..")
@@ -174,4 +205,21 @@ androidComponents.onVariants { variant ->
     tasks.matching { it.name == "assemble$suffix" }.configureEach { dependsOn(verify) }
 }
 
-tasks.named("check") { dependsOn(verifyZeroNetworkPermissions) }
+tasks.named("check") { dependsOn(verifyZeroNetworkPermissions, testNetworkPermissionGuard) }
+
+val hostJni = layout.buildDirectory.dir("host-jni")
+val buildHostJni by tasks.registering(Exec::class) {
+    inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"))
+    outputs.dir(hostJni)
+    workingDir(workspace.asFile)
+    val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+    commandLine(if (cargo.isFile) cargo.absolutePath else "cargo", "build", "--locked", "-p", "migala-ffi")
+    environment("CARGO_TARGET_DIR", hostJni.get().asFile)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostJni)
+    val nativeDir = hostJni.get().dir("debug")
+    inputs.file(nativeDir.file(System.mapLibraryName("migala_ffi")))
+    systemProperty("java.library.path", nativeDir.asFile.absolutePath)
+}

@@ -111,6 +111,24 @@ class KeyboardViewTest {
         assertFalse(withHints.sameAs(withoutHints))
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun privateEnglishKeyKeepsHighlightWithoutDrawingCharacterPreview() {
+        val view = keyboard(Panels.English)
+        val settings = KeyboardSettings(haptics = false)
+        view.render(KeyboardUiState(settings = settings, allowChinese = false, privateInput = true))
+        val key = view.bounds("a")
+        val idle = render(view)
+        view.touch(MotionEvent.ACTION_DOWN, key.finger(0))
+        val privatePress = render(view)
+        assertFalse(idle.sameAs(privatePress))
+        val x = key.centerX().toInt()
+        val y = (key.top - 10 * view.resources.displayMetrics.density).toInt()
+        assertEquals(idle.getPixel(x, y), privatePress.getPixel(x, y))
+        view.render(KeyboardUiState(settings = settings, allowChinese = false))
+        assertTrue(privatePress.getPixel(x, y) != render(view).getPixel(x, y))
+    }
+
     @Test fun candidatesRetainIndexAndPinyinChoiceAndExpandToGrid() {
         val view = keyboard()
         val candidates = (0 until 50).map {

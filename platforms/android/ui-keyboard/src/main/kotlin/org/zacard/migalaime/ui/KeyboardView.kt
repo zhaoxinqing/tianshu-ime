@@ -128,7 +128,7 @@ internal class KeyboardView(
         }
         for (key in keys) drawKey(canvas, key)
         val active = press
-        if (panel == Panels.English && active != null && !active.dragged && !active.consumed && isLetter(active.key)) {
+        if (!state.privateInput && panel == Panels.English && active != null && !active.dragged && !active.consumed && isLetter(active.key)) {
             val center = active.key.bounds.centerX()
             val size = 40 * dp
             val left = (center - size / 2).coerceIn(0f, (width - size).coerceAtLeast(0f))

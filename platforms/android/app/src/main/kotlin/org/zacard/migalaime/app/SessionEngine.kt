@@ -16,7 +16,10 @@ internal data class EngineSnapshot(
     val composition: Composition = Composition(),
     val committed: String? = null,
     val action: String = "NoOp",
+    val learning: ConfirmedPhrase? = null,
 )
+
+internal data class ConfirmedPhrase(val text: String, val reading: String)
 
 internal interface SessionEngine : Closeable {
     fun key(digit: Int)
@@ -24,17 +27,19 @@ internal interface SessionEngine : Closeable {
     fun clear()
     fun lock(choice: PinyinChoice)
     fun select(index: Int)
+    fun learn(phrase: ConfirmedPhrase)
     fun pin(candidate: Candidate)
     fun block(candidate: Candidate)
     fun snapshot(): EngineSnapshot
 }
 
 internal class NativeSessionEngine(private val native: MigalaNative) : SessionEngine {
-    override fun key(digit: Int) = native.key('0'.code + digit)
+    override fun key(digit: Int) = native.keyDeferred('0'.code + digit)
     override fun backspace() = native.backspace()
     override fun clear() = native.clear()
     override fun lock(choice: PinyinChoice) = native.lockSyllable(choice.slot, choice.spelling)
-    override fun select(index: Int) = native.selectCandidate(index)
+    override fun select(index: Int) = native.selectCandidateDeferred(index)
+    override fun learn(phrase: ConfirmedPhrase) = native.learnCommittedPhrase(phrase.text, phrase.reading)
     override fun pin(candidate: Candidate) = native.pin(candidate.text, candidate.pinyin, !candidate.pinned)
     override fun block(candidate: Candidate) = native.block(candidate.text, candidate.pinyin, true)
     override fun snapshot() = parseSnapshot(native.snapshotJson())
@@ -88,6 +93,8 @@ internal class NativeSessionEngine(private val native: MigalaNative) : SessionEn
                 ),
                 committed = if (snapshot.isNull("committed_text")) null else snapshot.getString("committed_text"),
                 action = snapshot.getString("action"),
+                learning = if (snapshot.isNull("deferred_reading")) null
+                else ConfirmedPhrase(snapshot.getString("completed_phrase"), snapshot.getString("deferred_reading")),
             )
         }
     }

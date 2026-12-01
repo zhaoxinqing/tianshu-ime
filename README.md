@@ -23,7 +23,30 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 cd platforms/android
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-./gradlew :app:assembleDebug :app:check testDebugUnitTest
+./gradlew :app:assembleDebug
 ```
 
 APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，从宿主页打开系统输入法设置，启用并选择米旮旯输入法，然后用测试沙盒体验文本、数字和密码输入。
+
+### Android 测试与离线复现
+
+在 `platforms/android` 运行 `./gradlew :app:check testDebugUnitTest`。`check` 运行应用 Debug/Release 单测、Lint 和合并清单权限检查，根项目的 `testDebugUnitTest` 也运行键盘模块的 Debug 单测。应用测试通过宿主 Cargo 编译的 JNI 库访问临时 SQLite，APK 构建使用 NDK 交叉编译的 Android 库。Robolectric 使用宿主 JVM，安装、系统输入法切换和设备 ABI 装载需在 Android 上核验。
+
+联网环境使用默认仓库执行一次构建和测试，可缓存 Gradle Wrapper 8.9、Gradle 依赖、Cargo crate 及各目标的标准库。Robolectric 4.14.1 还需要以下 Maven 工件，SDK JAR 由测试 JVM 解析，单独使用 Gradle `--offline` 无法禁用这一路下载。
+
+| 工件 | 离线放置方式 |
+| --- | --- |
+| `org.robolectric:nativeruntime-dist-compat:1.0.16` | 可沿用 Gradle 的 Maven Central 缓存。也可将 JAR 和 POM 放进自选本地 Maven 仓库，保持 `org/robolectric/nativeruntime-dist-compat/1.0.16/` 目录结构。 |
+| `org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` | 将原名 JAR 放入自选的 Robolectric SDK 目录，供 API 34 测试使用。 |
+| `org.robolectric:android-all-instrumented:15-robolectric-12650502-i7` | 将原名 JAR 放入同一目录，供 compileSdk 35 的资源加载使用。 |
+
+从可信 Maven 仓库预取缺失的工件并核对发布校验值。指定本机目录后运行下列命令。已在 Gradle 的 Maven Central 缓存中解析过 `nativeruntime-dist-compat` 时，可以省略 `migala.robolectric.mavenRepo`。这两个参数仅用于本项目，测试不需要全局 Gradle 初始化脚本。
+
+```sh
+CARGO_NET_OFFLINE=true ./gradlew --offline \
+  -Pmigala.robolectric.mavenRepo="$MIGALA_LOCAL_MAVEN" \
+  -Pmigala.robolectric.sdkDir="$MIGALA_ROBOLECTRIC_SDKS" \
+  :app:assembleDebug :app:check testDebugUnitTest
+```
+
+仅离线打包时，使用 `CARGO_NET_OFFLINE=true ./gradlew --offline :app:assembleDebug`，需已有标准 Gradle 和 Cargo 构建缓存。

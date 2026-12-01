@@ -41,6 +41,7 @@ data class KeyboardUiState(
     val settings: KeyboardSettings = KeyboardSettings(),
     val enterLabel: String = "↵",
     val allowChinese: Boolean = true,
+    val privateInput: Boolean = false,
 )
 
 sealed interface KeyboardAction {

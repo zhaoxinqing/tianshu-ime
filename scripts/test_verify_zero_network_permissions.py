@@ -13,6 +13,7 @@ MANIFEST = ('<manifest xmlns:a="http://schemas.android.com/apk/res/android" '
 REMOVE = '<uses-permission a:name="android.permission.INTERNET" t:node="remove" />'
 DECLARE = '<uses-permission a:name="android.permission.INTERNET" />'
 SDK23 = '<uses-permission-sdk-23 a:name="android.permission.ACCESS_NETWORK_STATE" />'
+SDK_M = SDK23.replace('sdk-23', 'sdk-m')
 
 
 class ManifestGuard(unittest.TestCase):
@@ -35,6 +36,20 @@ class ManifestGuard(unittest.TestCase):
     def test_merged_rejects_even_removal(self):
         self.assertNotEqual(self.run_guard(REMOVE, '--merged').returncode, 0)
         self.assertEqual(self.run_guard('', '--merged').returncode, 0)
+
+    def test_legacy_android_alias_for_both_network_permissions(self):
+        for name in ('ACCESS_NETWORK_STATE', 'INTERNET'):
+            with self.subTest(name=name):
+                declaration = SDK_M.replace('ACCESS_NETWORK_STATE', name)
+                removal = declaration.replace('/>', 't:node="remove" />')
+                self.assertNotEqual(self.run_guard(declaration).returncode, 0)
+                self.assertEqual(self.run_guard(removal).returncode, 0)
+                self.assertNotEqual(self.run_guard(removal, '--merged').returncode, 0)
+
+    def test_allows_non_network_permissions_with_each_tag(self):
+        for content in (DECLARE, SDK23, SDK_M):
+            declaration = content.replace('INTERNET', 'RECORD_AUDIO').replace('ACCESS_NETWORK_STATE', 'RECORD_AUDIO')
+            self.assertEqual(self.run_guard(declaration, '--merged').returncode, 0)
 
     def test_no_manifests_fails(self):
         self.assertNotEqual(self.run_guard(None).returncode, 0)

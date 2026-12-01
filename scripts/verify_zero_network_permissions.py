@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 ANDROID_NAME = '{http://schemas.android.com/apk/res/android}name'
 TOOLS_NODE = '{http://schemas.android.com/tools}node'
 NETWORK = {'android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'}
-PERMISSION_TAGS = {'uses-permission', 'uses-permission-sdk-23'}
+PERMISSION_TAGS = {'uses-permission', 'uses-permission-sdk-23', 'uses-permission-sdk-m'}
 
 
 def verify(path, merged):

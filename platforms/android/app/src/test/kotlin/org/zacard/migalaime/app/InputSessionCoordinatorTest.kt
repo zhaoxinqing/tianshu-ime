@@ -24,10 +24,17 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class InputSessionCoordinatorTest {
     @Test fun passwordTypingBypassesEnginePreeditLearningAndVoice() {
-        for (inputType in listOf(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)) {
+        val text = InputType.TYPE_CLASS_TEXT
+        val privateEditors = listOf(
+            (text or InputType.TYPE_TEXT_VARIATION_PASSWORD) to 0,
+            (text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) to 0,
+            (text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) to 0,
+            (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD) to 0,
+            text to EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+        )
+        for ((inputType, options) in privateEditors) {
             val fixture = Fixture()
-            fixture.start(inputType)
+            fixture.start(inputType, options)
             fixture.coordinator.accept(KeyboardAction.Switch(Panels.Chinese))
             fixture.coordinator.accept(KeyboardAction.Return)
             fixture.coordinator.accept(KeyboardAction.Digit(8))
@@ -42,6 +49,7 @@ class InputSessionCoordinatorTest {
             assertEquals(0, fixture.opens)
             assertEquals(0, fixture.voiceCalls)
             assertFalse(fixture.state.allowChinese)
+            assertTrue(fixture.state.privateInput)
             assertEquals(1, fixture.panels.size)
         }
     }
@@ -149,10 +157,10 @@ class InputSessionCoordinatorTest {
         val coordinator = InputSessionCoordinator({ opens++; engine }, worker, { ui.addLast(it) },
             { panel, next -> panels += panel; state = next }, { voiceCalls++ }, { error("Unexpected engine error") })
 
-        fun start(type: Int = InputType.TYPE_CLASS_TEXT) {
+        fun start(type: Int = InputType.TYPE_CLASS_TEXT, options: Int = 0) {
             val next = RecordingInput()
             input = next
-            val info = EditorInfo().apply { inputType = type; imeOptions = EditorInfo.IME_ACTION_SEARCH }
+            val info = EditorInfo().apply { inputType = type; imeOptions = EditorInfo.IME_ACTION_SEARCH or options }
             coordinator.start(EditorActionBridge({ next }, EditorRoute.from(info), 0, 0))
         }
 
@@ -177,6 +185,7 @@ class InputSessionCoordinatorTest {
             else EngineSnapshot(committed = current.composition.candidates[index].text)
         }
         override fun snapshot() = current
+        override fun learn(phrase: ConfirmedPhrase) = Unit
         override fun backspace() = clear()
         override fun clear() { current = EngineSnapshot() }
         override fun lock(choice: PinyinChoice) = Unit
@@ -185,21 +194,22 @@ class InputSessionCoordinatorTest {
         override fun close() { closes++ }
     }
 
-    private class ManualExecutor : AbstractExecutorService() {
-        private val queue = ArrayDeque<Runnable>()
-        private var closed = false
-        override fun execute(command: Runnable) { check(!closed); queue += command }
-        override fun shutdown() { closed = true }
-        override fun shutdownNow() = queue.toMutableList().also { queue.clear(); shutdown() }
-        override fun isShutdown() = closed
-        override fun isTerminated() = closed && queue.isEmpty()
-        override fun awaitTermination(timeout: Long, unit: TimeUnit) = isTerminated
-        fun drain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
-    }
-
     companion object {
         private val whole = Candidate("周末", "zhou mo", CandidateKind.WholeSentence, 2)
         private val prefix = Candidate("周", "zhou", CandidateKind.Character, 1)
         private val tail = Candidate("末", "mo", CandidateKind.Character, 1)
     }
+}
+
+internal class ManualExecutor : AbstractExecutorService() {
+    private val queue = ArrayDeque<Runnable>()
+    private var closed = false
+    val pending get() = queue.isNotEmpty()
+    override fun execute(command: Runnable) { check(!closed); queue += command }
+    override fun shutdown() { closed = true }
+    override fun shutdownNow() = queue.toMutableList().also { queue.clear(); shutdown() }
+    override fun isShutdown() = closed
+    override fun isTerminated() = closed && queue.isEmpty()
+    override fun awaitTermination(timeout: Long, unit: TimeUnit) = isTerminated
+    fun drain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
 }

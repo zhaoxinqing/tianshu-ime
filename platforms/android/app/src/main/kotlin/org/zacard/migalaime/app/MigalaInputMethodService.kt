@@ -59,30 +59,33 @@ class MigalaInputMethodService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        val connection = currentInputConnection
         val route = EditorRoute.from(info)
         stopVoice()
         engineErrorShown = false
         host?.resetPanel()
-        coordinator.start(EditorActionBridge({ connection }, route, info.initialSelStart, info.initialSelEnd))
+        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd))
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
+    }
+
+    override fun onStartInput(info: EditorInfo, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        stopVoice()
+        coordinator.finish()
     }
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        coordinator.updateSelection(newSelStart, newSelEnd, candidatesEnd)
+        coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         stopVoice()
         coordinator.finish()
-        super.onFinishInputView(finishingInput)
     }
 
     override fun onFinishInput() {
         stopVoice()
         coordinator.finish()
-        super.onFinishInput()
     }
 
     override fun onCurrentInputMethodSubtypeChanged(newSubtype: InputMethodSubtype) {

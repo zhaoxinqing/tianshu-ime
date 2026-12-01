@@ -99,6 +99,34 @@ class EditorActionBridgeTest {
         }
     }
 
+    @Test fun privateFieldsDelegateDeletionAndMovementWithoutReadingText() {
+        val text = InputType.TYPE_CLASS_TEXT
+        val types = listOf(
+            route(text or InputType.TYPE_TEXT_VARIATION_PASSWORD),
+            route(text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD),
+            route(text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD),
+            route(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD),
+            route(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING),
+        )
+        for (route in types) {
+            val input = RecordingInput("a😀b", 4).apply { rejectReads = true }
+            val bridge = EditorActionBridge({ input }, route, 4, 4)
+            bridge.moveCursorBy(-1)
+            bridge.backspace()
+            assertEquals("ab", input.value)
+            bridge.moveCursorBy(1)
+            assertEquals(2, input.start)
+            input.setSelection(0, 1)
+            bridge.updateSelection(0, 1)
+            bridge.backspace()
+            assertEquals("b", input.value)
+            bridge.updateSelection(0, 0)
+            bridge.commit("[]", cursorInsidePair = true)
+            assertEquals("[]b", input.value)
+            assertEquals(1, input.start)
+        }
+    }
+
     private fun bridge(input: RecordingInput) = EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT), input.start, input.end)
 
     private fun route(type: Int, options: Int = 0) = EditorRoute.from(EditorInfo().apply { inputType = type; imeOptions = options })
@@ -107,19 +135,37 @@ class EditorActionBridgeTest {
 internal class RecordingInput(var value: String = "", var start: Int = 0, var end: Int = start) : InputConnectionWrapper(null, false) {
     var codePointDeletion = true
     var extracts = true
+    var rejectReads = false
+    var acceptCommit = true
+    var ignoreCommit = false
+    var throwOnCommit = false
     var codePointDeletes = 0
     val unitDeletes = mutableListOf<Pair<Int, Int>>()
     val actions = mutableListOf<Int>()
     val composing = mutableListOf<String>()
     private var composingRange: IntRange? = null
 
-    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = value.substring(maxOf(0, minOf(start, end) - n), minOf(start, end))
-    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = value.substring(maxOf(start, end), minOf(value.length, maxOf(start, end) + n))
-    override fun getSelectedText(flags: Int): CharSequence = value.substring(minOf(start, end), maxOf(start, end))
-    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int) = if (!extracts) null else ExtractedText().apply {
-        text = value
-        selectionStart = start
-        selectionEnd = end
+    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence {
+        check(!rejectReads)
+        return value.substring(maxOf(0, minOf(start, end) - n), minOf(start, end))
+    }
+    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence {
+        check(!rejectReads)
+        return value.substring(maxOf(start, end), minOf(value.length, maxOf(start, end) + n))
+    }
+    override fun getSelectedText(flags: Int): CharSequence {
+        check(!rejectReads)
+        return value.substring(minOf(start, end), maxOf(start, end))
+    }
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
+        check(!rejectReads)
+        return if (!extracts) null else ExtractedText().apply {
+            text = value
+            selectionStart = start
+            selectionEnd = end
+            partialStartOffset = -1
+            partialEndOffset = -1
+        }
     }
 
     override fun setSelection(start: Int, end: Int): Boolean {
@@ -143,6 +189,9 @@ internal class RecordingInput(var value: String = "", var start: Int = 0, var en
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        check(!throwOnCommit)
+        if (!acceptCommit) return false
+        if (ignoreCommit) return true
         replaceEditingRange(text.toString())
         composingRange = null
         return true
@@ -159,7 +208,26 @@ internal class RecordingInput(var value: String = "", var start: Int = 0, var en
     override fun finishComposingText(): Boolean { composingRange = null; return true }
     override fun beginBatchEdit() = true
     override fun endBatchEdit() = true
-    override fun sendKeyEvent(event: KeyEvent) = true
+    override fun sendKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val left = minOf(start, end)
+            val right = maxOf(start, end)
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DEL -> if (left != right) replace(left, right, "") else if (left > 0) {
+                    replace(Character.offsetByCodePoints(value, left, -1), left, "")
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val caret = if (left != right || left == 0) left else Character.offsetByCodePoints(value, left, -1)
+                    setSelection(caret, caret)
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val caret = if (left != right || right == value.length) right else Character.offsetByCodePoints(value, right, 1)
+                    setSelection(caret, caret)
+                }
+            }
+        }
+        return true
+    }
     override fun performEditorAction(editorAction: Int): Boolean = actions.add(editorAction)
 
     private fun replaceEditingRange(text: String) {

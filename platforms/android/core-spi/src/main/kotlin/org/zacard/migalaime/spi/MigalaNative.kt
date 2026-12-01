@@ -20,10 +20,13 @@ class MigalaNative private constructor() : Closeable {
     }
 
     fun key(codePoint: Int) = checked(keyNative(id(), codePoint))
+    fun keyDeferred(codePoint: Int) = checked(keyDeferredNative(id(), codePoint))
     fun backspace() = checked(backspaceNative(id()))
     fun clear() = checked(clearNative(id()))
     fun lockSyllable(slot: Int, syllable: String) = checked(lockNative(id(), slot, syllable))
     fun selectCandidate(index: Int) = checked(selectNative(id(), index))
+    fun selectCandidateDeferred(index: Int) = checked(selectDeferredNative(id(), index))
+    fun learnCommittedPhrase(word: String, pinyin: String) = checked(learnNative(id(), word, pinyin))
     fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
     fun pin(word: String, pinyin: String, pinned: Boolean) = checked(pinNative(id(), word, pinyin, pinned))
     fun block(word: String, pinyin: String, blocked: Boolean) = checked(blockNative(id(), word, pinyin, blocked))
@@ -41,10 +44,13 @@ class MigalaNative private constructor() : Closeable {
     private external fun openNative(dict: String, user: String, scheme: String?): Long
     private external fun destroyNative(id: Long)
     private external fun keyNative(id: Long, scalar: Int): Int
+    private external fun keyDeferredNative(id: Long, scalar: Int): Int
     private external fun backspaceNative(id: Long): Int
     private external fun clearNative(id: Long): Int
     private external fun lockNative(id: Long, slot: Int, value: String): Int
     private external fun selectNative(id: Long, index: Int): Int
+    private external fun selectDeferredNative(id: Long, index: Int): Int
+    private external fun learnNative(id: Long, word: String, pinyin: String): Int
     private external fun snapshotNative(id: Long): String?
     private external fun pinNative(id: Long, word: String, pinyin: String, value: Boolean): Int
     private external fun blockNative(id: Long, word: String, pinyin: String, value: Boolean): Int

@@ -68,6 +68,20 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_keyNative(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_keyDeferredNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    scalar: jint,
+) -> jint {
+    status(with_engine(id as u64, |engine| {
+        let key = char::from_u32(scalar as u32).ok_or_else(|| invalid("invalid Unicode scalar"))?;
+        engine.input_key_deferred(key)?;
+        Ok(())
+    }))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_backspaceNative(
     _: JNIEnv,
     _: JObject,
@@ -93,6 +107,35 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_selectNative(
     index: jint,
 ) -> jint {
     migala_engine_select_candidate(id as u64, index as u32)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_selectDeferredNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    index: jint,
+) -> jint {
+    status(with_engine(id as u64, |engine| {
+        engine.select_candidate_deferred(index as u32 as usize)
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_learnNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    word: JString,
+    pinyin: JString,
+) -> jint {
+    status(with_engine(id as u64, |engine| {
+        engine.user_dict().learn(
+            &java_text(&mut env, &word)?,
+            &java_text(&mut env, &pinyin)?,
+            1,
+        )
+    }))
 }
 
 #[no_mangle]

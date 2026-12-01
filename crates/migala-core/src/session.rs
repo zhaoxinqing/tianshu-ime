@@ -78,6 +78,9 @@ pub struct SessionSnapshot<'a> {
     pub committed_text: Option<&'a str>,
     /// Entire learned composition on completion. Earlier segments were already inserted.
     pub completed_phrase: Option<&'a str>,
+    /// Reading for a deferred learning record. The editor must accept the commit first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred_reading: Option<&'a str>,
 }
 
 pub trait CandidateFilter: Send + Sync {
@@ -248,6 +251,7 @@ pub struct MigalaEngine {
     action: KeyAction,
     committed: Option<String>,
     completed: Option<String>,
+    deferred_reading: Option<String>,
     candidates: Vec<Candidate>,
     pinyin: Vec<PinyinCandidate>,
     interceptors: Vec<Box<dyn EngineInterceptor>>,
@@ -266,6 +270,7 @@ impl MigalaEngine {
             action: KeyAction::NoOp,
             committed: None,
             completed: None,
+            deferred_reading: None,
             candidates: Vec::new(),
             pinyin: Vec::new(),
             interceptors: Vec::new(),
@@ -309,10 +314,20 @@ impl MigalaEngine {
             action: self.action,
             committed_text: self.committed.as_deref(),
             completed_phrase: self.completed.as_deref(),
+            deferred_reading: self.deferred_reading.as_deref(),
         }
     }
 
     pub fn input_key(&mut self, key: char) -> Result<KeyAction> {
+        self.input_key_with_learning(key, true)
+    }
+
+    /// Advance composition and return any completed phrase without writing to the user dictionary.
+    pub fn input_key_deferred(&mut self, key: char) -> Result<KeyAction> {
+        self.input_key_with_learning(key, false)
+    }
+
+    fn input_key_with_learning(&mut self, key: char, learn: bool) -> Result<KeyAction> {
         self.reset_event();
         if self.extension_input.is_some() || digit(key).is_none() {
             let mut raw = self
@@ -332,7 +347,7 @@ impl MigalaEngine {
         if key == '1' && self.session.position() == Position::EvenPos {
             if let Some(punctuation) = self.punctuation {
                 if let Some(index) = self.full_candidate() {
-                    self.select(index)?;
+                    self.select(index, learn)?;
                     self.committed
                         .get_or_insert_with(String::new)
                         .push(punctuation);
@@ -344,7 +359,7 @@ impl MigalaEngine {
         match self.action {
             KeyAction::Commit => {
                 if let Some(index) = self.full_candidate() {
-                    self.select(index)?;
+                    self.select(index, learn)?;
                 } else {
                     self.action = KeyAction::NoOp;
                 }
@@ -409,10 +424,16 @@ impl MigalaEngine {
 
     pub fn select_candidate(&mut self, index: usize) -> Result<()> {
         self.reset_event();
-        self.select(index)
+        self.select(index, true)
     }
 
-    fn select(&mut self, index: usize) -> Result<()> {
+    /// Advance composition and describe any completed learning record in the snapshot.
+    pub fn select_candidate_deferred(&mut self, index: usize) -> Result<()> {
+        self.reset_event();
+        self.select(index, false)
+    }
+
+    fn select(&mut self, index: usize, learn: bool) -> Result<()> {
         let candidate = self
             .candidates
             .get(index)
@@ -440,7 +461,11 @@ impl MigalaEngine {
                 .chain(std::iter::once(&segment));
             let full: String = segments.clone().map(|part| part.text.as_str()).collect();
             let reading = pinyin_text(segments.flat_map(|part| part.syllables.iter().copied()));
-            self.user.learn(&full, &reading, 1)?;
+            if learn {
+                self.user.learn(&full, &reading, 1)?;
+            } else {
+                self.deferred_reading = Some(reading);
+            }
             self.completed = Some(full);
             self.session.clear();
         } else {
@@ -490,5 +515,6 @@ impl MigalaEngine {
         self.action = KeyAction::NoOp;
         self.committed = None;
         self.completed = None;
+        self.deferred_reading = None;
     }
 }
