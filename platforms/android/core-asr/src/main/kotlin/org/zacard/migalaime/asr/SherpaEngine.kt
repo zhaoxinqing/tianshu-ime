@@ -24,6 +24,7 @@ class SherpaEngine : AsrEngineProvider {
     private var hold = FloatArray(0)
     private var held = 0
     private var heardSpeech = false
+    private var dictation: DictationPcm? = null
 
     override fun load(modelDirectory: File) {
         close()
@@ -58,6 +59,7 @@ class SherpaEngine : AsrEngineProvider {
         this.mode = mode
         segment = onSegment
         if (mode == AsrMode.PushToTalk) hold = FloatArray(VOICE_RATE * MAX_UTTERANCE_SECONDS)
+        else dictation = DictationPcm()
     }
 
     override fun append(samples: ShortArray) {
@@ -71,8 +73,17 @@ class SherpaEngine : AsrEngineProvider {
             }
             held += count
         } else {
-            checkNotNull(vad).acceptWaveform(FloatArray(samples.size) { samples[it] / 32768f })
+            val pcm = checkNotNull(dictation)
+            val detector = checkNotNull(vad)
+            pcm.append(samples)
+            detector.acceptWaveform(FloatArray(samples.size) { samples[it] / 32768f })
             drainSegments()
+            if (pcm.observeSpeech(detector.isSpeechDetected())) {
+                detector.flush()
+                drainSegments()
+                detector.reset()
+                pcm.detectorReset()
+            }
         }
     }
 
@@ -96,8 +107,10 @@ class SherpaEngine : AsrEngineProvider {
     private fun drainSegments() {
         val detector = checkNotNull(vad)
         while (!detector.empty()) {
-            val samples = detector.front().samples
+            val detected = detector.front()
             detector.pop()
+            val samples = checkNotNull(dictation).take(detected.start, detected.samples.size)
+            if (samples.isEmpty()) continue
             val text = decode(samples)
             if (text.isNotBlank()) segment?.invoke(text)
         }
@@ -120,6 +133,8 @@ class SherpaEngine : AsrEngineProvider {
         hold = FloatArray(0)
         held = 0
         heardSpeech = false
+        dictation?.clear()
+        dictation = null
         vad?.reset()
     }
 

@@ -8,7 +8,8 @@ import org.zacard.migalaime.spi.AsrEngineProvider
 import org.zacard.migalaime.spi.AsrMode
 import java.io.Closeable
 import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -88,7 +89,10 @@ class VoiceSession(
         fun cancel() { state.set(State.Cancel); modeReady.countDown(); audio.clear(); source.get()?.stop() }
         internal fun cancelled() = state.get() == State.Cancel
         internal fun fail() { transition(State.Failed) }
-        internal fun overflow() { transition(State.Overflow) }
+        internal fun overflow() {
+            if (state.compareAndSet(State.Finish, State.Overflow)) return
+            transition(State.Overflow)
+        }
         private fun transition(next: State) {
             if (state.compareAndSet(State.Running, next)) {
                 if (next != State.Finish) modeReady.countDown()
@@ -97,11 +101,15 @@ class VoiceSession(
         }
     }
 
-    private val recorder = Executors.newSingleThreadExecutor { Thread(it, "Migala microphone") }
+    private val recorder = ThreadPoolExecutor(
+        1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
+        { task -> Thread(task, "Migala microphone") },
+    )
     private val inference = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "Migala ASR") }.apply {
         removeOnCancelPolicy = true
     }
     private var current: Run? = null
+    private var pendingInference: Future<*>? = null
     private var closed = false
     @Volatile private var generation = 0L
     private var engine: AsrEngineProvider? = null // inference thread only
@@ -115,8 +123,10 @@ class VoiceSession(
         val token = ++generation
         val run = Run(mode, model, segment, level, ended).also { current = it }
         idle?.cancel(false)
+        pendingInference?.cancel(false)
+        recorder.queue.clear()
         recorder.execute { record(run) }
-        inference.execute { infer(run, token) }
+        pendingInference = inference.submit { infer(run, token) }
         return run
     }
 
@@ -130,7 +140,9 @@ class VoiceSession(
                 var frames = 0
                 while (run.running()) {
                     val count = source.read(buffer)
-                    if (!run.running()) break
+                    // stop() may unblock an in-flight read with a valid partial frame.
+                    if (!run.accepting()) break
+                    if (count <= 0 && run.finishRequested()) break
                     check(count in 1..buffer.size)
                     if (!run.audio.offer(buffer.copyOf(count))) {
                         run.overflow()
@@ -146,6 +158,7 @@ class VoiceSession(
             run.fail()
         } finally {
             run.source.set(null)
+            if (!run.accepting()) run.audio.clear()
             run.capturing = false
         }
     }
@@ -169,7 +182,8 @@ class VoiceSession(
             if (!run.accepting()) return
             currentEngine.start(mode, ::emit)
             while (run.accepting() && (run.capturing || run.audio.isNotEmpty())) {
-                run.audio.poll(50, TimeUnit.MILLISECONDS)?.let { currentEngine.append(it) }
+                val frame = run.audio.poll(50, TimeUnit.MILLISECONDS)
+                if (frame != null && run.accepting()) currentEngine.append(frame)
             }
             if (run.finishRequested()) emit(currentEngine.finish())
         } catch (_: Exception) {
@@ -191,6 +205,7 @@ class VoiceSession(
     @Synchronized private fun scheduleUnload(token: Long) {
         if (!closed && generation == token) {
             current = null
+            pendingInference = null
             idle = inference.schedule({ if (generation == token) unload() }, idleMillis, TimeUnit.MILLISECONDS)
         }
     }
@@ -208,6 +223,8 @@ class VoiceSession(
         generation++
         current?.cancel()
         idle?.cancel(false)
+        pendingInference?.cancel(false)
+        recorder.queue.clear()
         recorder.shutdown()
         inference.execute(::unload)
         inference.shutdown()

@@ -140,6 +140,7 @@ class MigalaInputMethodService : InputMethodService() {
         if (!coordinator.permitsVoice()) return
         when (action) {
             KeyboardAction.VoiceDown -> {
+                if (stoppingVoice) stopVoice()
                 attemptedVoiceDown = true
                 if (voiceRun == null) beginVoice()
             }

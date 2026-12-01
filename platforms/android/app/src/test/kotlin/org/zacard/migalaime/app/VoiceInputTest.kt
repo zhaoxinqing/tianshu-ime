@@ -83,6 +83,21 @@ class VoiceInputTest {
         assertEquals("", h.editor.text.toString())
     }
 
+    @Test fun pressDuringFinishingReplacesPendingResultWithNewRecording() = Harness(blockFinish = true).use { h ->
+        h.open()
+        h.down()
+        h.hold()
+        h.await(h.engine.appended)
+        h.up()
+        h.await(h.engine.finishing)
+        h.tap()
+        h.until { h.opens.get() == 2 }
+        assertEquals("", h.editor.text.toString())
+        h.engine.allowFinish.countDown()
+        h.until { h.editor.text.toString() == "你好。" }
+        assertEquals(AsrMode.Dictation, h.engine.mode)
+    }
+
     @Test fun permissionAndMissingModelPreventRecording() {
         Harness(granted = false).use { h ->
             h.open()
@@ -128,12 +143,14 @@ class VoiceInputTest {
         assertEquals(0, h.opens.get())
     }
 
-    private class SyntheticEngine(blocked: Boolean) : AsrEngineProvider {
+    private class SyntheticEngine(blocked: Boolean, blockFinish: Boolean) : AsrEngineProvider {
         val appended = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val closed = CountDownLatch(1)
         val allowResult = CountDownLatch(if (blocked) 1 else 0)
         val finishes = AtomicInteger()
+        val finishing = CountDownLatch(1)
+        val allowFinish = CountDownLatch(if (blockFinish) 1 else 0)
         @Volatile var mode: AsrMode? = null
         private var segment: ((String) -> Unit)? = null
         override fun load(modelDirectory: File) { require(VoiceModels.family(modelDirectory) == "SenseVoice") }
@@ -146,19 +163,21 @@ class VoiceInputTest {
         }
         override fun finish(): String {
             finishes.incrementAndGet()
+            finishing.countDown()
+            check(allowFinish.await(5, TimeUnit.SECONDS))
             return if (mode == AsrMode.PushToTalk) "你好" else ""
         }
         override fun cancel() { cancelled.countDown() }
         override fun close() = closed.countDown()
     }
 
-    private class Harness(granted: Boolean = true, model: Boolean = true, blockInference: Boolean = false, idleMillis: Long = 180_000) : AutoCloseable {
+    private class Harness(granted: Boolean = true, model: Boolean = true, blockInference: Boolean = false, blockFinish: Boolean = false, idleMillis: Long = 180_000) : AutoCloseable {
         private val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildService(MigalaInputMethodService::class.java).create()
         private val service = controller.get()
         private val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         private val host = service.onCreateInputView() as KeyboardHost
-        val engine = SyntheticEngine(blockInference)
+        val engine = SyntheticEngine(blockInference, blockFinish)
         val opens = AtomicInteger()
         val releases = AtomicInteger()
         val audioStarted = CountDownLatch(1)
@@ -236,6 +255,7 @@ class VoiceInputTest {
         }
         override fun close() {
             engine.allowResult.countDown()
+            engine.allowFinish.countDown()
             controller.destroy()
         }
     }

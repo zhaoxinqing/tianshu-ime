@@ -30,3 +30,5 @@ val sherpaApi = tasks.register<Copy>("extractSherpaApi") {
 dependencies {
     compileOnly(files(sherpaApi.map { it.destinationDir.resolve("classes.jar") }).builtBy(sherpaApi))
 }
+
+dependencies { testImplementation("junit:junit:4.13.2") }

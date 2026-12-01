@@ -3,7 +3,10 @@ package org.zacard.migalaime.asr
 import android.util.AtomicFile
 import java.io.File
 import java.io.InputStream
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -13,6 +16,8 @@ class VoiceModels(private val root: File) {
 
     private val pointer = AtomicFile(root.resolve("active"))
 
+    class ValidationStillRunning : IllegalStateException("Model verifier has not exited")
+
     fun active(): Model? = synchronized(lock) {
         runCatching { read(pointer.readFully().decodeToString().trim()) }.getOrNull()
     }
@@ -21,31 +26,37 @@ class VoiceModels(private val root: File) {
         root.listFiles().orEmpty().mapNotNull { read(it.name) }.sortedBy { it.id }
     }
 
-    fun importArchive(source: InputStream, validate: (File) -> Unit): Model {
+    fun importArchive(source: InputStream, validate: (File) -> Unit): Model = synchronized(transactions) {
         check(root.mkdirs() || root.isDirectory)
         val id = UUID.randomUUID().toString()
         val staging = Files.createTempDirectory(root.toPath(), "import-").toFile()
         val target = root.resolve(id)
+        var canDelete = true
         try {
             unpack(source, staging)
             family(staging)
             validate(staging)
-            return synchronized(lock) {
+            synchronized(lock) {
                 Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 try {
-                    activate(id)
+                    setActive(id)
                 } catch (failure: Exception) {
                     target.deleteRecursively()
                     throw failure
                 }
                 checkNotNull(read(id))
             }
+        } catch (failure: ValidationStillRunning) {
+            canDelete = false
+            throw failure
         } finally {
-            staging.deleteRecursively()
+            if (canDelete) staging.deleteRecursively()
         }
     }
 
-    fun activate(id: String) = synchronized(lock) {
+    fun activate(id: String) = synchronized(transactions) { setActive(id) }
+
+    private fun setActive(id: String) = synchronized(lock) {
         requireNotNull(read(id))
         val output = pointer.startWrite()
         try {
@@ -57,19 +68,42 @@ class VoiceModels(private val root: File) {
         }
     }
 
-    fun remove(id: String) = synchronized(modelFiles) {
+    fun remove(id: String) = synchronized(transactions) { removeInstalled(id) }
+
+    private fun removeInstalled(id: String) = synchronized(modelFiles) {
         val retired = synchronized(lock) {
             val model = requireNotNull(read(id))
-            if (active()?.id == id) {
-                val other = available().firstOrNull { it.id != id }
-                if (other == null) pointer.delete() else activate(other.id)
-            }
+            val wasActive = active()?.id == id
             val retired = root.resolve("removed-$id")
             Files.move(model.directory.toPath(), retired.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (wasActive) {
+                try {
+                    restoreActive()
+                } catch (failure: Exception) {
+                    Files.move(retired.toPath(), model.directory.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    throw failure
+                }
+            }
             retired
         }
         check(retired.deleteRecursively())
         Unit
+    }
+
+    /** Serialized with mutations and the validation process before touching abandoned files. */
+    fun recover() = synchronized(transactions) {
+        if (!root.isDirectory) return@synchronized
+        withValidationAccess(root) {
+            root.listFiles().orEmpty().filter {
+                it.name.startsWith("import-") || it.name.startsWith("removed-")
+            }.forEach { check(it.deleteRecursively()) }
+            if (active() == null) restoreActive()
+        }
+    }
+
+    private fun restoreActive() {
+        val previous = available().maxByOrNull { it.directory.lastModified() }
+        if (previous == null) pointer.delete() else setActive(previous.id)
     }
 
     private fun read(id: String): Model? {
@@ -107,7 +141,26 @@ class VoiceModels(private val root: File) {
 
     companion object {
         private val lock = Any()
+        private val transactions = Any()
         private val modelFiles = Any()
+
+
+        private fun <T> withValidationAccess(root: File, operation: () -> T): T =
+            validationLease(root).use { operation() }
+
+        /** The validation process holds this lease until process death. */
+        fun validationLease(root: File): java.io.Closeable {
+            val channel = FileChannel.open(root.resolve(".validation.lock").toPath(), StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE)
+            try {
+                if (channel.tryLock() == null) throw ValidationStillRunning()
+                return channel
+            } catch (failure: Exception) {
+                channel.close()
+                if (failure is OverlappingFileLockException) throw ValidationStillRunning()
+                throw failure
+            }
+        }
 
         internal fun loadInstalled(model: Model, load: (File) -> Unit) = synchronized(modelFiles) {
             require(model.family == family(model.directory))

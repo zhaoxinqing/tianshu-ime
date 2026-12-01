@@ -24,8 +24,6 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import org.zacard.migalaime.asr.VoiceModels
-import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
@@ -34,9 +32,8 @@ class MainActivity : Activity() {
     private lateinit var enabledStatus: TextView
     private lateinit var selectedStatus: TextView
     private lateinit var voiceModelStatus: TextView
-    private val voiceModels by lazy { VoiceModels(voiceModelRoot()) }
-    private val modelWorker = Executors.newSingleThreadExecutor()
-    private var modelBusy = false
+    private val modelOperations by lazy { VoiceModelOperations.get(applicationContext) }
+    private val modelObserver: () -> Unit = ::refreshVoiceModel
     private val component by lazy { ComponentName(this, MigalaInputMethodService::class.java) }
     private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = refreshStatus()
@@ -80,7 +77,7 @@ class MainActivity : Activity() {
         content.addView(Button(this).apply {
             text = "导入本地语音模型 ZIP"
             setOnClickListener {
-                if (!modelBusy) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                if (!modelOperations.busy) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/zip"
                     putExtra(Intent.EXTRA_LOCAL_ONLY, true)
@@ -89,7 +86,7 @@ class MainActivity : Activity() {
         })
         content.addView(Button(this).apply {
             text = "切换或移除语音模型"
-            setOnClickListener { if (!modelBusy) manageVoiceModels() }
+            setOnClickListener { if (!modelOperations.busy) manageVoiceModels() }
         })
         refreshVoiceModel()
         content.addView(section("输入法测试沙盒"))
@@ -115,6 +112,8 @@ class MainActivity : Activity() {
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(it), false, settingsObserver)
         }
         refreshStatus()
+        if (modelOperations.outcome == null && !modelOperations.busy) modelOperations.recover()
+        modelOperations.observe(modelObserver)
     }
 
     override fun onResume() {
@@ -123,6 +122,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        modelOperations.removeObserver(modelObserver)
         contentResolver.unregisterContentObserver(settingsObserver)
         super.onStop()
     }
@@ -133,38 +133,23 @@ class MainActivity : Activity() {
         if (requestCode == 2 && resultCode == RESULT_OK) data?.data?.let(::importVoiceModel)
     }
 
-    private fun importVoiceModel(uri: Uri) = changeVoiceModel("语音模型已导入", "导入或静音自检失败，请检查模型包") {
-        checkNotNull(contentResolver.openInputStream(uri)).use { input ->
-            voiceModels.importArchive(input) { VoiceValidationService.validate(applicationContext, it) }
+    private fun importVoiceModel(uri: Uri) {
+        if (!VoiceModelOperations.importFrom(applicationContext, uri)) {
+            Toast.makeText(this, "正在处理语音模型，请完成后重试", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun refreshVoiceModel() {
-        voiceModelStatus.text = if (modelBusy) {
-            "正在处理语音模型"
-        } else {
-            voiceModels.active()?.let { "当前模型 · ${it.family} · ${it.id.take(8)}" } ?: "尚未导入语音模型"
-        }
-    }
-
-    private fun changeVoiceModel(success: String, error: String, operation: () -> Unit) {
-        if (modelBusy) return
-        modelBusy = true
-        refreshVoiceModel()
-        modelWorker.execute {
-            val result = runCatching(operation)
-            runOnUiThread {
-                if (!isDestroyed) {
-                    modelBusy = false
-                    refreshVoiceModel()
-                    Toast.makeText(this, if (result.isSuccess) success else error, Toast.LENGTH_LONG).show()
-                }
-            }
+        val active = modelOperations.models.active()?.let { "当前模型 · ${it.family} · ${it.id.take(8)}" }
+            ?: "尚未导入语音模型"
+        voiceModelStatus.text = when {
+            modelOperations.busy -> "正在处理语音模型"
+            else -> listOfNotNull(active, modelOperations.outcome?.message).joinToString("\n")
         }
     }
 
     private fun manageVoiceModels() {
-        val models = voiceModels.available()
+        val models = modelOperations.models.available()
         if (models.isEmpty()) {
             Toast.makeText(this, R.string.voice_model_required, Toast.LENGTH_SHORT).show()
             return
@@ -174,18 +159,13 @@ class MainActivity : Activity() {
                 val model = models[index]
                 AlertDialog.Builder(this).setTitle(model.family)
                     .setPositiveButton("启用") { _, _ ->
-                        changeVoiceModel("已启用模型", "无法启用模型") { voiceModels.activate(model.id) }
+                        modelOperations.submit("已启用模型", "无法启用模型") { it.activate(model.id) }
                     }
                     .setNeutralButton("移除") { _, _ ->
-                        changeVoiceModel("已移除模型", "无法移除模型") { voiceModels.remove(model.id) }
+                        modelOperations.submit("已移除模型", "无法移除模型") { it.remove(model.id) }
                     }
                     .setNegativeButton("取消", null).show()
             }.setNegativeButton("取消", null).show()
-    }
-
-    override fun onDestroy() {
-        modelWorker.shutdown()
-        super.onDestroy()
     }
 
     private fun refreshStatus() {
