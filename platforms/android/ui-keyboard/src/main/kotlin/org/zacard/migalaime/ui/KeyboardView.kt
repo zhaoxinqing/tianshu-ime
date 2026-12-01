@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.AudioAttributes
+import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -25,6 +26,9 @@ import org.zacard.migalaime.spi.KeyboardPanelView
 import org.zacard.migalaime.spi.KeyboardUiState
 import org.zacard.migalaime.spi.Panels
 import kotlin.math.abs
+
+// AOSP 15 declares this System setting @Readable. The field itself is outside the public SDK.
+internal const val KEYBOARD_VIBRATION_SETTING = "keyboard_vibration_enabled"
 
 fun keyboardTheme(context: Context): ImeThemeTokens {
     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -85,7 +89,7 @@ internal class KeyboardView(
         val active = press ?: return@Runnable
         if (active.key.action == KeyboardAction.Voice && !active.dragged) {
             active.heldVoice = true
-            if (state.settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (state.settings.haptics) systemHaptic(HapticFeedbackConstants.LONG_PRESS)
             onAction(KeyboardAction.VoiceHold)
         }
     }
@@ -358,28 +362,49 @@ internal class KeyboardView(
 
     private fun haptic() {
         if (!state.settings.haptics) return
-        if (state.settings.hapticDurationMillis > 0 && vibrateTap(state.settings.hapticDurationMillis)) return
+        val duration = state.settings.hapticDurationMillis
+        if (duration > 0) {
+            if (!customTapAllowed() || vibrateTap(duration)) return
+        }
         val feedback = when (state.settings.hapticStrength) {
             1 -> HapticFeedbackConstants.CLOCK_TICK
             3 -> HapticFeedbackConstants.LONG_PRESS
             else -> HapticFeedbackConstants.KEYBOARD_TAP
         }
-        performHapticFeedback(feedback)
+        systemHaptic(feedback)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun customTapAllowed(): Boolean = try {
+        val resolver = context.contentResolver
+        isHapticFeedbackEnabled &&
+            Settings.System.getInt(resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0 &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ||
+                Settings.System.getInt(resolver, KEYBOARD_VIBRATION_SETTING, 1) != 0)
+    } catch (_: RuntimeException) {
+        // A failed read cannot establish whether the user opted out of custom tap feedback.
+        false
     }
 
     @Suppress("DEPRECATION") // AudioAttributes overload supports the API 26 minimum.
     @android.annotation.SuppressLint("MissingPermission") // Requested by the host; a missing grant falls back to the View.
     private fun vibrateTap(duration: Int): Boolean {
-        if (!isHapticFeedbackEnabled ||
-            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return true
-        val vibrator = touchVibrator ?: return false
-        if (!vibrator.hasVibrator()) return false
         return try {
+            val vibrator = touchVibrator ?: return false
+            if (!vibrator.hasVibrator()) return false
             vibrator.vibrate(VibrationEffect.createOneShot(duration.coerceIn(1, 50).toLong(),
                 VibrationEffect.DEFAULT_AMPLITUDE), vibrationAttributes)
             true
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
             false
+        }
+    }
+
+    private fun systemHaptic(feedback: Int) {
+        try {
+            performHapticFeedback(feedback)
+        } catch (_: RuntimeException) {
+            // Hardware feedback is optional; do not interrupt input dispatch.
         }
     }
 

@@ -1,6 +1,9 @@
 package org.zacard.migalaime.ui
 
 import android.app.Activity
+import android.content.ContentResolver
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RectF
@@ -9,6 +12,7 @@ import android.os.SystemClock
 import android.os.Vibrator
 import android.provider.Settings
 import android.view.MotionEvent
+import android.view.HapticFeedbackConstants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,7 +23,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ClassName
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowSystemVibrator
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
 import org.zacard.migalaime.spi.Composition
@@ -117,6 +125,98 @@ class KeyboardViewTest {
         Settings.System.putInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0)
         tapWithDuration(19)
         assertEquals(17L, vibrator.milliseconds)
+    }
+
+    @Test
+    @Config(sdk = [30, 34, 35])
+    fun keyboardVibrationOptOutOnlyAppliesToCustomTapsOnAndroid15AndLater() {
+        val resolver = context.contentResolver
+        Settings.System.putInt(resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        Settings.System.putInt(resolver, KEYBOARD_VIBRATION_SETTING, 0)
+        val vibrator = shadowOf(context.getSystemService(Vibrator::class.java))
+        vibrator.setHasVibrator(true)
+        val view = keyboard()
+        val before = shadowOf(view).lastHapticFeedbackPerformed()
+        view.render(KeyboardUiState(settings = KeyboardSettings(hapticDurationMillis = 17)))
+        view.tap("2 abc")
+        assertEquals(if (android.os.Build.VERSION.SDK_INT >= 35) 0L else 17L, vibrator.milliseconds)
+        assertEquals(before, shadowOf(view).lastHapticFeedbackPerformed())
+
+        Settings.System.putInt(resolver, KEYBOARD_VIBRATION_SETTING, 1)
+        view.tap("2 abc")
+        assertEquals(17L, vibrator.milliseconds)
+        Settings.System.putString(resolver, KEYBOARD_VIBRATION_SETTING, null)
+        view.render(KeyboardUiState(settings = KeyboardSettings(hapticDurationMillis = 18)))
+        view.tap("2 abc")
+        assertEquals(18L, vibrator.milliseconds)
+
+        Settings.System.putInt(resolver, KEYBOARD_VIBRATION_SETTING, 0)
+        for ((index, effect) in listOf(HapticFeedbackConstants.CLOCK_TICK, HapticFeedbackConstants.KEYBOARD_TAP,
+            HapticFeedbackConstants.LONG_PRESS).withIndex()) {
+            view.render(KeyboardUiState(settings = KeyboardSettings(hapticStrength = index + 1)))
+            view.tap("2 abc")
+            assertEquals(effect, shadowOf(view).lastHapticFeedbackPerformed())
+        }
+        assertEquals(List(6) { KeyboardAction.Digit(2) }, actions)
+    }
+
+    @Test
+    @Config(sdk = [35], shadows = [FailingVibrator::class])
+    fun recoverableHapticFailuresDoNotInterruptKeyDispatch() {
+        val resolver = context.contentResolver
+        Settings.System.putInt(resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        Settings.System.putInt(resolver, KEYBOARD_VIBRATION_SETTING, 1)
+        var failRead = false
+        var failLookup = false
+        val wrapped = object : ContextWrapper(context) {
+            override fun getContentResolver(): ContentResolver {
+                if (failRead) throw SecurityException("test settings read")
+                return super.getContentResolver()
+            }
+
+            override fun getSystemService(name: String): Any? {
+                if (failLookup && name == Context.VIBRATOR_SERVICE) throw IllegalStateException("test service lookup")
+                return super.getSystemService(name)
+            }
+        }
+        val view = KeyboardView(wrapped, Panels.Chinese, keyboardTheme(context), actions::add)
+        view.layout(0, 0, 400, 320)
+        view.render(KeyboardUiState(settings = KeyboardSettings(hapticDurationMillis = 17)))
+        val before = shadowOf(view).lastHapticFeedbackPerformed()
+        failRead = true
+        view.tap("2 abc")
+        assertEquals(before, shadowOf(view).lastHapticFeedbackPerformed())
+        failRead = false
+        failLookup = true
+        view.tap("2 abc")
+        assertEquals(HapticFeedbackConstants.KEYBOARD_TAP, shadowOf(view).lastHapticFeedbackPerformed())
+        failLookup = false
+        val failingVibrator = org.robolectric.shadow.api.Shadow.extract<FailingVibrator>(context.getSystemService(Vibrator::class.java))
+        view.render(KeyboardUiState(settings = KeyboardSettings(hapticDurationMillis = 17, hapticStrength = 3)))
+        view.tap("2 abc")
+        assertEquals(HapticFeedbackConstants.LONG_PRESS, shadowOf(view).lastHapticFeedbackPerformed())
+        failingVibrator.failCapability = false
+        view.render(KeyboardUiState(settings = KeyboardSettings(hapticDurationMillis = 17, hapticStrength = 1)))
+        view.tap("2 abc")
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, shadowOf(view).lastHapticFeedbackPerformed())
+        assertEquals(List(4) { KeyboardAction.Digit(2) }, actions)
+    }
+
+    @Implements(className = "android.os.SystemVibrator", isInAndroidSdk = false)
+    class FailingVibrator : ShadowSystemVibrator() {
+        var failCapability = true
+
+        @Implementation
+        override fun hasVibrator(): Boolean {
+            if (failCapability) throw IllegalStateException("test vibrator capability lookup")
+            return true
+        }
+
+        @Implementation(minSdk = 31)
+        override fun vibrate(uid: Int, opPkg: String, @ClassName("android.os.VibrationEffect") effect: Any,
+                             reason: String?, @ClassName("android.os.VibrationAttributes") attributes: Any) {
+            throw IllegalStateException("test vibration request")
+        }
     }
 
     @Test
