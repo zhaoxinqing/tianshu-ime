@@ -37,10 +37,11 @@ fun interface CandidateFilter { fun filter(candidates: List<String>): List<Strin
 enum class AsrMode { Dictation, PushToTalk }
 
 interface AsrEngineProvider : Closeable {
-    suspend fun load(modelDirectory: File)
+    // Execute on the inference worker. append and finish deliver segments on that worker.
+    fun load(modelDirectory: File)
     fun start(mode: AsrMode, onSegment: (String) -> Unit)
     fun append(samples: ShortArray)
-    suspend fun finish(): String
+    fun finish(): String
     fun cancel()
 }
 

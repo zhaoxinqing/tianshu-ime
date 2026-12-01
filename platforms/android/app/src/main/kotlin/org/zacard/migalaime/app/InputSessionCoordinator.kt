@@ -86,17 +86,20 @@ internal class InputSessionCoordinator(
         }
     }
 
-    fun accept(action: KeyboardAction) {
-        accept(action, dictated = false)
-    }
-
     fun commitDictation(value: String) {
-        accept(KeyboardAction.Text(value), dictated = true)
+        val bridge = editor?.takeIf { it.isCurrent() && !it.route.privateInput } ?: return
+        deliverDirect(bridge, KeyboardAction.Text(value), dictated = true)
     }
 
-    private fun accept(action: KeyboardAction, dictated: Boolean) {
+    fun permitsVoice() = editor?.let { it.isCurrent() && !it.route.privateInput } == true
+
+    fun voiceStatus(status: String, level: Int = 0) {
+        state = state.copy(voiceStatus = status, voiceLevel = level)
+        publish()
+    }
+
+    fun accept(action: KeyboardAction) {
         val bridge = editor?.takeIf { it.isCurrent() } ?: return
-        if (dictated && bridge.route.privateInput) return
         when (action) {
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
@@ -111,7 +114,7 @@ internal class InputSessionCoordinator(
             KeyboardAction.Voice -> if (!bridge.route.privateInput) voice()
             else -> {
                 if (!bridge.route.allowChinese) {
-                    deliverDirect(bridge, action, dictated)
+                    deliverDirect(bridge, action)
                     return
                 }
                 val source = panel
@@ -119,9 +122,9 @@ internal class InputSessionCoordinator(
                     if (source != Panels.Chinese || (!composition.active &&
                             (action is KeyboardAction.Text || action is KeyboardAction.Cursor ||
                                 action == KeyboardAction.Backspace || action == KeyboardAction.Enter))) {
-                        return@submit Effect(direct = action, dictated = dictated)
+                        return@submit Effect(direct = action)
                     }
-                    ChineseAction(action, prepareEngine(token)).apply().copy(dictated = dictated)
+                    ChineseAction(action, prepareEngine(token)).apply()
                 }
             }
         }
@@ -270,7 +273,7 @@ internal class InputSessionCoordinator(
             state = state.copy(composition = it)
             publish()
         }
-        effect.direct?.let { deliverDirect(bridge, it, effect.dictated) }
+        effect.direct?.let { deliverDirect(bridge, it) }
     }
 
     private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
@@ -312,7 +315,6 @@ internal class InputSessionCoordinator(
         val learning: ConfirmedPhrase? = null,
         val candidate: Boolean = false,
         val checkpoint: Boolean = false,
-        val dictated: Boolean = false,
     )
 
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {

@@ -32,3 +32,5 @@ build/
 # Large runtime / user imported models (never commit user models)
 *.onnx
 !shared-assets/**
+
+/platforms/android/third-party/*.aar

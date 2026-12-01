@@ -9,4 +9,12 @@
     <string name="insertion_caret_required">请将光标移到插入位置，再点选候选或重新输入字符</string>
     <string name="editor_composing">请先在应用中完成当前编辑，再点选候选</string>
     <string name="editor_context_changed">编辑位置或正文已变化，请确认光标后重新输入编码</string>
+    <string name="voice_permission_granted">麦克风已授权，返回输入框后再点语音键</string>
+    <string name="voice_permission_denied">麦克风未授权，可在系统应用设置中开启</string>
+    <string name="voice_preparing">语音准备中</string>
+    <string name="voice_listening">连续听写 · 点麦克风结束</string>
+    <string name="voice_holding">松开上屏 · 左滑取消</string>
+    <string name="voice_processing">正在识别</string>
+    <string name="voice_failed">无法录音或识别，请检查麦克风权限与模型</string>
+    <string name="voice_overflow">识别速度跟不上录音，本次已停止</string>
 </resources>

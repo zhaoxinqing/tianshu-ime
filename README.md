@@ -7,6 +7,7 @@
 
 ## 文档索引
 - [项目开发文档（PRD 与跨端技术架构规格 v1.1）](docs/项目开发文档.md)
+- [Android 离线语音模型与设备验收](docs/android-m3-voice.md)
 
 ## Android 本地构建
 
@@ -20,6 +21,7 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 sdkmanager --licenses
 sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
 rustup target add aarch64-linux-android x86_64-linux-android
+./scripts/fetch_sherpa_android.sh
 
 cd platforms/android
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties

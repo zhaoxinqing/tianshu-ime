@@ -118,7 +118,7 @@ internal class KeyboardLayout(private val dp: Float) {
         keys += Key("0 / ␣", cell(2, 3), KeyboardAction.Digit(0), hint = if (state.settings.showKeyHints) "u ü ei" else "", gesture = Gesture.Cursor)
         keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
-        keys += Key("🎤", cell(4, 1), KeyboardAction.Voice)
+        if (!state.privateInput) keys += Key("🎤", cell(4, 1), KeyboardAction.Voice)
         keys += Key(state.enterLabel, cell(4, 2, 2), KeyboardAction.Enter, accent = true)
     }
 

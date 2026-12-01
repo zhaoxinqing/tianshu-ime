@@ -42,6 +42,8 @@ data class KeyboardUiState(
     val enterLabel: String = "↵",
     val allowChinese: Boolean = true,
     val privateInput: Boolean = false,
+    val voiceStatus: String = "",
+    val voiceLevel: Int = 0,
 )
 
 sealed interface KeyboardAction {
@@ -58,4 +60,8 @@ sealed interface KeyboardAction {
     data object Clear : KeyboardAction
     data object Enter : KeyboardAction
     data object Voice : KeyboardAction
+    data object VoiceDown : KeyboardAction
+    data object VoiceHold : KeyboardAction
+    data object VoiceRelease : KeyboardAction
+    data object VoiceCancel : KeyboardAction
 }

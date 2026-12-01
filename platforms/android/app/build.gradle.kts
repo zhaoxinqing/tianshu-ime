@@ -34,6 +34,7 @@ android {
     }
     defaultConfig {
         applicationId = "org.zacard.migalaime"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -47,6 +48,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":core-spi"))
     implementation(project(":core-asr"))
+    implementation(files(rootProject.file("third-party/sherpa-onnx-2.0.3.aar")))
     implementation(project(":ui-keyboard"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

@@ -72,12 +72,21 @@ internal class KeyboardView(
     private var popup: PopupMenu? = null
     private val repeat = Runnable { repeatBackspace() }
     private val longPress = Runnable { openCandidateMenu() }
+    private val voiceHold = Runnable {
+        val active = press ?: return@Runnable
+        if (active.key.action == KeyboardAction.Voice && !active.dragged) {
+            active.heldVoice = true
+            if (state.settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onAction(KeyboardAction.VoiceHold)
+        }
+    }
 
     private data class Press(val id: Int, val key: Key, val x: Float, val y: Float) {
         var lastX = x
         var lastY = y
         var dragged = false
         var consumed = false
+        var heldVoice = false
     }
 
     init {
@@ -124,7 +133,16 @@ internal class KeyboardView(
         super.onDraw(canvas)
         if (panel == Panels.Chinese) {
             labelBounds.set(10 * dp, 0f, width - 10 * dp, layout.preeditHeight)
-            drawLabel(canvas, preeditLabel, labelBounds, 13f, muted, false)
+            drawLabel(canvas, state.voiceStatus.ifEmpty { preeditLabel }, labelBounds, 13f, muted, false)
+            if (state.voiceStatus.isNotEmpty()) {
+                paint.color = accent
+                val bars = (state.voiceLevel / 2048).coerceIn(0, 10)
+                for (i in 0 until bars) {
+                    val x = width - (12 + 5 * i) * dp
+                    val half = (3 + i % 3 * 2) * dp
+                    canvas.drawRect(x, 14 * dp - half, x + 2 * dp, 14 * dp + half, paint)
+                }
+            }
         }
         for (key in keys) drawKey(canvas, key)
         val active = press
@@ -187,13 +205,17 @@ internal class KeyboardView(
         val index = event.actionIndex
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                finishPress()
+                if (press?.key?.action == KeyboardAction.Voice) cancelPress() else finishPress()
                 val x = event.getX(index)
                 val y = event.getY(index)
                 val key = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
                 if (key != null) {
                     press = Press(event.getPointerId(index), key, x, y)
                     haptic()
+                    if (key.action == KeyboardAction.Voice) {
+                        onAction(KeyboardAction.VoiceDown)
+                        postDelayed(voiceHold, 220)
+                    }
                     if (key.gesture == Gesture.Backspace) postDelayed(repeat, 360)
                     if (key.action is KeyboardAction.Select) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
@@ -220,6 +242,14 @@ internal class KeyboardView(
         val dx = x - active.x
         val dy = y - active.y
         if (abs(dx) <= slop && abs(dy) <= slop && !active.dragged) return
+        if (active.key.action == KeyboardAction.Voice) {
+            if (!active.consumed && dx < -24 * dp && abs(dx) > abs(dy)) {
+                active.consumed = true
+                removeCallbacks(voiceHold)
+                onAction(KeyboardAction.VoiceCancel)
+            }
+            return
+        }
         active.dragged = true
         removeCallbacks(repeat)
         removeCallbacks(longPress)
@@ -247,7 +277,11 @@ internal class KeyboardView(
 
     private fun finishPress() {
         val active = press ?: return
-        cancelPress()
+        cancelPress(cancelVoice = false)
+        if (active.key.action == KeyboardAction.Voice) {
+            if (!active.consumed) onAction(if (active.heldVoice) KeyboardAction.VoiceRelease else KeyboardAction.Voice)
+            return
+        }
         if (active.dragged || active.consumed) return
         performClick()
         val key = active.key
@@ -323,8 +357,13 @@ internal class KeyboardView(
         performHapticFeedback(feedback)
     }
 
-    private fun cancelPress() {
+    private fun cancelPress(cancelVoice: Boolean = true) {
+        val active = press
         press = null
+        removeCallbacks(voiceHold)
+        if (cancelVoice && active?.key?.action == KeyboardAction.Voice && !active.consumed) {
+            onAction(KeyboardAction.VoiceCancel)
+        }
         removeCallbacks(repeat)
         removeCallbacks(longPress)
         invalidate()
