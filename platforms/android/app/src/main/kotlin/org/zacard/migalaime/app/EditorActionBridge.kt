@@ -324,11 +324,15 @@ internal class EditorActionBridge(
             return false
         }
         val hasComposing = composingStart >= 0 && composingEnd >= 0 && composingStart != composingEnd
-        if (Build.VERSION.SDK_INT < 34 && hasComposing) reportedComposing = true
+        val old = Range(oldStart, oldEnd)
         val expected = expectedSelections.indexOf(next)
         if (next == selection) {
+            // A same-caret update can describe newer composing state than a
+            // delayed cursor acknowledgment. Retire its prediction as well.
+            if (Build.VERSION.SDK_INT < 34 && (old == next || expected >= 0)) {
+                reportedComposing = hasComposing
+            }
             if (expected >= 0) expectedSelections.removeAt(expected)
-            if (Build.VERSION.SDK_INT < 34 && Range(oldStart, oldEnd) == next) reportedComposing = hasComposing
             // This may also be a legitimate return to the original caret after the
             // editor briefly selected text without notifying us on the way there.
             updateCaretForRetry(next)
@@ -336,10 +340,11 @@ internal class EditorActionBridge(
         }
         // A late callback can report an earlier deletion or direct commit. If the
         // editor exposes a live offset, a real move back to that position still wins.
-        val old = Range(oldStart, oldEnd)
         if (old != selection || expected >= 0) {
             val actual = activeConnection()?.let(::readSelection)
-            if ((actual != null && actual != next) || (actual == null && expected >= 0 && old != selection)) {
+            val stalePrediction = expected >= 0 && old != selection
+            val staleComposingUpdate = Build.VERSION.SDK_INT < 34 && selection.known && old == next
+            if ((actual != null && actual != next) || (actual == null && (stalePrediction || staleComposingUpdate))) {
                 if (expected >= 0) expectedSelections.removeAt(expected)
                 return false
             }
