@@ -6,6 +6,8 @@ import android.graphics.Canvas
 import android.graphics.RectF
 import android.os.Looper
 import android.os.SystemClock
+import android.os.Vibrator
+import android.provider.Settings
 import android.view.MotionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,6 +99,24 @@ class KeyboardViewTest {
         view.touch(MotionEvent.ACTION_UP, finger)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
         assertEquals(3, actions.size)
+    }
+
+    @Test fun customTapDurationHonorsApplicationAndSystemHapticSwitches() {
+        val vibrator = shadowOf(context.getSystemService(Vibrator::class.java))
+        vibrator.setHasVibrator(true)
+        val view = keyboard()
+        fun tapWithDuration(duration: Int, enabled: Boolean = true) {
+            view.render(KeyboardUiState(settings = KeyboardSettings(haptics = enabled, hapticDurationMillis = duration)))
+            view.tap("2 abc")
+        }
+        Settings.System.putInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1)
+        tapWithDuration(17)
+        assertEquals(17L, vibrator.milliseconds)
+        tapWithDuration(18, enabled = false)
+        assertEquals(17L, vibrator.milliseconds)
+        Settings.System.putInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0)
+        tapWithDuration(19)
+        assertEquals(17L, vibrator.milliseconds)
     }
 
     @Test

@@ -7,7 +7,11 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.AudioAttributes
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.HapticFeedbackConstants
@@ -57,6 +61,11 @@ internal class KeyboardView(
     private val muted = Color.parseColor(if (dark) "#BBC6C2" else "#48605A")
     private val shadow = Color.parseColor(theme.keyShadowColor)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val touchVibrator by lazy { context.getSystemService(Vibrator::class.java) }
+    private val vibrationAttributes by lazy {
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    }
     private var state = KeyboardUiState()
     internal var keys = emptyList<Key>()
         private set
@@ -349,12 +358,29 @@ internal class KeyboardView(
 
     private fun haptic() {
         if (!state.settings.haptics) return
+        if (state.settings.hapticDurationMillis > 0 && vibrateTap(state.settings.hapticDurationMillis)) return
         val feedback = when (state.settings.hapticStrength) {
             1 -> HapticFeedbackConstants.CLOCK_TICK
             3 -> HapticFeedbackConstants.LONG_PRESS
             else -> HapticFeedbackConstants.KEYBOARD_TAP
         }
         performHapticFeedback(feedback)
+    }
+
+    @Suppress("DEPRECATION") // AudioAttributes overload supports the API 26 minimum.
+    @android.annotation.SuppressLint("MissingPermission") // Requested by the host; a missing grant falls back to the View.
+    private fun vibrateTap(duration: Int): Boolean {
+        if (!isHapticFeedbackEnabled ||
+            Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return true
+        val vibrator = touchVibrator ?: return false
+        if (!vibrator.hasVibrator()) return false
+        return try {
+            vibrator.vibrate(VibrationEffect.createOneShot(duration.coerceIn(1, 50).toLong(),
+                VibrationEffect.DEFAULT_AMPLITUDE), vibrationAttributes)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     private fun cancelPress(cancelVoice: Boolean = true) {

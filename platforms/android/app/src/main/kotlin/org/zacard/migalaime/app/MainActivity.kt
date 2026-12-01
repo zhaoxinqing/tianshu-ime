@@ -78,8 +78,11 @@ class MainActivity : Activity() {
         val settings = keyboardPreferences.settings()
         content.addView(toggle("按键声韵助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
         content.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))
-        addSlider(content, "震动强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {
+        addSlider(content, "系统触觉强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {
             listOf("轻", "中", "强")[it - 1]
+        }
+        addSlider(content, "按键震动时长", ImePreferences.HapticDuration, 0, 50, settings.hapticDurationMillis) {
+            if (it == 0) "跟随系统触觉" else "$it ms"
         }
         addSlider(content, "键盘高度", ImePreferences.HeightPercent, 75, 130, settings.heightPercent) { "$it%" }
 

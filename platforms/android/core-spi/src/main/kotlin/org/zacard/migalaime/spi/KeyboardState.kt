@@ -34,6 +34,7 @@ data class KeyboardSettings(
     val haptics: Boolean = true,
     val hapticStrength: Int = 2,
     val heightPercent: Int = 100,
+    val hapticDurationMillis: Int = 0,
 )
 
 data class SchemeKeyHints(val digits: List<Row>) {
