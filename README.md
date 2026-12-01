@@ -37,6 +37,7 @@ APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安�
 | 工件 | 离线放置方式 |
 | --- | --- |
 | `org.robolectric:nativeruntime-dist-compat:1.0.16` | 可沿用 Gradle 的 Maven Central 缓存。也可将 JAR 和 POM 放进自选本地 Maven 仓库，保持 `org/robolectric/nativeruntime-dist-compat/1.0.16/` 目录结构。 |
+| `org.robolectric:android-all-instrumented:11-robolectric-6757853-i7` | 将原名 JAR 放入自选的 Robolectric SDK 目录，供 API 30 编辑器兼容路径测试使用。 |
 | `org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` | 将原名 JAR 放入自选的 Robolectric SDK 目录，供 API 34 测试使用。 |
 | `org.robolectric:android-all-instrumented:15-robolectric-12650502-i7` | 将原名 JAR 放入同一目录，供 compileSdk 35 的资源加载使用。 |
 

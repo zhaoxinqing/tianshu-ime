@@ -219,6 +219,9 @@ val buildHostJni by tasks.registering(Exec::class) {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostJni)
+    // The JVM binds the host JNI library to one class loader. Robolectric uses a
+    // different sandbox for each Android API, so isolate the test classes by process.
+    forkEvery = 1
     val nativeDir = hostJni.get().dir("debug")
     inputs.file(nativeDir.file(System.mapLibraryName("migala_ffi")))
     systemProperty("java.library.path", nativeDir.asFile.absolutePath)

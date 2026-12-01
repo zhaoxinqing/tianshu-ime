@@ -84,7 +84,6 @@ internal class EditorActionBridge(
     fun commitCandidate(value: String): CandidateCommit {
         if (route.privateInput || editorComposing) return CandidateCommit(false)
         val input = activeConnection() ?: return CandidateCommit(false)
-        if (hasComposingSpan(input)) return CandidateCommit(false)
         val window = CONTEXT + value.length
         val before = readContext(input, window)
         val anchor = compositionAnchor
@@ -100,11 +99,12 @@ internal class EditorActionBridge(
 
         val accepted = try {
             if (Build.VERSION.SDK_INT >= 34 && before?.selection != null) {
+                if (hasComposingSpan(input) || !isCurrent()) return CandidateCommit(false)
                 // Replace the validated selection. Standard commitText can instead replace
                 // an unrelated composing range when a remote app has changed it silently.
                 input.replaceText(before.selection.first, before.selection.last, value, 1, null)
             } else {
-                input.commitText(value, 1)
+                commitAtEditorSelection(input, value, before, window)
             }
         } catch (_: RuntimeException) {
             false
@@ -114,16 +114,32 @@ internal class EditorActionBridge(
         val after = readContext(input, window)
         val caretMatches = expected == null || after?.selection == null || after.selection == expected
         val textMatches = before != null && after != null &&
-            after.before == (before.before + value).takeLast(window) && after.after == before.after
+            after.before == (before.before + value).takeLast(window) && after.after == before.after && after.selected.isEmpty()
         val changed = before != after
         if (after?.selection != null) predict(after.selection)
         else if (expected != null && (before == null || after == null || textMatches && changed)) predict(expected)
-        val confirmed = caretMatches && textMatches && changed && after?.selection?.let { it.start == it.end } != false
+        val confirmed = caretMatches && textMatches && changed
         // Opaque editors can accept input without providing readback. Keep that input
         // usable and skip learning. Observable rejection or truncation ends the phrase.
         val delivered = (before == null || after == null || confirmed) && isCurrent()
         if (delivered) compositionAnchor = after?.anchor()
         return CandidateCommit(delivered, confirmed && delivered)
+    }
+
+    private fun commitAtEditorSelection(input: InputConnection, value: String, before: EditorContext?, window: Int): Boolean {
+        if (!input.beginBatchEdit()) return false
+        return try {
+            // commitText prefers the composing region to the selection. Request the editor
+            // to finish composing, which preserves text and selection by contract.
+            // Remote return values can acknowledge dispatch rather than app execution.
+            if (!isCurrent() || !input.finishComposingText() || !isCurrent()) return false
+            if (hasComposingSpan(input)) return false
+            if (before != null && readContext(input, window) != before) return false
+            if (!isCurrent()) return false
+            input.commitText(value, 1)
+        } finally {
+            input.endBatchEdit()
+        }
     }
 
     private fun hasComposingSpan(input: InputConnection): Boolean {

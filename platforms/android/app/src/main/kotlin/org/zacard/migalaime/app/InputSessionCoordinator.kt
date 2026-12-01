@@ -18,6 +18,7 @@ internal class InputSessionCoordinator(
     private val render: (String, KeyboardUiState) -> Unit,
     private val voice: () -> Unit,
     private val reportEngineError: () -> Unit,
+    private val reportCandidateRejected: () -> Unit = {},
 ) : Closeable {
     private var editor: EditorActionBridge? = null
     private var panel = Panels.Chinese
@@ -178,8 +179,10 @@ internal class InputSessionCoordinator(
         if (effect.commit != null) {
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
             else EditorActionBridge.CandidateCommit(bridge.commit(effect.commit))
+            if (editor !== bridge) return
             if (!result.delivered) {
                 invalidateComposition()
+                if (effect.candidate && bridge.isCurrent()) reportCandidateRejected()
                 return
             }
             if (effect.candidate && !result.confirmed) unconfirmedSegment = true

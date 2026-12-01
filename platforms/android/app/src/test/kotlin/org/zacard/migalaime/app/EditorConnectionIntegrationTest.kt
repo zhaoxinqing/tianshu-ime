@@ -272,14 +272,15 @@ class EditorConnectionIntegrationTest {
         }
     }
 
-    private class Fixture(input: InputConnection, cursor: Int, end: Int = cursor) : AutoCloseable {
+    internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor) : AutoCloseable {
         private val context = RuntimeEnvironment.getApplication()
         val worker = ManualExecutor()
         val ui = ArrayDeque<() -> Unit>()
         var state = KeyboardUiState()
-        private var bound = input
+        var bound = input
+        var rejectedCandidates = 0
         val coordinator = InputSessionCoordinator({ NativeSessionEngine.open(context) }, worker, { ui.addLast(it) },
-            { _, next -> state = next }, {}, { error("Unexpected engine error") })
+            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ })
 
         init { start(input, cursor, end) }
 

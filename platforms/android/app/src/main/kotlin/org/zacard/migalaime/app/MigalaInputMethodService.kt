@@ -45,6 +45,9 @@ class MigalaInputMethodService : InputMethodService() {
                     Toast.makeText(this, R.string.engine_unavailable, Toast.LENGTH_SHORT).show()
                 }
             },
+            reportCandidateRejected = {
+                Toast.makeText(this, R.string.candidate_not_committed, Toast.LENGTH_SHORT).show()
+            },
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
         coordinator.settings(preferences.settings())
