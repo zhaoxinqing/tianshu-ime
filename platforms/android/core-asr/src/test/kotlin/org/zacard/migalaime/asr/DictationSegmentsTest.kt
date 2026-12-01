@@ -1,5 +1,9 @@
 package org.zacard.migalaime.asr
 
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,7 +14,7 @@ class DictationSegmentsTest {
         for (onset in listOf(1600, 4000, 8800)) {
             for (padded in listOf(false, true)) {
                 val cut = onset + FORCE_INTERVAL
-                val audio = voiced(cut + 6400) + ShortArray(if (padded) 16_000 else 0)
+                val audio = voiced(cut) + tone(1700, 96, 6400) + ShortArray(if (padded) 16_000 else 0)
                 val replay = Replay()
                 replay.forceFirst(audio, onset)
                 replay.feed(audio, cut + 6400)
@@ -26,25 +30,68 @@ class DictationSegmentsTest {
         }
     }
 
-    @Test fun finishRecoversSubwindowTailButSkipsDigitalSilence() {
+    @Test fun finishRequiresTwentyMillisecondsOfEvidenceForASubwindowTail() {
         val cut = 8800 + FORCE_INTERVAL
-        for (tail in listOf(ShortArray(0), voiced(320), ShortArray(320), ShortArray(1600))) {
+        for (length in listOf(0, 32, 319, 320, 575, 576, 799)) {
+            val tail = tone(600, 128, length)
             val audio = voiced(cut) + tail
             val replay = Replay()
             replay.forceFirst(audio, 8800)
             replay.feed(audio, audio.size)
-            if (tail.size == 1600) replay.detector.onFlush = DictationSegments.Detection(cut.toLong(), 1600)
+            if (length >= 576) replay.detector.onFlush = DictationSegments.Detection(cut.toLong(), length)
             replay.session.finish()
             replay.session.finish()
-            if (tail.any { it.toInt() != 0 }) replay.assertRanges(audio, 0 until cut, cut until audio.size)
+            if (length >= 320) replay.assertRanges(audio, 0 until cut, cut until audio.size)
             else replay.assertRanges(audio, 0 until cut)
         }
+    }
+
+    @Test fun inheritedDetectorStateCannotSendQuietHumOrWhiteNoiseToRecognition() {
+        for (length in listOf(320, 6400, 16_000)) {
+            for (phase in listOf(0, 73)) {
+                val noise = Random(617)
+                val tails = listOf(
+                    ShortArray(length),
+                    tone(60, 128, length, phase),
+                    tone(120, 512, length, phase),
+                    ShortArray(length) { noise.nextInt(-1, 2).toShort() },
+                    ShortArray(length) { noise.nextInt(-512, 513).toShort() },
+                )
+                for (tail in tails) {
+                    val replay = Replay()
+                    val cut = 8800 + FORCE_INTERVAL
+                    val audio = voiced(cut) + tail
+                    replay.forceFirst(audio, 8800)
+                    val end = if (length == 16_000) cut + 1952 else audio.size
+                    if (length == 16_000) replay.detector.endNaturally(cut, end)
+                    else if (length >= 576) replay.detector.onFlush = DictationSegments.Detection(cut.toLong(), length)
+                    replay.feed(audio, audio.size)
+                    replay.session.finish()
+                    replay.assertRanges(audio, 0 until cut)
+                }
+            }
+        }
+    }
+
+    @Test fun rejectingCarryOverLeavesNextIndependentVadSegmentIntact() {
+        val cut = 8800 + FORCE_INTERVAL
+        val quietEnd = cut + 6400
+        val nextStart = cut + 16_000
+        val audio = voiced(cut) + tone(60, 128, 16_000) + tone(300, 16, 6000)
+        val replay = Replay()
+        replay.forceFirst(audio, 8800)
+        replay.detector.endNaturally(cut, quietEnd)
+        replay.feed(audio, nextStart)
+        replay.detector.endNaturally(nextStart, audio.size)
+        replay.feed(audio, audio.size)
+        replay.session.finish()
+        replay.assertRanges(audio, 0 until cut, quietEnd until audio.size)
     }
 
     @Test fun continuousSpeechCanForceSplitMultipleTimesOnOneClock() {
         val first = 8800 + FORCE_INTERVAL
         val second = first + FRAME + FORCE_INTERVAL
-        val audio = voiced(second + 6400)
+        val audio = tone(450, 1000, second + 6400)
         val replay = Replay()
         replay.forceFirst(audio, 8800)
         replay.feed(audio, second - FRAME)
@@ -147,5 +194,8 @@ class DictationSegmentsTest {
         const val FRAME = 800
         const val FORCE_INTERVAL = VOICE_RATE * DICTATION_SEGMENT_SECONDS
         fun voiced(length: Int) = ShortArray(length) { (it % 32_767 + 1).toShort() }
+        fun tone(hertz: Int, amplitude: Int, length: Int, phase: Int = 0) = ShortArray(length) {
+            (amplitude * sin(2 * PI * hertz * (it + phase) / VOICE_RATE)).roundToInt().toShort()
+        }
     }
 }
