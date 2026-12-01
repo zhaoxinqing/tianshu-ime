@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import java.io.File
+import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
@@ -22,6 +23,8 @@ plugins {
     kotlin("android")
 }
 
+val releaseSigningFile = providers.environmentVariable("MIGALA_RELEASE_SIGNING_PROPERTIES")
+
 android {
     namespace = "org.zacard.migalaime.app"
     compileSdk = 35
@@ -37,8 +40,23 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
+    }
+    if (releaseSigningFile.isPresent) {
+        val signingFile = File(releaseSigningFile.get())
+        require(signingFile.isAbsolute && signingFile.isFile) { "Set MIGALA_RELEASE_SIGNING_PROPERTIES to an absolute external file path" }
+        val credentials = Properties().apply { signingFile.inputStream().use(::load) }
+        fun required(name: String) = requireNotNull(credentials.getProperty(name)?.takeIf { it.isNotEmpty() }) {
+            "Missing release signing property: $name"
+        }
+        val releaseKey = signingConfigs.create("externalRelease") {
+            storeFile = signingFile.parentFile.resolve(required("storeFile"))
+            storePassword = required("storePassword")
+            keyAlias = required("keyAlias")
+            keyPassword = required("keyPassword")
+        }
+        buildTypes.getByName("release").signingConfig = releaseKey
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
 }

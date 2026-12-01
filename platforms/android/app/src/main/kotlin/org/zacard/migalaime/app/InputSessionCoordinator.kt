@@ -30,20 +30,25 @@ internal class InputSessionCoordinator(
     private var state = KeyboardUiState()
     private var engine: SessionEngine? = null
     private var engineGeneration = -1L
+    private var engineSchemeRevision = -1L // worker only
     private var composition = Composition()
     private var pendingCommit: Long? = null // worker only
     private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
+    @Volatile private var desiredSchemeRevision = 0L
     private var closed = false
 
-    fun start(bridge: EditorActionBridge) {
+    fun start(bridge: EditorActionBridge, schemeRevision: Long = 0) {
         generation++
+        val changedScheme = desiredSchemeRevision != schemeRevision
+        desiredSchemeRevision = schemeRevision
         editor?.detach()
         editor = bridge
         panel = bridge.route.panel
         previousPanels.clear()
         state = state.copy(composition = Composition(), enterLabel = bridge.route.enterLabel,
-            allowChinese = bridge.route.allowChinese, privateInput = bridge.route.privateInput)
+            allowChinese = bridge.route.allowChinese, privateInput = bridge.route.privateInput,
+            schemeHints = state.schemeHints.takeUnless { changedScheme })
         publish()
         if (bridge.route.allowChinese) submit { prepareEngine(it); Effect() }
     }
@@ -60,6 +65,18 @@ internal class InputSessionCoordinator(
     fun settings(settings: KeyboardSettings) {
         state = state.copy(settings = settings)
         publish()
+    }
+
+    fun userDictionaryChanged() {
+        if (editor?.route?.allowChinese != true) return
+        submit {
+            val active = engine
+            if (!composition.active || active == null) Effect()
+            else {
+                active.refreshDictionary()
+                Effect(composition = active.snapshot().composition)
+            }
+        }
     }
 
     fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int,
@@ -154,6 +171,13 @@ internal class InputSessionCoordinator(
     private fun publish() = render(panel, state)
 
     private fun prepareEngine(token: Long): SessionEngine {
+        val revision = desiredSchemeRevision
+        if (engineSchemeRevision != revision) {
+            engine?.close()
+            engine = null
+            engineGeneration = -1L
+            engineSchemeRevision = revision
+        }
         val value = engine ?: engineFactory().also { engine = it }
         if (engineGeneration != token) {
             value.clear()
@@ -183,11 +207,18 @@ internal class InputSessionCoordinator(
         if (generation != token) return
         try {
             val effect = operation(token)
+            val hints = engine?.schemeHints.takeIf { engineSchemeRevision == desiredSchemeRevision }
             if (effect.candidate) pendingCommit = token
             else effect.composition?.let { composition = it }
             postToUi {
                 val bridge = if (generation == token) editor?.takeIf { it.isCurrent() } else null
-                if (bridge != null) deliver(bridge, effect, token)
+                if (bridge != null) {
+                    if (hints != null && state.schemeHints != hints) {
+                        state = state.copy(schemeHints = hints)
+                        publish()
+                    }
+                    deliver(bridge, effect, token)
+                }
                 else if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
             }
         } catch (_: Exception) {

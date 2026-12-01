@@ -26,6 +26,41 @@ fn java_string(env: &mut JNIEnv<'_>, f: impl FnOnce() -> Result<String>) -> jstr
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_validateSchemeNative(
+    mut env: JNIEnv,
+    _: JObject,
+    value: JString,
+) -> jint {
+    status(guarded(|| {
+        ShuangpinSchemeLoader::from_json(&java_text(&mut env, &value)?)?;
+        Ok(())
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_backupUserDictNative(
+    mut env: JNIEnv,
+    _: JObject,
+    user: JString,
+) -> jstring {
+    let path = java_text(&mut env, &user);
+    java_string(&mut env, || UserDict::open(path?)?.export_tsv())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_restoreUserDictNative(
+    mut env: JNIEnv,
+    _: JObject,
+    user: JString,
+    value: JString,
+) -> jint {
+    status(guarded(|| {
+        let text = java_text(&mut env, &value)?;
+        UserDict::open(java_text(&mut env, &user)?)?.merge_tsv(&text)
+    }))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_openNative(
     mut env: JNIEnv,
     _: JObject,
@@ -118,6 +153,18 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_clearNative(
     id: jlong,
 ) -> jint {
     migala_engine_clear(id as u64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_refreshUserDictNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    status(with_engine(
+        id as u64,
+        MigalaEngine::refresh_user_dictionary,
+    ))
 }
 
 #[no_mangle]

@@ -79,19 +79,28 @@ fn exact_jni_symbol_and_signature_parity() {
         .find_map(|l| l.strip_prefix("package "))
         .unwrap()
         .replace('.', "_");
-    let prefix = format!("Java_{package}_MigalaNative_");
     let rust_exports: Vec<_> = rust
         .match_indices("pub extern \"system\" fn ")
         .map(|(i, token)| &rust[i + token.len()..])
         .collect();
     let mut matched = 0;
-    for line in kotlin
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("private external fun "))
-    {
+    let (companion, instance) = kotlin.split_once("    fun key(").unwrap();
+    let declarations = [
+        (companion, "MigalaNative_00024Companion"),
+        (instance, "MigalaNative"),
+    ]
+    .into_iter()
+    .flat_map(|(source, class)| {
+        source.lines().filter_map(move |line| {
+            line.trim()
+                .strip_prefix("private external fun ")
+                .map(|declaration| (class, declaration))
+        })
+    });
+    for (class, line) in declarations {
         let (method, signature) = line.split_once('(').unwrap();
         let (parameters, result) = signature.split_once(')').unwrap();
-        let name = format!("{prefix}{method}(");
+        let name = format!("Java_{package}_{class}_{method}(");
         let declaration = rust_exports
             .iter()
             .find_map(|s| s.strip_prefix(&name))
@@ -128,7 +137,7 @@ fn exact_jni_symbol_and_signature_parity() {
         );
         matched += 1;
     }
-    assert_eq!(matched, 17);
+    assert_eq!(matched, 21);
     assert_eq!(matched, rust_exports.len());
 }
 

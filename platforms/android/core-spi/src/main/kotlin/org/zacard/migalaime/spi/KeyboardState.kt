@@ -36,6 +36,10 @@ data class KeyboardSettings(
     val heightPercent: Int = 100,
 )
 
+data class SchemeKeyHints(val digits: List<Row>) {
+    data class Row(val initials: String, val finals: String)
+}
+
 data class KeyboardUiState(
     val composition: Composition = Composition(),
     val settings: KeyboardSettings = KeyboardSettings(),
@@ -44,6 +48,7 @@ data class KeyboardUiState(
     val privateInput: Boolean = false,
     val voiceStatus: String = "",
     val voiceLevel: Int = 0,
+    val schemeHints: SchemeKeyHints? = null,
 )
 
 sealed interface KeyboardAction {

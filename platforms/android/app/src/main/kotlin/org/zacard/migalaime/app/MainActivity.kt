@@ -31,6 +31,11 @@ class MainActivity : Activity() {
     private lateinit var inputMethods: InputMethodManager
     private lateinit var enabledStatus: TextView
     private lateinit var selectedStatus: TextView
+    private lateinit var chooseInputMethod: Button
+    private lateinit var localAssetStatus: TextView
+    private val localAssetButtons = mutableListOf<Button>()
+    private val localAssets by lazy { LocalAssetOperations.get(this) }
+    private val assetObserver: () -> Unit = ::refreshLocalAssets
     private lateinit var voiceModelStatus: TextView
     private val modelOperations by lazy { VoiceModelOperations.get(applicationContext) }
     private val modelObserver: () -> Unit = ::refreshVoiceModel
@@ -49,18 +54,25 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true
         }
         content.addView(text(getString(R.string.app_name), 30f, true))
+        content.addView(section("启用向导"))
         enabledStatus = text("", 16f)
         selectedStatus = text("", 16f)
         content.addView(enabledStatus)
-        content.addView(selectedStatus)
         content.addView(Button(this).apply {
-            text = "打开系统输入法设置"
+            text = "1. 在系统设置中启用"
             setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         })
-        content.addView(Button(this).apply {
-            text = "选择当前输入法"
+        content.addView(selectedStatus)
+        chooseInputMethod = Button(this).apply {
+            text = "2. 选择米旮旯输入法"
             setOnClickListener { inputMethods.showInputMethodPicker() }
-        })
+        }
+        content.addView(chooseInputMethod)
+        content.addView(section("3. 输入法测试沙盒"))
+        content.addView(text("用这三个输入框检查九宫格、数字和密码键盘。默认方案可输入 8146，点选“中国”。", 15f))
+        content.addView(field("普通文本", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))
+        content.addView(field("数字", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, EditorInfo.IME_ACTION_NEXT))
+        content.addView(field("密码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE))
 
         content.addView(section("键盘设置"))
         val settings = keyboardPreferences.settings()
@@ -70,6 +82,25 @@ class MainActivity : Activity() {
             listOf("轻", "中", "强")[it - 1]
         }
         addSlider(content, "键盘高度", ImePreferences.HeightPercent, 75, 130, settings.heightPercent) { "$it%" }
+
+        content.addView(section("键位与词库"))
+        localAssetStatus = text("正在读取键位状态", 16f)
+        content.addView(localAssetStatus)
+        addAssetButton(content, "导入键位 JSON") { pickLocalAsset(LocalAssetOperations.Action.ImportScheme) }
+        addAssetButton(content, "导出当前键位 JSON") { pickLocalAsset(LocalAssetOperations.Action.ExportScheme) }
+        addAssetButton(content, "恢复默认键位") {
+            AlertDialog.Builder(this).setTitle("恢复米旮旯3默认键位？")
+                .setMessage("将移除当前自定义方案，下次打开键盘时生效。")
+                .setPositiveButton("恢复") { _, _ -> if (!localAssets.resetScheme()) assetBusy() }
+                .setNegativeButton("取消", null).show()
+        }
+        addAssetButton(content, "备份用户词库 TSV") { pickLocalAsset(LocalAssetOperations.Action.ExportDictionary) }
+        addAssetButton(content, "合并用户词库备份") {
+            AlertDialog.Builder(this).setTitle("合并本地用户词库？")
+                .setMessage("添加备份中的新词条。本机已有的词频、置顶和屏蔽设置保留。")
+                .setPositiveButton("选择备份") { _, _ -> pickLocalAsset(LocalAssetOperations.Action.ImportDictionary) }
+                .setNegativeButton("取消", null).show()
+        }
 
         content.addView(section("离线语音"))
         voiceModelStatus = text("", 16f)
@@ -89,10 +120,8 @@ class MainActivity : Activity() {
             setOnClickListener { if (!modelOperations.busy) manageVoiceModels() }
         })
         refreshVoiceModel()
-        content.addView(section("输入法测试沙盒"))
-        content.addView(field("普通文本", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))
-        content.addView(field("数字", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, EditorInfo.IME_ACTION_NEXT))
-        content.addView(field("密码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE))
+        content.addView(section("隐私"))
+        content.addView(text("米旮旯没有联网权限。键位和学习记录保存在本机，备份由你选择保存位置。只有主动使用离线语音时才申请麦克风权限，密码及禁个性化输入框停用语音和学习。", 15f))
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             addView(content)
@@ -114,6 +143,8 @@ class MainActivity : Activity() {
         refreshStatus()
         if (modelOperations.outcome == null && !modelOperations.busy) modelOperations.recover()
         modelOperations.observe(modelObserver)
+        localAssets.observe(assetObserver)
+        localAssets.loadStatus()
     }
 
     override fun onResume() {
@@ -123,6 +154,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         modelOperations.removeObserver(modelObserver)
+        localAssets.removeObserver(assetObserver)
         contentResolver.unregisterContentObserver(settingsObserver)
         super.onStop()
     }
@@ -130,7 +162,42 @@ class MainActivity : Activity() {
     @Deprecated("Uses the platform SAF activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 2 && resultCode == RESULT_OK) data?.data?.let(::importVoiceModel)
+        val uri = if (resultCode == RESULT_OK) data?.data else null
+        if (requestCode == 2) uri?.let(::importVoiceModel)
+        else LocalAssetOperations.Action.entries.find { it.request == requestCode }?.let {
+            if (!localAssets.completePicker(it, uri)) assetBusy()
+        }
+    }
+
+    private fun addAssetButton(content: LinearLayout, label: String, click: () -> Unit) {
+        val button = Button(this).apply { text = label; setOnClickListener { click() } }
+        localAssetButtons.add(button)
+        content.addView(button)
+    }
+
+    private fun pickLocalAsset(action: LocalAssetOperations.Action) {
+        if (!localAssets.beginPicker(action)) return assetBusy()
+        val intent = Intent(if (action.filename == null) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = action.mime
+            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            action.filename?.let { putExtra(Intent.EXTRA_TITLE, it) }
+        }
+        try {
+            startActivityForResult(intent, action.request)
+        } catch (_: android.content.ActivityNotFoundException) {
+            localAssets.completePicker(action, null)
+            Toast.makeText(this, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun assetBusy() = Toast.makeText(this, "正在处理本地文件，完成后可重试", Toast.LENGTH_SHORT).show()
+
+    private fun refreshLocalAssets() {
+        localAssetButtons.forEach { it.isEnabled = !localAssets.busy }
+        localAssetStatus.text = if (localAssets.busy) "正在处理本地文件" else listOfNotNull(
+            localAssets.schemeName?.let { "当前键位 · $it" } ?: "当前键位状态待读取", localAssets.message,
+        ).joinToString("\n")
     }
 
     private fun importVoiceModel(uri: Uri) {
@@ -174,6 +241,7 @@ class MainActivity : Activity() {
         val selected = current?.let(ComponentName::unflattenFromString) == component
         enabledStatus.text = if (enabled) "系统状态 · 已启用" else "系统状态 · 未启用"
         selectedStatus.text = if (selected) "当前输入法 · 米旮旯" else "当前输入法 · 其他"
+        chooseInputMethod.isEnabled = enabled
     }
 
     private fun text(value: String, size: Float, bold: Boolean = false) = TextView(this).apply {

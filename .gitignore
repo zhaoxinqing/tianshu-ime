@@ -11,6 +11,10 @@ local.properties
 *.aab
 *.ap_
 *.dex
+*.jks
+*.keystore
+*.p12
+release-signing.properties
 .cxx/
 **/.cxx/
 captures/

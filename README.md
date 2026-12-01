@@ -8,6 +8,7 @@
 ## 文档索引
 - [项目开发文档（PRD 与跨端技术架构规格 v1.1）](docs/项目开发文档.md)
 - [Android 离线语音模型与设备验收](docs/android-m3-voice.md)
+- [Android 本地备份、键位与 Release 签名](docs/android-m4-local-assets.md)
 
 ## Android 本地构建
 
@@ -28,7 +29,7 @@ printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 ./gradlew :app:assembleDebug
 ```
 
-APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，从宿主页打开系统输入法设置，启用并选择米旮旯输入法，然后用测试沙盒体验文本、数字和密码输入。
+APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，在宿主启用向导依次进入系统设置、选择米旮旯，再用测试沙盒体验普通文本、数字和密码输入。设置页可通过系统文件选择器导入或导出键位 JSON、备份或合并用户词库，以及管理离线语音模型。
 
 ### Android 测试与离线复现
 

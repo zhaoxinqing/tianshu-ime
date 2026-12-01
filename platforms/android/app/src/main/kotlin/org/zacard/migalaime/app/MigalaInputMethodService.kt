@@ -22,6 +22,8 @@ import java.util.concurrent.Executors
 
 class MigalaInputMethodService : InputMethodService() {
     private lateinit var coordinator: InputSessionCoordinator
+    private val localAssets by lazy { LocalAssetOperations.get(this) }
+    private val dictionaryObserver = { coordinator.userDictionaryChanged() }
     private lateinit var preferences: ImePreferences
     private val main = Handler(Looper.getMainLooper())
     private var host: KeyboardHost? = null
@@ -69,6 +71,7 @@ class MigalaInputMethodService : InputMethodService() {
             },
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
+        localAssets.observeDictionary(dictionaryObserver)
         coordinator.settings(preferences.settings())
     }
 
@@ -85,7 +88,8 @@ class MigalaInputMethodService : InputMethodService() {
         stopVoice()
         engineErrorShown = false
         host?.resetPanel()
-        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd))
+        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd),
+            localAssets.schemeRevision)
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
     }
 
@@ -254,6 +258,7 @@ class MigalaInputMethodService : InputMethodService() {
         preferences.preferences.unregisterOnSharedPreferenceChangeListener(settingsListener)
         stopVoice()
         voiceSession.close()
+        localAssets.removeDictionaryObserver(dictionaryObserver)
         coordinator.close()
         host = null
         super.onDestroy()

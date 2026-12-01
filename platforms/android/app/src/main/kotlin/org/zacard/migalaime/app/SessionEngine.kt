@@ -7,6 +7,7 @@ import org.zacard.migalaime.spi.CandidateKind
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.PinyinChoice
+import org.zacard.migalaime.spi.SchemeKeyHints
 import java.io.Closeable
 import java.io.File
 import java.nio.file.Files
@@ -22,11 +23,13 @@ internal data class EngineSnapshot(
 internal data class ConfirmedPhrase(val text: String, val reading: String)
 
 internal interface SessionEngine : Closeable {
+    val schemeHints: SchemeKeyHints? get() = null
     fun key(digit: Int)
     fun checkpoint()
     fun settle(keep: Boolean)
     fun backspace()
     fun clear()
+    fun refreshDictionary() = Unit
     fun lock(choice: PinyinChoice)
     fun select(index: Int)
     fun learn(phrase: ConfirmedPhrase)
@@ -35,12 +38,16 @@ internal interface SessionEngine : Closeable {
     fun snapshot(): EngineSnapshot
 }
 
-internal class NativeSessionEngine(private val native: MigalaNative) : SessionEngine {
+internal class NativeSessionEngine(
+    private val native: MigalaNative,
+    override val schemeHints: SchemeKeyHints? = null,
+) : SessionEngine {
     override fun key(digit: Int) = native.keyDeferred('0'.code + digit)
     override fun checkpoint() = native.checkpointComposition()
     override fun settle(keep: Boolean) = native.settleComposition(keep)
     override fun backspace() = native.backspace()
     override fun clear() = native.clear()
+    override fun refreshDictionary() = native.refreshUserDict()
     override fun lock(choice: PinyinChoice) = native.lockSyllable(choice.slot, choice.spelling)
     override fun select(index: Int) = native.selectCandidateDeferred(index)
     override fun learn(phrase: ConfirmedPhrase) = native.learnCommittedPhrase(phrase.text, phrase.reading)
@@ -64,9 +71,9 @@ internal class NativeSessionEngine(private val native: MigalaNative) : SessionEn
             } finally {
                 staged.delete()
             }
-            val scheme = context.assets.open("migala3.json").bufferedReader().use { it.readText() }
-            val user = context.filesDir.resolve("user_dict.sqlite3")
-            return NativeSessionEngine(MigalaNative.open(dictionary.absolutePath, user.absolutePath, scheme))
+            val scheme = LocalAssetStore(context).scheme()
+            val user = context.filesDir.resolve(LocalAssetStore.UserDictionaryFile)
+            return NativeSessionEngine(MigalaNative.open(dictionary.absolutePath, user.absolutePath, scheme.json), scheme.hints)
         }
 
         internal fun parseSnapshot(json: String): EngineSnapshot {

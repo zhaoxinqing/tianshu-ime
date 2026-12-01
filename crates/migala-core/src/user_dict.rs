@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fmt::Write,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -171,61 +172,102 @@ impl UserDict {
     }
 
     pub fn import_tsv(&mut self, text: &str) -> Result<()> {
-        let mut lines = text.lines();
-        let version = match lines.next() {
-            Some("# migala-userdict\t1") => 1,
-            Some("# migala-userdict\t2") => 2,
-            _ => {
-                return Err(invalid(
-                    "missing or unsupported migala-userdict TSV version",
-                ))
+        let rows = parse_tsv(text)?;
+        self.write_tsv_rows(rows, true)
+    }
+
+    /// Restore missing rows while preserving all local state for matching words and readings.
+    pub fn merge_tsv(&mut self, text: &str) -> Result<()> {
+        let mut unique = BTreeMap::new();
+        for row in parse_tsv(text)? {
+            let key = (row.word.clone(), row.pinyin.clone());
+            if unique.get(&key).is_some_and(|first| *first != row) {
+                return Err(invalid("conflicting duplicate TSV row"));
             }
-        };
-        let tx = self.connection.transaction()?;
+            unique.insert(key, row);
+        }
+        self.write_tsv_rows(unique.into_values(), false)
+    }
+
+    fn write_tsv_rows(
+        &mut self,
+        rows: impl IntoIterator<Item = UserWord>,
+        replace: bool,
+    ) -> Result<()> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
-            let mut insert = tx.prepare_cached("INSERT INTO words(word,pinyin,freq,pinned,blocked,last_used_at) VALUES(?1,?2,?3,?4,?5,?6)
-                ON CONFLICT(word,pinyin) DO UPDATE SET freq=excluded.freq,pinned=excluded.pinned,blocked=excluded.blocked,last_used_at=excluded.last_used_at")?;
-            for (offset, line) in lines.enumerate() {
-                if line.is_empty()
-                    || (line.starts_with("# ") && !line.starts_with("# migala-userdict"))
-                {
-                    continue;
-                }
-                let number = offset + 2;
-                let fields: Vec<_> = line.split('\t').collect();
-                if fields.len() != version + 4 {
-                    return Err(invalid(format!("invalid TSV row {number}")));
-                }
-                let (word, pinyin) = normalize(fields[0], fields[1])?;
-                let flag = |v| match v {
-                    "0" => Ok(false),
-                    "1" => Ok(true),
-                    _ => Err(invalid(format!("invalid TSV flag on row {number}"))),
-                };
-                let number_value = |v: &str| {
-                    v.parse::<i64>()
-                        .ok()
-                        .filter(|x| *x >= 0)
-                        .ok_or_else(|| invalid(format!("invalid TSV integer on row {number}")))
-                };
-                let time = if version == 2 {
-                    number_value(fields[5])?
-                } else {
-                    0
-                };
+            let suffix = if replace {
+                "DO UPDATE SET freq=excluded.freq,pinned=excluded.pinned,blocked=excluded.blocked,last_used_at=excluded.last_used_at"
+            } else {
+                "DO NOTHING"
+            };
+            let mut insert = tx.prepare_cached(&format!("INSERT INTO words(word,pinyin,freq,pinned,blocked,last_used_at) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(word,pinyin) {suffix}"))?;
+            for row in rows {
                 insert.execute(params![
-                    word,
-                    pinyin,
-                    number_value(fields[2])?,
-                    flag(fields[3])?,
-                    flag(fields[4])?,
-                    time
+                    row.word,
+                    row.pinyin,
+                    row.frequency,
+                    row.pinned,
+                    row.blocked,
+                    row.last_used_at
                 ])?;
             }
         }
         tx.commit()?;
         Ok(())
     }
+}
+
+fn parse_tsv(text: &str) -> Result<Vec<UserWord>> {
+    let mut lines = text.lines();
+    let version = match lines.next() {
+        Some("# migala-userdict\t1") => 1,
+        Some("# migala-userdict\t2") => 2,
+        _ => {
+            return Err(invalid(
+                "missing or unsupported migala-userdict TSV version",
+            ))
+        }
+    };
+    let mut rows = Vec::new();
+    for (offset, line) in lines.enumerate() {
+        if line.is_empty() || (line.starts_with("# ") && !line.starts_with("# migala-userdict")) {
+            continue;
+        }
+        let number = offset + 2;
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() != version + 4 {
+            return Err(invalid(format!("invalid TSV row {number}")));
+        }
+        let (word, pinyin) = normalize(fields[0], fields[1])?;
+        let flag = |v| match v {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            _ => Err(invalid(format!("invalid TSV flag on row {number}"))),
+        };
+        let number_value = |v: &str| {
+            v.parse::<i64>()
+                .ok()
+                .filter(|x| *x >= 0)
+                .ok_or_else(|| invalid(format!("invalid TSV integer on row {number}")))
+        };
+        let time = if version == 2 {
+            number_value(fields[5])?
+        } else {
+            0
+        };
+        rows.push(UserWord {
+            word,
+            pinyin,
+            frequency: number_value(fields[2])?,
+            pinned: flag(fields[3])?,
+            blocked: flag(fields[4])?,
+            last_used_at: time,
+        });
+    }
+    Ok(rows)
 }
 
 fn normalize(word: &str, pinyin: &str) -> Result<(String, String)> {

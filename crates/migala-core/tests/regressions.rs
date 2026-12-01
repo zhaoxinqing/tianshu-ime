@@ -458,6 +458,32 @@ fn previous_sqlite_and_backup_formats_preserve_learned_rows() {
 }
 
 #[test]
+fn merge_keeps_local_state_and_rolls_back_after_sql_write_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("restore.sqlite3");
+    let mut target = UserDict::open(&path).unwrap();
+    let local = UserDict::open(&path).unwrap();
+    local.learn("重", "chong", 6).unwrap();
+    local.set_pinned("重", "chong", true).unwrap();
+    let before = local.export_tsv().unwrap();
+    let backup =
+        "# migala-userdict\t2\n三\tsan\t3\t0\t0\t8\n二\ter\t2\t1\t0\t7\n重\tchong\t1\t0\t1\t5\n";
+    let external = rusqlite::Connection::open(&path).unwrap();
+    external.execute_batch("CREATE TRIGGER test_write_failure BEFORE INSERT ON words WHEN NEW.word='二' BEGIN SELECT RAISE(ABORT, 'fixture'); END;").unwrap();
+    assert!(target.merge_tsv(backup).is_err());
+    assert_eq!(before, local.export_tsv().unwrap());
+    external
+        .execute_batch("DROP TRIGGER test_write_failure;")
+        .unwrap();
+    target.merge_tsv(backup).unwrap();
+    let merged = local.export_tsv().unwrap();
+    target.merge_tsv(backup).unwrap();
+    assert_eq!(merged, local.export_tsv().unwrap());
+    assert!(merged.contains("重\tchong\t6\t1\t0\t"));
+    assert!(merged.contains("二\ter\t2\t1\t0\t7\n"));
+}
+
+#[test]
 fn starter_dictionary_ten_syllable_latency() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
     let dict = unsafe { StaticDictionary::open(path).unwrap() };

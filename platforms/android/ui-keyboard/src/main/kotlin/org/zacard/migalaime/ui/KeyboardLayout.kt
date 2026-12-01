@@ -108,14 +108,23 @@ internal class KeyboardLayout(private val dp: Float) {
         }
         sideKeys(side, x[1], top, row * 3, sideOffset)
         fun cell(column: Int, line: Int, lines: Int = 1) = RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
+        fun hint(digit: Int, default: String) = if (state.settings.showKeyHints) {
+            state.schemeHints?.digits?.get(digit)?.finals ?: default
+        } else ""
         for (index in 0..8) {
             val digit = index + 1
-            keys += Key(if (state.settings.showKeyHints) labels[index] else "$digit", cell(1 + index % 3, index / 3),
-                KeyboardAction.Digit(digit), hint = if (state.settings.showKeyHints) hints[index] else "")
+            val custom = state.schemeHints?.digits?.get(digit)
+            val label = when {
+                !state.settings.showKeyHints -> "$digit"
+                custom == null -> labels[index]
+                custom.initials.isEmpty() -> "$digit"
+                else -> "$digit ${custom.initials}"
+            }
+            keys += Key(label, cell(1 + index % 3, index / 3), KeyboardAction.Digit(digit), hint = hint(digit, hints[index]))
         }
         keys += Key("符", cell(0, 3), KeyboardAction.Switch(Panels.Symbols))
         keys += Key("123", cell(1, 3), KeyboardAction.Switch(Panels.Number))
-        keys += Key("0 / ␣", cell(2, 3), KeyboardAction.Digit(0), hint = if (state.settings.showKeyHints) "u ü ei" else "", gesture = Gesture.Cursor)
+        keys += Key("0 / ␣", cell(2, 3), KeyboardAction.Digit(0), hint = hint(0, "u ü ei"), gesture = Gesture.Cursor)
         keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         if (!state.privateInput) keys += Key("🎤", cell(4, 1), KeyboardAction.Voice)

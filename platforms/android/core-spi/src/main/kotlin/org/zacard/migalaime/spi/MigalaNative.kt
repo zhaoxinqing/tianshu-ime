@@ -9,6 +9,16 @@ class MigalaNative private constructor() : Closeable {
     companion object {
         init { System.loadLibrary("migala_ffi") }
 
+        fun validateScheme(json: String) = validateSchemeNative(json) == 0
+        fun backupUserDict(path: String): String = checkNotNull(backupUserDictNative(path))
+        fun restoreUserDict(path: String, tsv: String) {
+            check(restoreUserDictNative(path, tsv) == 0) { "Could not merge user dictionary" }
+        }
+
+        private external fun validateSchemeNative(json: String): Int
+        private external fun backupUserDictNative(path: String): String?
+        private external fun restoreUserDictNative(path: String, tsv: String): Int
+
         /** Use a private dictionary file and install updates by atomic rename. */
         fun open(dictPath: String, userDictPath: String, schemeJson: String? = null): MigalaNative {
             val engine = MigalaNative()
@@ -25,6 +35,7 @@ class MigalaNative private constructor() : Closeable {
     fun settleComposition(keep: Boolean) = checked(settleNative(id(), keep))
     fun backspace() = checked(backspaceNative(id()))
     fun clear() = checked(clearNative(id()))
+    fun refreshUserDict() = checked(refreshUserDictNative(id()))
     fun lockSyllable(slot: Int, syllable: String) = checked(lockNative(id(), slot, syllable))
     fun selectCandidate(index: Int) = checked(selectNative(id(), index))
     fun selectCandidateDeferred(index: Int) = checked(selectDeferredNative(id(), index))
@@ -51,6 +62,7 @@ class MigalaNative private constructor() : Closeable {
     private external fun settleNative(id: Long, keep: Boolean): Int
     private external fun backspaceNative(id: Long): Int
     private external fun clearNative(id: Long): Int
+    private external fun refreshUserDictNative(id: Long): Int
     private external fun lockNative(id: Long, slot: Int, value: String): Int
     private external fun selectNative(id: Long, index: Int): Int
     private external fun selectDeferredNative(id: Long, index: Int): Int

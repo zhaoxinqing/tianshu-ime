@@ -537,6 +537,12 @@ impl MigalaEngine {
         self.refresh()
     }
 
+    /// Update candidates after another SQLite connection has committed a user-dictionary edit.
+    pub fn refresh_user_dictionary(&mut self) -> Result<()> {
+        self.reset_event();
+        self.refresh()
+    }
+
     fn refresh(&mut self) -> Result<()> {
         if let Some(raw) = self.extension_input.clone() {
             if self.intercept(&raw) {
