@@ -130,7 +130,7 @@ class EditorActionBridgeTest {
         }
     }
 
-    private fun bridge(input: RecordingInput) = EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT), input.start, input.end, checkedInsertion = true)
+    private fun bridge(input: RecordingInput) = EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT), input.start, input.end)
 
     private fun route(type: Int, options: Int = 0) = EditorRoute.from(EditorInfo().apply { inputType = type; imeOptions = options })
 }

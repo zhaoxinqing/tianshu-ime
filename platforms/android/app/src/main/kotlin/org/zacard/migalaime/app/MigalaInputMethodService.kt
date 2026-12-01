@@ -54,6 +54,12 @@ class MigalaInputMethodService : InputMethodService() {
             reportSelectionRequired = {
                 Toast.makeText(this, R.string.insertion_caret_required, Toast.LENGTH_SHORT).show()
             },
+            reportEditorComposing = {
+                Toast.makeText(this, R.string.editor_composing, Toast.LENGTH_SHORT).show()
+            },
+            reportContextChanged = {
+                Toast.makeText(this, R.string.editor_context_changed, Toast.LENGTH_SHORT).show()
+            },
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
         coordinator.settings(preferences.settings())
@@ -72,8 +78,7 @@ class MigalaInputMethodService : InputMethodService() {
         stopVoice()
         engineErrorShown = false
         host?.resetPanel()
-        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd,
-            info.extras?.getBoolean(CHECKED_INSERTION) == true))
+        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd))
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
     }
 
@@ -85,7 +90,7 @@ class MigalaInputMethodService : InputMethodService() {
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+        coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {

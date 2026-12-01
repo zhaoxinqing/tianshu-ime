@@ -270,7 +270,7 @@ class EditorConnectionIntegrationTest {
         }
     }
 
-    internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor, private val checkedInsertion: Boolean = true) : AutoCloseable {
+    internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor) : AutoCloseable {
         private val context = RuntimeEnvironment.getApplication()
         val worker = ManualExecutor()
         val ui = ArrayDeque<() -> Unit>()
@@ -279,15 +279,18 @@ class EditorConnectionIntegrationTest {
         var rejectedCandidates = 0
         var blockedCommits = 0
         var caretRequired = 0
+        var editorComposing = 0
+        var contextChanged = 0
         val coordinator = InputSessionCoordinator({ NativeSessionEngine.open(context) }, worker, { ui.addLast(it) },
-            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ }, { blockedCommits++ }, { caretRequired++ })
+            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ },
+            { blockedCommits++ }, { caretRequired++ }, { editorComposing++ }, { contextChanged++ })
 
         init { start(input, cursor, end) }
 
         fun start(input: InputConnection, cursor: Int, end: Int = cursor) {
             bound = input
             val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
-            coordinator.start(EditorActionBridge({ bound }, EditorRoute.from(info), cursor, end, checkedInsertion = checkedInsertion))
+            coordinator.start(EditorActionBridge({ bound }, EditorRoute.from(info), cursor, end))
         }
 
         fun type(digits: String) {

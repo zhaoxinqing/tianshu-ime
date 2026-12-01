@@ -21,6 +21,8 @@ internal class InputSessionCoordinator(
     private val reportCandidateRejected: () -> Unit = {},
     private val reportUnsupportedCommit: () -> Unit = {},
     private val reportSelectionRequired: () -> Unit = {},
+    private val reportEditorComposing: () -> Unit = {},
+    private val reportContextChanged: () -> Unit = {},
 ) : Closeable {
     private var editor: EditorActionBridge? = null
     private var panel = Panels.Chinese
@@ -36,6 +38,7 @@ internal class InputSessionCoordinator(
 
     fun start(bridge: EditorActionBridge) {
         generation++
+        editor?.detach()
         editor = bridge
         panel = bridge.route.panel
         previousPanels.clear()
@@ -47,6 +50,7 @@ internal class InputSessionCoordinator(
 
     fun finish() {
         val token = ++generation
+        editor?.detach()
         editor = null
         state = state.copy(composition = Composition())
         publish()
@@ -58,9 +62,12 @@ internal class InputSessionCoordinator(
         publish()
     }
 
-    fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int) {
+    fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int,
+                        composingStart: Int = -1, composingEnd: Int = -1) {
         val bridge = editor ?: return
-        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end)) invalidateComposition()
+        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd)) {
+            invalidateComposition()
+        }
     }
 
     private fun invalidateComposition() {
@@ -232,12 +239,9 @@ internal class InputSessionCoordinator(
                 if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 return
             }
-            if (result == EditorActionBridge.CommitResult.Blocked || result == EditorActionBridge.CommitResult.SelectionRequired) {
+            if (result.blocked) {
                 if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
-                if (bridge.isCurrent()) {
-                    if (result == EditorActionBridge.CommitResult.SelectionRequired) reportSelectionRequired()
-                    else reportUnsupportedCommit()
-                }
+                if (bridge.isCurrent()) reportCommitIssue(result)
                 return
             }
             if (result == EditorActionBridge.CommitResult.Unconfirmed) {
@@ -271,12 +275,7 @@ internal class InputSessionCoordinator(
 
     private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
         when (action) {
-            is KeyboardAction.Text -> when (bridge.commit(action.value, action.cursorInsidePair, dictated)) {
-                EditorActionBridge.CommitResult.Blocked -> reportUnsupportedCommit()
-                EditorActionBridge.CommitResult.SelectionRequired -> reportSelectionRequired()
-                EditorActionBridge.CommitResult.Unconfirmed -> reportCandidateRejected()
-                EditorActionBridge.CommitResult.Dispatched, EditorActionBridge.CommitResult.Confirmed -> Unit
-            }
+            is KeyboardAction.Text -> reportCommitIssue(bridge.commit(action.value, action.cursorInsidePair, dictated))
             is KeyboardAction.Cursor -> bridge.moveCursorBy(action.delta)
             KeyboardAction.Backspace -> bridge.backspace()
             KeyboardAction.Enter -> bridge.enter()
@@ -284,10 +283,20 @@ internal class InputSessionCoordinator(
         }
     }
 
+    private fun reportCommitIssue(result: EditorActionBridge.CommitResult) = when (result) {
+        EditorActionBridge.CommitResult.Blocked -> reportUnsupportedCommit()
+        EditorActionBridge.CommitResult.SelectionRequired -> reportSelectionRequired()
+        EditorActionBridge.CommitResult.EditorComposing -> reportEditorComposing()
+        EditorActionBridge.CommitResult.ContextChanged -> reportContextChanged()
+        EditorActionBridge.CommitResult.Unconfirmed -> reportCandidateRejected()
+        EditorActionBridge.CommitResult.Dispatched, EditorActionBridge.CommitResult.Confirmed -> Unit
+    }
+
     override fun close() {
         if (closed) return
         closed = true
         generation++
+        editor?.detach()
         editor = null
         worker.execute {
             engine?.close()

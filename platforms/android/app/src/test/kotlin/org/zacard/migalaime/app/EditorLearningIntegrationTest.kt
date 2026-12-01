@@ -198,7 +198,11 @@ class EditorLearningIntegrationTest {
         assertEquals("ab😀cd", f.input.value)
         assertEquals(1, f.input.start)
         assertEquals(5, f.input.end)
-        assertFalse(f.state.composition.active)
+        assertTrue(f.state.composition.active)
+        f.select("中国")
+        f.flush()
+        assertEquals("ab😀cd", f.input.value)
+        assertTrue(f.rows().isEmpty())
     }
 
     @Test fun cursorSlideCancelsCandidatesOrRawEncodingAndMovesAcrossCommittedText() {
@@ -232,7 +236,7 @@ class EditorLearningIntegrationTest {
             input = next
             bound = next
             val info = EditorInfo().apply { inputType = type }
-            coordinator.start(EditorActionBridge({ next.takeIf { bound === next } }, EditorRoute.from(info), next.start, next.end, checkedInsertion = true))
+            coordinator.start(EditorActionBridge({ next.takeIf { bound === next } }, EditorRoute.from(info), next.start, next.end))
         }
 
         fun type(digits: String) {
