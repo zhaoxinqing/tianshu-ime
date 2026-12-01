@@ -24,7 +24,7 @@ class SherpaEngine : AsrEngineProvider {
     private var hold = FloatArray(0)
     private var held = 0
     private var heardSpeech = false
-    private var dictation: DictationPcm? = null
+    private var dictation: DictationSegments? = null
 
     override fun load(modelDirectory: File) {
         close()
@@ -39,7 +39,8 @@ class SherpaEngine : AsrEngineProvider {
         recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = model))
         try {
             vad = Vad(config = VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(
-                model = path("silero_vad.onnx"), minSilenceDuration = .55f, maxSpeechDuration = 20f,
+                model = path("silero_vad.onnx"), minSilenceDuration = .55f,
+                windowSize = SILERO_WINDOW_SHIFT, maxSpeechDuration = DICTATION_SEGMENT_SECONDS.toFloat(),
             )))
         } catch (failure: Throwable) {
             close()
@@ -59,7 +60,7 @@ class SherpaEngine : AsrEngineProvider {
         this.mode = mode
         segment = onSegment
         if (mode == AsrMode.PushToTalk) hold = FloatArray(VOICE_RATE * MAX_UTTERANCE_SECONDS)
-        else dictation = DictationPcm()
+        else dictation = DictationSegments(SherpaDetector(checkNotNull(vad)), ::recognizeSegment)
     }
 
     override fun append(samples: ShortArray) {
@@ -73,17 +74,7 @@ class SherpaEngine : AsrEngineProvider {
             }
             held += count
         } else {
-            val pcm = checkNotNull(dictation)
-            val detector = checkNotNull(vad)
-            pcm.append(samples)
-            detector.acceptWaveform(FloatArray(samples.size) { samples[it] / 32768f })
-            drainSegments()
-            if (pcm.observeSpeech(detector.isSpeechDetected())) {
-                detector.flush()
-                drainSegments()
-                detector.reset()
-                pcm.detectorReset()
-            }
+            checkNotNull(dictation).append(samples)
         }
     }
 
@@ -96,24 +87,16 @@ class SherpaEngine : AsrEngineProvider {
                 if (heardSpeech || !detector.empty()) decode(audio) else ""
             }
         } else {
-            checkNotNull(vad).flush()
-            drainSegments()
+            dictation?.finish()
             ""
         }
     } finally {
         cancel()
     }
 
-    private fun drainSegments() {
-        val detector = checkNotNull(vad)
-        while (!detector.empty()) {
-            val detected = detector.front()
-            detector.pop()
-            val samples = checkNotNull(dictation).take(detected.start, detected.samples.size)
-            if (samples.isEmpty()) continue
-            val text = decode(samples)
-            if (text.isNotBlank()) segment?.invoke(text)
-        }
+    private fun recognizeSegment(samples: FloatArray) {
+        val text = decode(samples)
+        if (text.isNotBlank()) segment?.invoke(text)
     }
 
     private fun decode(samples: FloatArray): String {
@@ -144,5 +127,18 @@ class SherpaEngine : AsrEngineProvider {
         vad = null
         recognizer?.release()
         recognizer = null
+    }
+
+    private class SherpaDetector(private val vad: Vad) : DictationSegments.Detector {
+        override fun acceptWaveform(samples: FloatArray) = vad.acceptWaveform(samples)
+        override fun isSpeechDetected() = vad.isSpeechDetected()
+        override fun flush() = vad.flush()
+
+        override fun poll(): DictationSegments.Detection? {
+            if (vad.empty()) return null
+            val detected = vad.front()
+            vad.pop()
+            return DictationSegments.Detection(detected.start, detected.samples.size)
+        }
     }
 }

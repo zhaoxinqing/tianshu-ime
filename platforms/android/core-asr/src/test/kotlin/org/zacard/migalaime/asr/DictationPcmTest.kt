@@ -19,20 +19,13 @@ class DictationPcmTest {
         assertArrayEquals(audio.scaled(0, 50_628), pcm.take(3_680, 46_948), 0f)
     }
 
-    @Test fun adjacentSegmentsAndDetectorResetDoNotResubmitSamples() {
+    @Test fun adjacentSegmentsDoNotResubmitSamples() {
         val pcm = DictationPcm(rate = 10)
         val audio = ShortArray(290) { it.toShort() }
         pcm.append(audio)
         assertArrayEquals(audio.scaled(0, 40), pcm.take(5, 35), 0f)
         assertArrayEquals(audio.scaled(40, 80), pcm.take(45, 35), 0f)
         assertEquals(0, pcm.take(45, 35).size)
-        assertFalse(pcm.observeSpeech(true))
-        pcm.append(ShortArray(200))
-        assertTrue(pcm.observeSpeech(true))
-        pcm.detectorReset()
-        val next = ShortArray(30) { (1000 + it).toShort() }
-        pcm.append(next)
-        assertArrayEquals(next.scaled(0, 30), pcm.take(6, 24), 0f)
     }
 
     @Test fun wrapKeepsAvailableSamplesAndSilenceDoesNotTriggerCut() {
