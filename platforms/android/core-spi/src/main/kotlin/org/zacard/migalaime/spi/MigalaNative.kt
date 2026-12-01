@@ -1,9 +1,53 @@
 package org.zacard.migalaime.spi
 
-class MigalaNative private constructor(private var handle: Long) : AutoCloseable {
-    companion object { init { runCatching { System.loadLibrary("migala_ffi") } }; @JvmStatic external fun create(schemeJson: String): Long }
-    private external fun keyNative(handle: Long, key: Int): Int
-    private external fun destroy(handle: Long)
-    fun key(key: Char): Int = keyNative(handle, key.code)
-    override fun close() { if (handle != 0L) { destroy(handle); handle = 0L } }
+import java.io.Closeable
+import java.util.concurrent.atomic.AtomicLong
+
+class MigalaNative private constructor() : Closeable {
+    private val handle = AtomicLong(0)
+
+    companion object {
+        init { System.loadLibrary("migala_ffi") }
+
+        /** Use a private dictionary file and install updates by atomic rename. */
+        fun open(dictPath: String, userDictPath: String, schemeJson: String? = null): MigalaNative {
+            val engine = MigalaNative()
+            val id = engine.openNative(dictPath, userDictPath, schemeJson)
+            check(id != 0L) { "Could not open Migala engine" }
+            engine.handle.set(id)
+            return engine
+        }
+    }
+
+    fun key(codePoint: Int) = checked(keyNative(id(), codePoint))
+    fun backspace() = checked(backspaceNative(id()))
+    fun clear() = checked(clearNative(id()))
+    fun lockSyllable(slot: Int, syllable: String) = checked(lockNative(id(), slot, syllable))
+    fun selectCandidate(index: Int) = checked(selectNative(id(), index))
+    fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
+    fun pin(word: String, pinyin: String, pinned: Boolean) = checked(pinNative(id(), word, pinyin, pinned))
+    fun block(word: String, pinyin: String, blocked: Boolean) = checked(blockNative(id(), word, pinyin, blocked))
+    fun exportTsv(): String = checkNotNull(exportNative(id()))
+    fun importTsv(tsv: String) = checked(importNative(id(), tsv))
+
+    override fun close() {
+        val id = handle.getAndSet(0)
+        if (id != 0L) destroyNative(id)
+    }
+
+    private fun id(): Long = handle.get().also { check(it != 0L) { "Migala engine is closed" } }
+    private fun checked(code: Int) { check(code == 0) { "Migala native operation failed" } }
+
+    private external fun openNative(dict: String, user: String, scheme: String?): Long
+    private external fun destroyNative(id: Long)
+    private external fun keyNative(id: Long, scalar: Int): Int
+    private external fun backspaceNative(id: Long): Int
+    private external fun clearNative(id: Long): Int
+    private external fun lockNative(id: Long, slot: Int, value: String): Int
+    private external fun selectNative(id: Long, index: Int): Int
+    private external fun snapshotNative(id: Long): String?
+    private external fun pinNative(id: Long, word: String, pinyin: String, value: Boolean): Int
+    private external fun blockNative(id: Long, word: String, pinyin: String, value: Boolean): Int
+    private external fun exportNative(id: Long): String?
+    private external fun importNative(id: Long, value: String): Int
 }

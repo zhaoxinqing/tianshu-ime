@@ -1,106 +1,265 @@
-#![allow(clippy::missing_safety_doc)]
 use std::{
+    collections::HashMap,
     ffi::{c_char, CStr, CString},
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::Path,
     ptr,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        LazyLock, Mutex,
+    },
 };
 
-use migala_core::{InputSession, KeyAction, ShuangpinSchemeLoader};
-
-pub struct MigalaEngine {
-    _scheme: migala_core::ShuangpinScheme,
-    session: InputSession,
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn migala_engine_new(scheme_json: *const c_char) -> *mut MigalaEngine {
-    let scheme = if scheme_json.is_null() {
-        ShuangpinSchemeLoader::builtin().ok()
-    } else {
-        // SAFETY: caller provides a NUL-terminated UTF-8 string for the duration of this call.
-        unsafe { CStr::from_ptr(scheme_json) }
-            .to_str()
-            .ok()
-            .and_then(|json| ShuangpinSchemeLoader::from_json(json).ok())
-    };
-    scheme
-        .map(|scheme| {
-            Box::into_raw(Box::new(MigalaEngine {
-                _scheme: scheme,
-                session: InputSession::new(),
-            }))
-        })
-        .unwrap_or(ptr::null_mut())
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn migala_engine_free(engine: *mut MigalaEngine) {
-    if !engine.is_null() {
-        drop(Box::from_raw(engine));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn migala_engine_key(engine: *mut MigalaEngine, key: u8) -> u8 {
-    engine
-        .as_mut()
-        .map(|engine| match engine.session.input_key(key as char) {
-            KeyAction::NoOp => 0,
-            KeyAction::Space => 1,
-            KeyAction::DirectPunctuation => 2,
-            KeyAction::Commit => 3,
-            KeyAction::LockDelimiter => 4,
-            KeyAction::Input => 5,
-        })
-        .unwrap_or(0)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn migala_engine_snapshot_json(engine: *const MigalaEngine) -> *mut c_char {
-    let Some(engine) = engine.as_ref() else {
-        return ptr::null_mut();
-    };
-    let snapshot = engine.session.snapshot();
-    let json = serde_json::json!({"digits": snapshot.digits, "position": format!("{:?}", snapshot.position), "locked": snapshot.locked.iter().map(|(slot, syllable)| serde_json::json!({"slot": slot, "syllable": syllable.spelling()})).collect::<Vec<_>>()});
-    CString::new(json.to_string())
-        .ok()
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn migala_string_free(value: *mut c_char) {
-    if !value.is_null() {
-        drop(CString::from_raw(value));
-    }
-}
+use migala_core::{
+    dictionary::StaticDictionary, Error, MigalaEngine, Result, ShuangpinSchemeLoader, UserDict,
+};
 
 #[cfg(feature = "jni-bridge")]
-pub mod jni_bridge {
-    use super::*;
-    use jni::{
-        objects::{JClass, JString},
-        sys::jlong,
-        JNIEnv,
-    };
-    #[no_mangle]
-    pub extern "system" fn Java_org_zacard_migalaime_core_MigalaNative_create(
-        mut env: JNIEnv,
-        _: JClass,
-        json: JString,
-    ) -> jlong {
-        env.get_string(&json)
-            .ok()
-            .and_then(|value| CString::new(value.to_bytes()).ok())
-            .map_or(0, |json| unsafe { migala_engine_new(json.as_ptr()) }
-                as jlong)
+mod jni_bridge;
+
+static HANDLES: LazyLock<Mutex<HashMap<u64, MigalaEngine>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn invalid(message: &str) -> Error {
+    Error::Invalid(message.into())
+}
+
+fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(invalid("native engine panicked")))
+}
+
+fn open(dict: &str, user: &str, json: Option<&str>) -> Result<u64> {
+    let scheme = json.map_or_else(
+        ShuangpinSchemeLoader::builtin,
+        ShuangpinSchemeLoader::from_json,
+    )?;
+    // The native ABI requires private, immutable dictionary files and atomic replacement.
+    let dictionary = unsafe { StaticDictionary::open(Path::new(dict))? };
+    let user = UserDict::open(user)?;
+    // Keep compatibility with the workspace MSRV, before Atomic::try_update.
+    #[allow(deprecated)]
+    let id = NEXT_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| invalid("native handle space exhausted"))?;
+    HANDLES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(id, MigalaEngine::new(scheme, dictionary, user));
+    Ok(id)
+}
+
+fn destroy(id: u64) {
+    let engine = HANDLES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&id);
+    drop(engine);
+}
+
+fn with_engine<T>(id: u64, f: impl FnOnce(&mut MigalaEngine) -> Result<T>) -> Result<T> {
+    let mut engines = HANDLES.lock().unwrap_or_else(|error| error.into_inner());
+    let engine = engines
+        .get_mut(&id)
+        .ok_or_else(|| invalid("engine is closed or invalid"))?;
+    // Catch here so unwinding never poisons the registry or releases a live borrow.
+    guarded(|| f(engine))
+}
+
+fn snapshot(engine: &mut MigalaEngine) -> Result<String> {
+    Ok(serde_json::to_string(&engine.snapshot())?)
+}
+fn export(engine: &mut MigalaEngine) -> Result<String> {
+    engine.user_dict().export_tsv()
+}
+fn key(engine: &mut MigalaEngine, scalar: u32) -> Result<()> {
+    engine.input_key(char::from_u32(scalar).ok_or_else(|| invalid("invalid Unicode scalar"))?)?;
+    Ok(())
+}
+
+unsafe fn text<'a>(ptr: *const c_char) -> Result<&'a str> {
+    if ptr.is_null() {
+        return Err(invalid("required string is null"));
     }
-    #[no_mangle]
-    #[allow(clippy::missing_safety_doc)]
-    pub unsafe extern "system" fn Java_org_zacard_migalaime_core_MigalaNative_destroy(
-        _: JNIEnv,
-        _: JClass,
-        handle: jlong,
-    ) {
-        migala_engine_free(handle as *mut MigalaEngine);
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map_err(|_| invalid("invalid UTF-8"))
+}
+
+fn status(result: Result<()>) -> i32 {
+    if result.is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+fn owned_string(result: Result<String>) -> *mut c_char {
+    result
+        .ok()
+        .and_then(|text| CString::new(text).ok())
+        .map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// Non-null strings must be valid NUL-terminated UTF-8 during the call. The
+/// dictionary inode must remain immutable until the handle is destroyed.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_open(
+    dict: *const c_char,
+    user: *const c_char,
+    scheme: *const c_char,
+) -> u64 {
+    guarded(|| unsafe {
+        open(
+            text(dict)?,
+            text(user)?,
+            if scheme.is_null() {
+                None
+            } else {
+                Some(text(scheme)?)
+            },
+        )
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_destroy(id: u64) {
+    let _ = guarded(|| {
+        destroy(id);
+        Ok(())
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_input_key(id: u64, scalar: u32) -> i32 {
+    status(guarded(|| with_engine(id, |engine| key(engine, scalar))))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_backspace(id: u64) -> i32 {
+    status(guarded(|| with_engine(id, MigalaEngine::backspace)))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_clear(id: u64) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            engine.clear();
+            Ok(())
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_select_candidate(id: u64, index: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| engine.select_candidate(index as usize))
+    }))
+}
+
+/// # Safety
+/// Non-null `syllable` must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_lock_syllable(
+    id: u64,
+    slot: u32,
+    syllable: *const c_char,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            engine.lock_syllable(slot as usize, unsafe { text(syllable)? })
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_snapshot_json(id: u64) -> *mut c_char {
+    guarded(|| Ok(owned_string(with_engine(id, snapshot)))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Non-null strings must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_pin(
+    id: u64,
+    word: *const c_char,
+    pinyin: *const c_char,
+    value: bool,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| unsafe {
+            engine.pin(text(word)?, text(pinyin)?, value)
+        })
+    }))
+}
+
+/// # Safety
+/// Non-null strings must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_block(
+    id: u64,
+    word: *const c_char,
+    pinyin: *const c_char,
+    value: bool,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| unsafe {
+            engine.block(text(word)?, text(pinyin)?, value)
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_export_tsv(id: u64) -> *mut c_char {
+    guarded(|| Ok(owned_string(with_engine(id, export)))).unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Non-null `tsv` must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_import_tsv(id: u64, tsv: *const c_char) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| engine.import_tsv(unsafe { text(tsv)? }))
+    }))
+}
+
+/// # Safety
+/// Pass null or a live, unmodified pointer returned by one of the string APIs.
+/// Release each returned pointer exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn migala_string_free(value: *mut c_char) {
+    let _ = guarded(|| {
+        if !value.is_null() {
+            drop(unsafe { CString::from_raw(value) });
+        }
+        Ok(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_panics_at_exported_boundary() {
+        struct PanicFilter;
+        impl migala_core::CandidateFilter for PanicFilter {
+            fn filter(&self, _: &mut Vec<migala_core::Candidate>) {
+                panic!("FFI regression test");
+            }
+        }
+        let dict =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+        let id = open(dict.to_str().unwrap(), ":memory:", None).unwrap();
+        with_engine(id, |engine| {
+            engine.add_filter(Box::new(PanicFilter));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(migala_engine_input_key(id, '8' as u32), -1);
+        assert_eq!(migala_engine_clear(id), 0);
+        migala_engine_destroy(id);
+        assert!(migala_engine_snapshot_json(id).is_null());
     }
 }

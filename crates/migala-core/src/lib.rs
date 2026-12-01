@@ -1,3 +1,4 @@
+mod decoder;
 pub mod dictionary;
 mod scheme;
 mod session;
@@ -6,7 +7,7 @@ mod user_dict;
 pub use scheme::{digit, syllables, DigitPair, ShuangpinScheme, ShuangpinSchemeLoader, SyllableId};
 pub use session::{
     Candidate, CandidateFilter, CandidateKind, EngineInterceptor, InputSession, KeyAction,
-    PinyinCandidate, Position, SessionSnapshot,
+    MigalaEngine, PinyinCandidate, Position, SessionSnapshot,
 };
 pub use user_dict::{UserDict, UserWord};
 

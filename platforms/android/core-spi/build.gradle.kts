@@ -1,5 +1,10 @@
-plugins { id("com.android.core-spi"); kotlin("android") }
+plugins {
+    id("com.android.library")
+    kotlin("android")
+}
 
-android { namespace = "org.zacard.migalaime.core.spi"; compileSdk = 35
- defaultConfig { minSdk = 26 }
+android {
+    namespace = "org.zacard.migalaime.spi"
+    compileSdk = 35
+    defaultConfig { minSdk = 26 }
 }

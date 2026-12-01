@@ -1,5 +1,12 @@
-plugins { id("com.android.ui-keyboard"); kotlin("android") }
-
-android { namespace = "org.zacard.migalaime.ui.keyboard"; compileSdk = 35
- defaultConfig { minSdk = 26 }
+plugins {
+    id("com.android.library")
+    kotlin("android")
 }
+
+android {
+    namespace = "org.zacard.migalaime.ui"
+    compileSdk = 35
+    defaultConfig { minSdk = 26 }
+}
+
+dependencies { implementation(project(":core-spi")) }

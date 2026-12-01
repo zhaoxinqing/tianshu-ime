@@ -6,3 +6,6 @@ rust-version.workspace = true
 
 [dependencies]
 migala-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

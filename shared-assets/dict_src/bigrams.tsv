@@ -1,0 +1,18 @@
+# Previous word, previous pinyin, next word, next pinyin, relative count
+你好	ni hao	世界	shi jie	85
+你好	ni hao	中国	zhong guo	15
+中国	zhong guo	人民	ren min	75
+中国	zhong guo	北京	bei jing	25
+今天	jin tian	天气	tian qi	80
+今天	jin tian	工作	gong zuo	20
+天气	tian qi	很好	hen hao	75
+天气	tian qi	变化	bian hua	25
+欢迎	huan ying	使用	shi yong	90
+欢迎	huan ying	我们	wo men	10
+使用	shi yong	输入法	shu ru fa	80
+使用	shi yong	键盘	jian pan	20
+我们	wo men	学习	xue xi	60
+我们	wo men	工作	gong zuo	40
+我	wo	爱	ai	80
+爱	ai	你	ni	60
+爱	ai	中国	zhong guo	40

@@ -1,0 +1,183 @@
+use jni::{
+    objects::{JObject, JString},
+    sys::{jboolean, jint, jlong, jstring},
+    JNIEnv,
+};
+
+use super::*;
+
+fn java_text(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Result<String> {
+    if value.is_null() {
+        return Err(invalid("required Java string is null"));
+    }
+    let java_str = env
+        .get_string(value)
+        .map_err(|_| invalid("could not read Java string"))?;
+    Ok(String::from(java_str))
+}
+
+fn java_string(env: &mut JNIEnv<'_>, f: impl FnOnce() -> Result<String>) -> jstring {
+    guarded(|| {
+        env.new_string(f()?)
+            .map(|value| value.into_raw())
+            .map_err(|_| invalid("could not allocate Java string"))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_openNative(
+    mut env: JNIEnv,
+    _: JObject,
+    dict: JString,
+    user: JString,
+    scheme: JString,
+) -> jlong {
+    guarded(|| {
+        let json = if scheme.is_null() {
+            None
+        } else {
+            Some(java_text(&mut env, &scheme)?)
+        };
+        open(
+            &java_text(&mut env, &dict)?,
+            &java_text(&mut env, &user)?,
+            json.as_deref(),
+        )
+    })
+    .unwrap_or(0) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_destroyNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) {
+    migala_engine_destroy(id as u64);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_keyNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    scalar: jint,
+) -> jint {
+    migala_engine_input_key(id as u64, scalar as u32)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_backspaceNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    migala_engine_backspace(id as u64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_clearNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    migala_engine_clear(id as u64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_selectNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    index: jint,
+) -> jint {
+    migala_engine_select_candidate(id as u64, index as u32)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_lockNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    slot: jint,
+    value: JString,
+) -> jint {
+    status(guarded(|| {
+        with_engine(id as u64, |engine| {
+            engine.lock_syllable(slot as u32 as usize, &java_text(&mut env, &value)?)
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_snapshotNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jstring {
+    java_string(&mut env, || with_engine(id as u64, snapshot))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_pinNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    word: JString,
+    pinyin: JString,
+    value: jboolean,
+) -> jint {
+    status(guarded(|| {
+        with_engine(id as u64, |engine| {
+            engine.pin(
+                &java_text(&mut env, &word)?,
+                &java_text(&mut env, &pinyin)?,
+                value != 0,
+            )
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_blockNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    word: JString,
+    pinyin: JString,
+    value: jboolean,
+) -> jint {
+    status(guarded(|| {
+        with_engine(id as u64, |engine| {
+            engine.block(
+                &java_text(&mut env, &word)?,
+                &java_text(&mut env, &pinyin)?,
+                value != 0,
+            )
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_exportNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jstring {
+    java_string(&mut env, || with_engine(id as u64, export))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_importNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    value: JString,
+) -> jint {
+    status(guarded(|| {
+        with_engine(id as u64, |engine| {
+            engine.import_tsv(&java_text(&mut env, &value)?)
+        })
+    }))
+}

@@ -1,10 +1,47 @@
 package org.zacard.migalaime.spi
 
-data class ImeThemeTokens(val background: Long, val foreground: Long, val accent: Long, val keyRadiusDp: Float, val fontScale: Float)
+import android.content.Context
+import android.view.View
+import java.io.File
+import java.io.Closeable
+
+data class ImeThemeTokens(
+    val background: String,
+    val foreground: String,
+    val accent: String,
+    val keyRadiusDp: Float,
+    val fontScale: Float,
+    val keyElevationDp: Float,
+    val keyShadowColor: String,
+)
+
 data class KeyboardFrame(val left: Float, val top: Float, val right: Float, val bottom: Float)
-interface KeyboardPanelProvider { val panelId: String; fun render(): Any }
-interface InputScheme { val schemeId: String; fun encode(syllable: String): String }
-interface CandidateFilter { fun filter(candidates: List<String>): List<String> }
-interface AsrEngineProvider { suspend fun transcribe(pcm16: ShortArray, sampleRate: Int): String }
-interface AsrPostProcessor { fun process(text: String): String }
-interface KeyboardFrameTransformer { fun transform(frame: KeyboardFrame): KeyboardFrame }
+
+interface KeyboardPanelProvider {
+    val panelId: String
+    fun createView(context: Context, theme: ImeThemeTokens, commitText: (String) -> Unit): View
+}
+
+interface InputScheme {
+    val schemeId: String
+    fun encode(syllable: String): String?
+    fun decode(digits: String): List<String>
+}
+
+fun interface CandidateFilter { fun filter(candidates: List<String>): List<String> }
+
+enum class AsrMode { Dictation, PushToTalk }
+
+interface AsrEngineProvider : Closeable {
+    suspend fun load(modelDirectory: File)
+    fun start(mode: AsrMode, onSegment: (String) -> Unit)
+    fun append(samples: ShortArray)
+    suspend fun finish(): String
+    fun cancel()
+}
+
+fun interface AsrPostProcessor { suspend fun process(text: String, hotwords: List<String>): String }
+
+fun interface KeyboardFrameTransformer {
+    fun transform(frame: KeyboardFrame, available: KeyboardFrame): KeyboardFrame
+}

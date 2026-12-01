@@ -1,0 +1,423 @@
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use migala_core::{
+    dictionary::{write_dict, DictEntry, StaticDictionary},
+    *,
+};
+
+fn ids(pinyin: &str) -> Vec<SyllableId> {
+    pinyin
+        .split_whitespace()
+        .map(|s| SyllableId::parse(s).unwrap())
+        .collect()
+}
+fn entry(word: &str, pinyin: &str, frequency: u16) -> DictEntry {
+    DictEntry {
+        word: word.into(),
+        syllables: ids(pinyin),
+        frequency,
+    }
+}
+fn engine(entries: &[DictEntry], bigrams: &[(u32, u32, u16)]) -> MigalaEngine {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sys_dict.bin");
+    write_dict(&path, entries, bigrams).unwrap();
+    MigalaEngine::new(
+        ShuangpinSchemeLoader::builtin().unwrap(),
+        unsafe { StaticDictionary::open(&path).unwrap() },
+        UserDict::in_memory().unwrap(),
+    )
+}
+fn input(engine: &mut MigalaEngine, digits: &str) {
+    for key in digits.chars() {
+        engine.input_key(key).unwrap();
+    }
+}
+
+#[test]
+fn all_syllables_mnemonic_and_overrides() {
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    assert_eq!(syllables().len(), 413);
+    assert!(syllables().windows(2).all(|pair| pair[0] < pair[1]));
+    for &spelling in syllables() {
+        let id = SyllableId::parse(spelling).unwrap();
+        let pair = scheme.encode(id);
+        assert!(scheme.decode(pair).contains(&id));
+        assert!(scheme.prefix(pair.digits()[0]).contains(&id));
+    }
+    let mnemonic = [
+        (
+            "zhong lou ding xia guang xie gao chuan xiang ai",
+            "81513194449447379222",
+        ),
+        ("yue er fen wai ming", "9323339261"),
+        ("yang an", "9525"),
+        ("jin guo xiong xiong gui", "5646969646"),
+        ("xun jiu meng", "985868"),
+        ("qian hua shuai xiao yao", "7949899997"),
+        ("yu ku bei", "905020"),
+    ];
+    for (pinyin, expected) in mnemonic {
+        let digits: String = ids(pinyin)
+            .into_iter()
+            .flat_map(|id| scheme.encode(id).digits())
+            .map(|d| char::from(d + b'0'))
+            .collect();
+        assert_eq!(digits, expected, "{pinyin}");
+    }
+    for (pinyin, expected) in [
+        ("xiong", [9, 6]),
+        ("guang", [4, 4]),
+        ("xiang", [9, 2]),
+        ("jv", [5, 0]),
+        ("nue", [6, 3]),
+        ("lve", [5, 3]),
+        ("yi", [9, 4]),
+        ("wu", [9, 0]),
+        ("yv", [9, 0]),
+        ("nü", [6, 0]),
+        ("lü", [5, 0]),
+        ("qun", [7, 8]),
+        (" XÜE ", [9, 3]),
+    ] {
+        assert_eq!(scheme.encode(ids(pinyin)[0]).digits(), expected);
+    }
+    for (pinyin, final_) in [
+        ("a", 2),
+        ("ai", 2),
+        ("an", 5),
+        ("ang", 5),
+        ("ao", 7),
+        ("e", 3),
+        ("ei", 0),
+        ("en", 3),
+        ("eng", 8),
+        ("er", 3),
+        ("o", 6),
+        ("ou", 1),
+    ] {
+        assert_eq!(scheme.encode(ids(pinyin)[0]).digits(), [2, final_]);
+    }
+    let json = include_str!("../../../shared-assets/schemes/migala3.json");
+    let custom = json.replace("\"zeroInitialKey\": \"2\"", "\"zeroInitialKey\": \"9\"");
+    assert_eq!(
+        ShuangpinSchemeLoader::from_json(&custom)
+            .unwrap()
+            .encode(ids("a")[0])
+            .digits(),
+        [9, 2]
+    );
+    assert!(ShuangpinSchemeLoader::from_json(&json.replace("\"iong\", ", "")).is_err());
+    assert!(ShuangpinSchemeLoader::from_json(&json.replace("\"iong\"", "\"ong\"")).is_err());
+}
+
+#[test]
+fn mapped_dictionary_wide_records_and_corruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("good.bin");
+    let mut entries: Vec<_> = (0..66_000)
+        .map(|i| entry(&format!("词条{i:05}"), "ci tiao", 50_123))
+        .collect();
+    entries.push(entry("中国", "zhong guo", 64_321));
+    write_dict(&path, &entries, &[(66000, 65999, 65432), (65999, 0, 55555)]).unwrap();
+    let dict = unsafe { StaticDictionary::open(&path).unwrap() };
+    let start = dict.exact(&ids("zhong guo")).next().unwrap();
+    assert_eq!(start.word, "中国");
+    assert_eq!(start.frequency, 64_321);
+    assert!(start.id > u16::MAX.into());
+    let end = dict.exact(&ids("ci tiao")).last().unwrap();
+    assert_eq!(end.word, "词条65999");
+    assert_eq!(dict.bigram(start.id, end.id), Some(65432));
+    assert_eq!(dict.prefix(&ids("ci")).len(), 66_000);
+    assert_eq!(dict.exact(&ids("ci")).count(), 0);
+    let original = fs::read(&path).unwrap();
+    let bad = dir.path().join("bad.bin");
+    for offset in [0, 8, 12, 16, 20, 28, 36, 44, 52, 56, 60, 72] {
+        let mut changed = original.clone();
+        changed[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        fs::write(&bad, &changed).unwrap();
+        assert!(
+            unsafe { StaticDictionary::open(&bad).is_err() },
+            "offset {offset}"
+        );
+        if offset != 52 {
+            changed[52..56].fill(0);
+            let crc = crc32fast::hash(&changed).to_le_bytes();
+            changed[52..56].copy_from_slice(&crc);
+            fs::write(&bad, &changed).unwrap();
+            assert!(
+                unsafe { StaticDictionary::open(&bad).is_err() },
+                "forged CRC at {offset}"
+            );
+        }
+    }
+    for len in [0, 63, 64, original.len() - 1] {
+        fs::write(&bad, &original[..len]).unwrap();
+        assert!(unsafe { StaticDictionary::open(&bad).is_err() });
+    }
+}
+
+#[test]
+fn bigram_changes_sentence_and_delimiter_blocks_spans() {
+    let entries = [
+        entry("好", "hao", 64000),
+        entry("浩", "hao", 63000),
+        entry("你", "ni", 64000),
+    ];
+    let mut without = engine(&entries, &[]);
+    input(&mut without, "6447");
+    assert_eq!(without.snapshot().candidates[0].text, "你好");
+    let mut with = engine(&entries, &[(2, 1, u16::MAX)]);
+    input(&mut with, "6447");
+    assert_eq!(with.snapshot().candidates[0].text, "你浩");
+    assert_eq!(
+        with.snapshot().candidates[0].kind,
+        CandidateKind::WholeSentence
+    );
+    let mut delimited = engine(
+        &[
+            entry("你好", "ni hao", 65000),
+            entry("你", "ni", 63000),
+            entry("好", "hao", 63000),
+        ],
+        &[],
+    );
+    input(&mut delimited, "64147");
+    assert_eq!(delimited.snapshot().boundaries, [1]);
+    assert_eq!(delimited.snapshot().preedit, "64'47");
+    assert_eq!(
+        delimited.snapshot().candidates[0].kind,
+        CandidateKind::WholeSentence
+    );
+    assert_eq!(delimited.input_key('0').unwrap(), KeyAction::Commit);
+    assert_eq!(delimited.snapshot().committed_text, Some("你好"));
+    assert_eq!(delimited.snapshot().position, Position::Idle);
+}
+
+#[test]
+fn odd_prediction_dynamic_pinyin_and_backspace() {
+    let mut e = engine(
+        &[
+            entry("雄鹿", "xiong lu", 65500),
+            entry("胸口", "xiong kou", 63500),
+            entry("熊", "xiong", 62000),
+            entry("女", "nü", 64000),
+            entry("奴", "nu", 63000),
+            entry("路", "lu", 62000),
+            entry("绿", "lü", 64000),
+            entry("中", "zhong", 64500),
+            entry("周", "zhou", 64000),
+        ],
+        &[],
+    );
+    assert_eq!(e.input_key('0').unwrap(), KeyAction::Space);
+    assert_eq!(e.input_key('1').unwrap(), KeyAction::DirectPunctuation);
+    input(&mut e, "965");
+    assert_eq!(e.snapshot().candidates[0].text, "雄鹿");
+    e.clear();
+    input(&mut e, "6050");
+    let filter = e.snapshot().pinyin_candidates;
+    assert_eq!((filter[0].slot, filter[0].spelling), (0, "nü"));
+    assert!(e.lock_syllable(77, "nü").is_err());
+    assert!(e.lock_syllable(0, "zhou").is_err());
+    e.lock_syllable(0, "nu").unwrap();
+    assert_eq!(e.snapshot().candidates[0].text, "奴绿");
+    let filter = e.snapshot().pinyin_candidates;
+    assert_eq!((filter[0].slot, filter[0].spelling), (1, "lü"));
+    e.clear();
+    input(&mut e, "81");
+    e.lock_syllable(0, "zhou").unwrap();
+    input(&mut e, "4");
+    e.backspace().unwrap();
+    assert_eq!(e.snapshot().digits, [8, 1]);
+    assert_eq!(e.snapshot().locks, [(0, "zhou")]);
+    e.backspace().unwrap();
+    assert!(e.snapshot().locks.is_empty());
+    e.backspace().unwrap();
+    assert_eq!(e.snapshot().digits, [8]);
+    let mut session = InputSession::default();
+    for _ in 0..MAX_SYLLABLES * 2 {
+        assert_eq!(session.input_key('2'), KeyAction::Input);
+    }
+    assert_eq!(session.input_key('2'), KeyAction::NoOp);
+}
+
+#[test]
+fn ordered_partial_commit_learning_pin_and_block() {
+    let mut e = engine(
+        &[
+            entry("哈", "ha", 64300),
+            entry("好", "hao", 64000),
+            entry("哈哈", "ha ha", 64500),
+        ],
+        &[],
+    );
+    input(&mut e, "424242");
+    let prefix = e
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|c| c.kind == CandidateKind::Prefix && c.text == "哈哈")
+        .unwrap();
+    e.lock_syllable(2, "ha").unwrap();
+    let prefix = e
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|c| c.kind == CandidateKind::Prefix && c.text == "哈哈")
+        .unwrap_or(prefix);
+    e.select_candidate(prefix).unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("哈哈"));
+    assert_eq!(e.snapshot().digits, [4, 2]);
+    assert_eq!(e.snapshot().locks, [(0, "ha")]);
+    assert_eq!(e.snapshot().completed_phrase, None);
+    e.input_key('0').unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("哈"));
+    assert_eq!(e.snapshot().completed_phrase, Some("哈哈哈"));
+    assert_eq!(
+        e.user_dict()
+            .get_state("哈哈哈", "ha ha ha")
+            .unwrap()
+            .unwrap()
+            .frequency,
+        1
+    );
+    e.pin("好", "hao", true).unwrap();
+    e.block("哈哈", "ha ha", true).unwrap();
+    input(&mut e, "47");
+    assert!(e.snapshot().candidates[0].pinned);
+    e.clear();
+    input(&mut e, "4242");
+    // The blocked reading is also suppressed when Viterbi would recompose it.
+    assert!(!e.snapshot().candidates.iter().any(|c| c.text == "哈哈"));
+}
+
+#[test]
+fn extensions_use_full_input_and_filter_priority() {
+    struct Calculator;
+    impl EngineInterceptor for Calculator {
+        fn intercept(&self, raw: &str, _: &InputSession) -> Option<Vec<Candidate>> {
+            raw.starts_with('=').then(|| {
+                if raw == "=1+2" {
+                    vec![Candidate::extension("3".into())]
+                } else {
+                    vec![]
+                }
+            })
+        }
+    }
+    struct Suffix(i32, char);
+    impl CandidateFilter for Suffix {
+        fn priority(&self) -> i32 {
+            self.0
+        }
+        fn filter(&self, candidates: &mut Vec<Candidate>) {
+            for c in candidates {
+                c.text.push(self.1);
+            }
+        }
+    }
+    let mut e = engine(&[entry("中", "zhong", 64000)], &[]);
+    e.add_interceptor(Box::new(Calculator));
+    e.add_filter(Box::new(Suffix(2, 'b')));
+    e.add_filter(Box::new(Suffix(1, 'a')));
+    input(&mut e, "=1+2");
+    assert_eq!(e.snapshot().preedit, "=1+2");
+    assert_eq!(e.snapshot().candidates[0].text, "3ab");
+    e.select_candidate(0).unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("3ab"));
+    e.clear();
+    input(&mut e, "81");
+    assert_eq!(e.snapshot().candidates[0].text, "中ab");
+}
+
+#[test]
+fn user_rows_are_homograph_safe_versioned_and_atomic() {
+    let dict = UserDict::in_memory().unwrap();
+    dict.learn("重", "zhong", 3).unwrap();
+    dict.set_pinned("重", "chong", true).unwrap();
+    dict.set_blocked("行", "hang", true).unwrap();
+    dict.learn("两\t行\n", "liang hang", 1).unwrap();
+    let state = dict.get_state("重", "zhong").unwrap().unwrap();
+    assert!(
+        state.user_boost(state.last_used_at + 30 * 86_400) < state.user_boost(state.last_used_at)
+    );
+    assert!(dict.get_state("重", "chong").unwrap().unwrap().pinned);
+    assert!(dict
+        .lookup_prefix_or_exact("liang", true)
+        .unwrap()
+        .iter()
+        .any(|r| r.word == "两 行"));
+    let tsv = dict.export_tsv().unwrap();
+    let mut other = UserDict::in_memory().unwrap();
+    other.import_tsv(&tsv).unwrap();
+    other.import_tsv(&tsv).unwrap();
+    assert_eq!(tsv, other.export_tsv().unwrap());
+    for row in [
+        "# migala-userdict\t9\n",
+        "# migala-userdict\t2\n一\tyi\t1\t1\t0\t0\n二\ter\t0\ttrue\t0\t0\n",
+        "# migala-userdict\t2\n\tyi\t0\t0\t0\t0\n",
+        "# migala-userdict\t2\n一\t\t0\t0\t0\t0\n",
+    ] {
+        assert!(other.import_tsv(row).is_err());
+        assert_eq!(tsv, other.export_tsv().unwrap());
+    }
+    assert!(other.remove("重", "chong").unwrap());
+    assert!(other.get_state("重", "zhong").unwrap().is_some());
+}
+
+#[test]
+fn previous_sqlite_and_backup_formats_preserve_learned_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch("CREATE TABLE words(word TEXT PRIMARY KEY,pinyin TEXT NOT NULL,frequency INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,blocked INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO words VALUES('重','zhong',4,1,0);").unwrap();
+    drop(old);
+    let mut dict = UserDict::open(&path).unwrap();
+    let state = dict.get_state("重", "zhong").unwrap().unwrap();
+    assert_eq!(
+        (state.frequency, state.pinned, state.last_used_at),
+        (4, true, 0)
+    );
+    assert!(state.user_boost(1_800_000_000) > 0.0);
+    dict.import_tsv("# migala-userdict\t1\n重\tchong\t2\t0\t1\n")
+        .unwrap();
+    assert!(dict.get_state("重", "chong").unwrap().unwrap().blocked);
+    drop(dict);
+    assert_eq!(UserDict::open(&path).unwrap().all().unwrap().len(), 2);
+}
+
+#[test]
+fn starter_dictionary_ten_syllable_latency() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    let dict = unsafe { StaticDictionary::open(path).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let text = "ni hao shi jie jin tian tian qi hen hao";
+    let digits: String = ids(text)
+        .into_iter()
+        .flat_map(|id| scheme.encode(id).digits())
+        .map(|d| char::from(d + b'0'))
+        .collect();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    let mut samples = Vec::new();
+    for _ in 0..25 {
+        e.clear();
+        input(&mut e, &digits[..19]);
+        let start = Instant::now();
+        e.input_key(digits.chars().last().unwrap()).unwrap();
+        samples.push(start.elapsed());
+        assert_eq!(e.snapshot().candidates[0].text, "你好世界今天天气很好");
+    }
+    samples.sort_unstable();
+    let p95 = samples[23];
+    println!(
+        "10 syllables, 25 runs, median {:?}, p95 {:?}",
+        samples[12], p95
+    );
+    assert!(p95 < Duration::from_millis(2), "p95 {p95:?}");
+}

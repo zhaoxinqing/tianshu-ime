@@ -1,8 +1,18 @@
-use std::path::Path;
+use std::{
+    fmt::Write,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
-use crate::{invalid, Result};
+use crate::{invalid, Result, SyllableId, MAX_SYLLABLES};
+
+const COLUMNS: &str = "word,pinyin,freq,pinned,blocked,last_used_at";
+const TABLE: &str = "CREATE TABLE IF NOT EXISTS words (
+    word TEXT NOT NULL, pinyin TEXT NOT NULL, freq INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0,
+    last_used_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(word,pinyin));";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserWord {
@@ -11,88 +21,241 @@ pub struct UserWord {
     pub frequency: i64,
     pub pinned: bool,
     pub blocked: bool,
+    pub last_used_at: i64,
 }
+
+impl UserWord {
+    pub fn user_boost(&self, now: i64) -> f32 {
+        let days = if self.last_used_at == 0 {
+            0.0
+        } else {
+            now.saturating_sub(self.last_used_at).max(0) as f32 / 86_400.0
+        };
+        (self.frequency.max(0) as f32).ln_1p() * (-days / 30.0).exp2()
+    }
+}
+
+pub(crate) fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
+}
+
+pub(crate) fn pinyin_text(ids: impl IntoIterator<Item = SyllableId>) -> String {
+    let mut text = String::new();
+    for id in ids {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(id.spelling());
+    }
+    text
+}
+
 pub struct UserDict {
     connection: Connection,
 }
+
 impl UserDict {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let connection = Connection::open(path)?;
-        let dict = Self { connection };
-        dict.init()?;
-        Ok(dict)
+        Self::init(Connection::open(path)?)
     }
     pub fn in_memory() -> Result<Self> {
-        let connection = Connection::open_in_memory()?;
-        let dict = Self { connection };
-        dict.init()?;
-        Ok(dict)
+        Self::init(Connection::open_in_memory()?)
     }
-    fn init(&self) -> Result<()> {
-        self.connection.execute_batch("CREATE TABLE IF NOT EXISTS words(word TEXT PRIMARY KEY,pinyin TEXT NOT NULL,frequency INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,blocked INTEGER NOT NULL DEFAULT 0);")?;
-        Ok(())
+
+    fn init(mut connection: Connection) -> Result<Self> {
+        connection.execute_batch("PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-256;")?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let legacy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('words') WHERE name='frequency')",
+            [],
+            |r| r.get(0),
+        )?;
+        if legacy {
+            tx.execute_batch("ALTER TABLE words RENAME TO legacy_words;")?;
+        }
+        tx.execute_batch(TABLE)?;
+        if legacy {
+            tx.execute_batch("INSERT INTO words(word,pinyin,freq,pinned,blocked) SELECT word,pinyin,max(0,frequency),pinned,blocked FROM legacy_words; DROP TABLE legacy_words;")?;
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_words_pinyin ON words(pinyin);")?;
+        tx.commit()?;
+        Ok(Self { connection })
     }
+
     pub fn learn(&self, word: &str, pinyin: &str, amount: i64) -> Result<()> {
-        self.connection.execute("INSERT INTO words(word,pinyin,frequency) VALUES(?1,?2,?3) ON CONFLICT(word) DO UPDATE SET frequency=frequency+excluded.frequency,pinyin=excluded.pinyin", params![word,pinyin,amount])?;
+        let (word, pinyin) = normalize(word, pinyin)?;
+        if amount <= 0 {
+            return Err(invalid("learning amount must be positive"));
+        }
+        self.connection.execute("INSERT INTO words(word,pinyin,freq,last_used_at) VALUES(?1,?2,?3,?4)
+            ON CONFLICT(word,pinyin) DO UPDATE SET freq=words.freq+min(excluded.freq,9223372036854775807-words.freq),last_used_at=excluded.last_used_at", params![word,pinyin,amount,now()])?;
         Ok(())
     }
-    pub fn set_pinned(&self, word: &str, pinned: bool) -> Result<()> {
-        self.connection.execute(
-            "UPDATE words SET pinned=?2 WHERE word=?1",
-            params![word, pinned as i32],
-        )?;
+
+    pub fn set_pinned(&self, word: &str, pinyin: &str, pinned: bool) -> Result<()> {
+        let (word, pinyin) = normalize(word, pinyin)?;
+        self.connection.execute("INSERT INTO words(word,pinyin,pinned) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET pinned=excluded.pinned", params![word,pinyin,pinned])?;
         Ok(())
     }
-    pub fn set_blocked(&self, word: &str, blocked: bool) -> Result<()> {
-        self.connection.execute(
-            "UPDATE words SET blocked=?2 WHERE word=?1",
-            params![word, blocked as i32],
-        )?;
+
+    pub fn set_blocked(&self, word: &str, pinyin: &str, blocked: bool) -> Result<()> {
+        let (word, pinyin) = normalize(word, pinyin)?;
+        self.connection.execute("INSERT INTO words(word,pinyin,blocked) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET blocked=excluded.blocked", params![word,pinyin,blocked])?;
         Ok(())
     }
+
+    pub fn remove(&self, word: &str, pinyin: &str) -> Result<bool> {
+        let (word, pinyin) = normalize(word, pinyin)?;
+        Ok(self.connection.execute(
+            "DELETE FROM words WHERE word=?1 AND pinyin=?2",
+            params![word, pinyin],
+        )? != 0)
+    }
+
+    pub fn get_state(&self, word: &str, pinyin: &str) -> Result<Option<UserWord>> {
+        let (word, pinyin) = normalize(word, pinyin)?;
+        let mut query = self.connection.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM words WHERE word=?1 AND pinyin=?2"
+        ))?;
+        Ok(query
+            .query_row(params![word, pinyin], read_word)
+            .optional()?)
+    }
+
+    pub fn lookup_prefix_or_exact(&self, pinyin: &str, prefix: bool) -> Result<Vec<UserWord>> {
+        let pinyin = normalize_pinyin(pinyin)?;
+        let sql = if prefix {
+            format!("SELECT {COLUMNS} FROM words WHERE pinyin=?1 OR (pinyin>=?1||' ' AND pinyin<?1||'!') ORDER BY pinyin,word")
+        } else {
+            format!("SELECT {COLUMNS} FROM words WHERE pinyin=?1 ORDER BY word")
+        };
+        let mut query = self.connection.prepare_cached(&sql)?;
+        let rows = query.query_map([pinyin], read_word)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn is_empty(&self) -> Result<bool> {
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT NOT EXISTS(SELECT 1 FROM words)")?;
+        Ok(query.query_row([], |row| row.get(0))?)
+    }
+
     pub fn all(&self) -> Result<Vec<UserWord>> {
         let mut stmt = self
             .connection
-            .prepare("SELECT word,pinyin,frequency,pinned,blocked FROM words ORDER BY word")?;
-        let rows = stmt.query_map([], |row| {
-            Ok(UserWord {
-                word: row.get(0)?,
-                pinyin: row.get(1)?,
-                frequency: row.get(2)?,
-                pinned: row.get::<_, i32>(3)? != 0,
-                blocked: row.get::<_, i32>(4)? != 0,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+            .prepare(&format!("SELECT {COLUMNS} FROM words ORDER BY word,pinyin"))?;
+        let rows = stmt.query_map([], read_word)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
     pub fn export_tsv(&self) -> Result<String> {
-        let mut text =
-            String::from("# migala-userdict\t1\n# word\tpinyin\tfrequency\tpinned\tblocked\n");
-        for item in self.all()? {
-            text.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\n",
-                item.word.replace('\t', " "),
-                item.pinyin.replace('\t', " "),
-                item.frequency,
-                item.pinned as u8,
-                item.blocked as u8
-            ));
+        let mut tsv = String::from(
+            "# migala-userdict\t2\n# word\tpinyin\tfrequency\tpinned\tblocked\tlast_used_at\n",
+        );
+        for row in self.all()? {
+            let (word, pinyin) = normalize(&row.word, &row.pinyin)?;
+            writeln!(
+                tsv,
+                "{word}\t{pinyin}\t{}\t{}\t{}\t{}",
+                row.frequency,
+                u8::from(row.pinned),
+                u8::from(row.blocked),
+                row.last_used_at
+            )
+            .expect("writing to string");
         }
-        Ok(text)
+        Ok(tsv)
     }
-    pub fn import_tsv(&self, text: &str) -> Result<()> {
-        let tx = self.connection.unchecked_transaction()?;
-        for line in text
-            .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        {
-            let fields: Vec<_> = line.split('\t').collect();
-            if fields.len() != 5 {
-                return Err(invalid("invalid user dictionary TSV row"));
+
+    pub fn import_tsv(&mut self, text: &str) -> Result<()> {
+        let mut lines = text.lines();
+        let version = match lines.next() {
+            Some("# migala-userdict\t1") => 1,
+            Some("# migala-userdict\t2") => 2,
+            _ => {
+                return Err(invalid(
+                    "missing or unsupported migala-userdict TSV version",
+                ))
             }
-            tx.execute("INSERT INTO words(word,pinyin,frequency,pinned,blocked) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(word) DO UPDATE SET pinyin=excluded.pinyin,frequency=excluded.frequency,pinned=excluded.pinned,blocked=excluded.blocked", params![fields[0], fields[1], fields[2].parse::<i64>().map_err(|_| invalid("invalid frequency"))?, fields[3] == "1", fields[4] == "1"])?;
+        };
+        let tx = self.connection.transaction()?;
+        {
+            let mut insert = tx.prepare_cached("INSERT INTO words(word,pinyin,freq,pinned,blocked,last_used_at) VALUES(?1,?2,?3,?4,?5,?6)
+                ON CONFLICT(word,pinyin) DO UPDATE SET freq=excluded.freq,pinned=excluded.pinned,blocked=excluded.blocked,last_used_at=excluded.last_used_at")?;
+            for (offset, line) in lines.enumerate() {
+                if line.is_empty()
+                    || (line.starts_with("# ") && !line.starts_with("# migala-userdict"))
+                {
+                    continue;
+                }
+                let number = offset + 2;
+                let fields: Vec<_> = line.split('\t').collect();
+                if fields.len() != version + 4 {
+                    return Err(invalid(format!("invalid TSV row {number}")));
+                }
+                let (word, pinyin) = normalize(fields[0], fields[1])?;
+                let flag = |v| match v {
+                    "0" => Ok(false),
+                    "1" => Ok(true),
+                    _ => Err(invalid(format!("invalid TSV flag on row {number}"))),
+                };
+                let number_value = |v: &str| {
+                    v.parse::<i64>()
+                        .ok()
+                        .filter(|x| *x >= 0)
+                        .ok_or_else(|| invalid(format!("invalid TSV integer on row {number}")))
+                };
+                let time = if version == 2 {
+                    number_value(fields[5])?
+                } else {
+                    0
+                };
+                insert.execute(params![
+                    word,
+                    pinyin,
+                    number_value(fields[2])?,
+                    flag(fields[3])?,
+                    flag(fields[4])?,
+                    time
+                ])?;
+            }
         }
         tx.commit()?;
         Ok(())
     }
+}
+
+fn normalize(word: &str, pinyin: &str) -> Result<(String, String)> {
+    let word = word.replace(['\t', '\r', '\n'], " ");
+    let word = word.trim();
+    if word.is_empty() || word.starts_with("# ") || word.contains('\0') || word.len() > 4096 {
+        return Err(invalid("invalid user dictionary word"));
+    }
+    Ok((word.to_owned(), normalize_pinyin(pinyin)?))
+}
+
+fn normalize_pinyin(pinyin: &str) -> Result<String> {
+    let ids = pinyin
+        .split_whitespace()
+        .take(MAX_SYLLABLES + 1)
+        .map(|s| SyllableId::parse(s).ok_or_else(|| invalid(format!("unknown syllable {s}"))))
+        .collect::<Result<Vec<_>>>()?;
+    if ids.is_empty() || ids.len() > MAX_SYLLABLES {
+        return Err(invalid("invalid user dictionary pinyin length"));
+    }
+    Ok(pinyin_text(ids))
+}
+
+fn read_word(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserWord> {
+    Ok(UserWord {
+        word: row.get(0)?,
+        pinyin: row.get(1)?,
+        frequency: row.get(2)?,
+        pinned: row.get(3)?,
+        blocked: row.get(4)?,
+        last_used_at: row.get(5)?,
+    })
 }

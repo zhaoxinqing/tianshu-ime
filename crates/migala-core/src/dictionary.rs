@@ -1,14 +1,14 @@
-use std::{collections::HashMap, fs::File, path::Path};
+use std::{cmp::Ordering, collections::BTreeMap, fs::File, io::Write, ops::Range, path::Path};
 
-use crc32fast::Hasher;
 use memmap2::Mmap;
 
-use crate::{invalid, Candidate, Result, SyllableId};
+use crate::{invalid, scheme::INVENTORY, Result, SyllableId, MAX_SYLLABLES};
 
-pub const MAGIC: &[u8; 8] = b"MIGDICT\0";
-pub const VERSION: u16 = 1;
+pub const MAGIC: &[u8; 8] = b"MGLDICT\0";
+pub const VERSION: u32 = 1;
 pub const HEADER_LEN: usize = 64;
-type CodeIndex = HashMap<Vec<u8>, Vec<usize>>;
+const ENTRY_LEN: usize = 14;
+const BIGRAM_LEN: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct DictEntry {
@@ -17,183 +17,386 @@ pub struct DictEntry {
     pub frequency: u16,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Entry<'a> {
+    pub id: u32,
+    pub word: &'a str,
+    pub frequency: u16,
+    sequence: &'a [u8],
+}
+
+impl Entry<'_> {
+    pub fn syllables(&self) -> impl ExactSizeIterator<Item = SyllableId> + '_ {
+        self.sequence
+            .chunks_exact(2)
+            .map(|bytes| SyllableId::from_raw(u16_at(bytes, 0)).expect("validated syllable ID"))
+    }
+}
+
+#[derive(Debug)]
+struct Sections {
+    entries: Range<usize>,
+    syllables: Range<usize>,
+    words: Range<usize>,
+    bigrams: Range<usize>,
+}
+
 #[derive(Debug)]
 pub struct StaticDictionary {
     mmap: Mmap,
-    entries: Vec<DictEntry>,
-    by_code: CodeIndex,
+    sections: Sections,
 }
 
 impl StaticDictionary {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+    /// Opens an immutable dictionary inode. Install replacements through atomic rename.
+    ///
+    /// # Safety
+    /// The caller must ensure the opened inode cannot be written or truncated for
+    /// the lifetime of the mapping, including by other processes or via hard links.
+    pub unsafe fn open(path: impl AsRef<Path>) -> Result<Self> {
         let file = File::open(path)?;
-        // SAFETY: the mapping is read-only and all accesses below are bounds checked.
+        // SAFETY: the caller guarantees inode stability. Validation covers file contents.
         let mmap = unsafe { Mmap::map(&file)? };
-        let (entries, by_code) = parse(&mmap)?;
-        Ok(Self {
-            mmap,
-            entries,
-            by_code,
-        })
-    }
-
-    pub fn entries(&self) -> &[DictEntry] {
-        &self.entries
-    }
-
-    pub fn candidates(&self, codes: &[u8]) -> Vec<Candidate> {
-        let mut result: Vec<Candidate> = self
-            .by_code
-            .get(codes)
-            .map(|ids| {
-                ids.iter()
-                    .map(|&id| {
-                        Candidate::word(
-                            self.entries[id].word.clone(),
-                            self.entries[id].frequency as i32,
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        result.sort_by(|a, b| b.score.total_cmp(&a.score));
-        result
+        let sections = validate(&mmap)?;
+        Ok(Self { mmap, sections })
     }
 
     pub fn mapped_len(&self) -> usize {
         self.mmap.len()
     }
+    pub fn len(&self) -> usize {
+        self.sections.entries.len() / ENTRY_LEN
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = Entry<'_>> {
+        self.range(0..self.len())
+    }
+
+    pub fn range(&self, indices: Range<usize>) -> impl Iterator<Item = Entry<'_>> {
+        indices.filter_map(|i| self.entry(i))
+    }
+
+    pub fn entry(&self, index: usize) -> Option<Entry<'_>> {
+        read_entry(&self.mmap, &self.sections, index)
+    }
+
+    pub fn exact(&self, syllables: &[SyllableId]) -> impl Iterator<Item = Entry<'_>> {
+        self.range(self.search(syllables, false))
+    }
+
+    pub fn prefix(&self, syllables: &[SyllableId]) -> Range<usize> {
+        self.search(syllables, true)
+    }
+
+    fn search(&self, syllables: &[SyllableId], prefix: bool) -> Range<usize> {
+        let compare = |index| {
+            let record = self.record(index);
+            let sequence = pool_slice(
+                &self.mmap[self.sections.syllables.clone()],
+                u32_at(record, 0),
+                usize::from(record[4]) * 2,
+            )
+            .expect("validated syllable range");
+            let mut ids = sequence.chunks_exact(2).map(|bytes| u16_at(bytes, 0));
+            for syllable in syllables {
+                match ids.next().map(|id| id.cmp(&syllable.raw())) {
+                    Some(Ordering::Equal) => (),
+                    Some(order) => return order,
+                    None => return Ordering::Less,
+                }
+            }
+            if prefix || ids.next().is_none() {
+                Ordering::Equal
+            } else {
+                Ordering::Greater
+            }
+        };
+        partition(0..self.len(), |i| compare(i).is_lt())..partition(0..self.len(), |i| {
+            !compare(i).is_gt()
+        })
+    }
+
+    // Narrow a known prefix range in one partition per bound. The first part
+    // of a prefix range contains exact matches, before longer sequences.
+    pub(crate) fn advance(
+        &self,
+        range: Range<usize>,
+        depth: usize,
+        id: SyllableId,
+    ) -> Range<usize> {
+        let syllable = |index| {
+            let record = self.record(index);
+            (depth < usize::from(record[4])).then(|| {
+                u16_at(
+                    &self.mmap[self.sections.syllables.clone()],
+                    u32_at(record, 0) as usize + depth * 2,
+                )
+            })
+        };
+        let start = partition(range.clone(), |i| syllable(i) < Some(id.raw()));
+        start..partition(start..range.end, |i| syllable(i) <= Some(id.raw()))
+    }
+
+    pub(crate) fn exact_end(&self, range: Range<usize>, depth: usize) -> usize {
+        partition(range, |i| usize::from(self.record(i)[4]) == depth)
+    }
+
+    fn record(&self, index: usize) -> &[u8] {
+        let offset = self.sections.entries.start + index * ENTRY_LEN;
+        &self.mmap[offset..offset + ENTRY_LEN]
+    }
+
+    pub fn bigram(&self, from: u32, to: u32) -> Option<u16> {
+        let bytes = &self.mmap[self.sections.bigrams.clone()];
+        let record = |i| &bytes[i * BIGRAM_LEN..(i + 1) * BIGRAM_LEN];
+        let count = bytes.len() / BIGRAM_LEN;
+        let index = partition(0..count, |i| key(record(i)) < (from, to));
+        (index < count && key(record(index)) == (from, to)).then(|| u16_at(record(index), 8))
+    }
 }
 
+fn partition(mut range: Range<usize>, mut predicate: impl FnMut(usize) -> bool) -> usize {
+    while range.start < range.end {
+        let mid = range.start + (range.end - range.start) / 2;
+        if predicate(mid) {
+            range.start = mid + 1;
+        } else {
+            range.end = mid;
+        }
+    }
+    range.start
+}
+
+fn read_entry<'a>(bytes: &'a [u8], sections: &Sections, index: usize) -> Option<Entry<'a>> {
+    let records = &bytes[sections.entries.clone()];
+    let start = index.checked_mul(ENTRY_LEN)?;
+    let record = records.get(start..start.checked_add(ENTRY_LEN)?)?;
+    let sequence = pool_slice(
+        &bytes[sections.syllables.clone()],
+        u32_at(record, 0),
+        usize::from(record[4]) * 2,
+    )?;
+    let word = pool_slice(
+        &bytes[sections.words.clone()],
+        u32_at(record, 8),
+        usize::from(u16_at(record, 12)),
+    )?;
+    Some(Entry {
+        id: index as u32,
+        word: std::str::from_utf8(word).ok()?,
+        frequency: u16_at(record, 6),
+        sequence,
+    })
+}
+
+fn pool_slice(bytes: &[u8], offset: u32, len: usize) -> Option<&[u8]> {
+    let start = offset as usize;
+    bytes.get(start..start.checked_add(len)?)
+}
+
+fn u16_at(bytes: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([bytes[i], bytes[i + 1]])
+}
+fn u32_at(bytes: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(bytes[i..i + 4].try_into().expect("fixed record"))
+}
+fn key(record: &[u8]) -> (u32, u32) {
+    (u32_at(record, 0), u32_at(record, 4))
+}
+
+fn checksum(bytes: &[u8]) -> u32 {
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&bytes[..52]);
+    hasher.update(&[0; 4]);
+    hasher.update(&bytes[56..]);
+    hasher.finalize()
+}
+
+fn validate(bytes: &[u8]) -> Result<Sections> {
+    if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC || u32_at(bytes, 8) != VERSION {
+        return Err(invalid("invalid dictionary header or version"));
+    }
+    let mut cursor = HEADER_LEN;
+    let mut section = |i| -> Result<Range<usize>> {
+        let start = u32_at(bytes, i) as usize;
+        let end = start
+            .checked_add(u32_at(bytes, i + 4) as usize)
+            .filter(|&end| end <= bytes.len());
+        if start != cursor {
+            return Err(invalid("dictionary sections are not contiguous"));
+        }
+        cursor = end.ok_or_else(|| invalid("dictionary section out of bounds"))?;
+        Ok(start..cursor)
+    };
+    let sections = Sections {
+        entries: section(20)?,
+        syllables: section(28)?,
+        words: section(36)?,
+        bigrams: section(44)?,
+    };
+    let count = u32_at(bytes, 12) as usize;
+    if cursor != bytes.len()
+        || count == 0
+        || count.checked_mul(ENTRY_LEN) != Some(sections.entries.len())
+        || (u32_at(bytes, 16) as usize).checked_mul(BIGRAM_LEN) != Some(sections.bigrams.len())
+        || u32_at(bytes, 56) != crc32fast::hash(INVENTORY.as_bytes())
+        || u32_at(bytes, 60) != 0
+        || checksum(bytes) != u32_at(bytes, 52)
+    {
+        return Err(invalid(
+            "dictionary size, counts, inventory, or checksum mismatch",
+        ));
+    }
+    let mut previous: Option<Entry<'_>> = None;
+    let mut syll_offset = 0;
+    let mut word_offset = 0;
+    for (index, record) in bytes[sections.entries.clone()]
+        .chunks_exact(ENTRY_LEN)
+        .enumerate()
+    {
+        let entry = read_entry(bytes, &sections, index)
+            .ok_or_else(|| invalid("invalid dictionary entry range or UTF-8"))?;
+        if record[5] != 0
+            || u32_at(record, 0) as usize != syll_offset
+            || u32_at(record, 8) as usize != word_offset
+            || entry.sequence.is_empty()
+            || entry.sequence.len() > MAX_SYLLABLES * 2
+            || entry.word.is_empty()
+            || entry
+                .sequence
+                .chunks_exact(2)
+                .any(|s| SyllableId::from_raw(u16_at(s, 0)).is_none())
+        {
+            return Err(invalid("invalid dictionary entry metadata or syllable"));
+        }
+        if let Some(last) = previous {
+            let order = last
+                .syllables()
+                .cmp(entry.syllables())
+                .then_with(|| entry.frequency.cmp(&last.frequency))
+                .then_with(|| last.word.cmp(entry.word));
+            if !order.is_lt() {
+                return Err(invalid("unsorted or duplicate dictionary entries"));
+            }
+        }
+        syll_offset += entry.sequence.len();
+        word_offset += entry.word.len();
+        previous = Some(entry);
+    }
+    if syll_offset != sections.syllables.len() || word_offset != sections.words.len() {
+        return Err(invalid("dictionary pools contain unindexed bytes"));
+    }
+    let mut previous = None;
+    for record in bytes[sections.bigrams.clone()].chunks_exact(BIGRAM_LEN) {
+        let pair = key(record);
+        if pair.0 as usize >= count
+            || pair.1 as usize >= count
+            || previous.is_some_and(|last| last >= pair)
+        {
+            return Err(invalid("invalid or unsorted dictionary bigram"));
+        }
+        previous = Some(pair);
+    }
+    Ok(sections)
+}
+
+/// Bigram IDs index the input entries. The writer remaps them to sorted disk IDs.
 pub fn write_dict(
     path: impl AsRef<Path>,
     entries: &[DictEntry],
-    bigrams: &[(u16, u16, u16)],
+    bigrams: &[(u32, u32, u16)],
 ) -> Result<()> {
-    let mut sequences = Vec::new();
-    let mut strings = Vec::new();
-    for entry in entries {
-        sequences.push(entry.syllables.len() as u8);
-        for syllable in &entry.syllables {
-            sequences.extend_from_slice(&syllable.raw().to_le_bytes());
+    let path = path.as_ref();
+    let mut order: Vec<_> = entries.iter().enumerate().collect();
+    order.sort_unstable_by(|(_, a), (_, b)| {
+        a.syllables
+            .cmp(&b.syllables)
+            .then(b.frequency.cmp(&a.frequency))
+            .then(a.word.cmp(&b.word))
+    });
+    let mut records = Vec::new();
+    let mut syllables = Vec::new();
+    let mut words = Vec::new();
+    let mut ids = vec![0; entries.len()];
+    for (sorted, (original, entry)) in order.into_iter().enumerate() {
+        ids[original] = as_u32(sorted)?;
+        let syllable_count =
+            u8::try_from(entry.syllables.len()).map_err(|_| invalid("too many syllables"))?;
+        let word_len =
+            u16::try_from(entry.word.len()).map_err(|_| invalid("dictionary word too long"))?;
+        records.extend_from_slice(&as_u32(syllables.len())?.to_le_bytes());
+        records.extend_from_slice(&[syllable_count, 0]);
+        records.extend_from_slice(&entry.frequency.to_le_bytes());
+        records.extend_from_slice(&as_u32(words.len())?.to_le_bytes());
+        records.extend_from_slice(&word_len.to_le_bytes());
+        for id in &entry.syllables {
+            syllables.extend_from_slice(&id.raw().to_le_bytes());
         }
-        let offset = strings.len();
-        if offset > u16::MAX as usize {
-            return Err(invalid(
-                "dictionary string pool exceeds 64 KiB in M1 format",
-            ));
-        }
-        sequences.extend_from_slice(&(offset as u16).to_le_bytes());
-        sequences.push((entry.frequency.min(255)) as u8);
-        strings.extend_from_slice(entry.word.as_bytes());
-        strings.push(0);
+        words.extend_from_slice(entry.word.as_bytes());
     }
-    let mut bigram_bytes = Vec::with_capacity(bigrams.len() * 6);
+    let mut transitions = BTreeMap::new();
     for &(from, to, weight) in bigrams {
-        bigram_bytes.extend_from_slice(&from.to_le_bytes());
-        bigram_bytes.extend_from_slice(&to.to_le_bytes());
-        bigram_bytes.extend_from_slice(&weight.to_le_bytes());
+        let resolve = |id: u32| {
+            ids.get(id as usize)
+                .copied()
+                .ok_or_else(|| invalid("unknown bigram entry ID"))
+        };
+        if transitions
+            .insert((resolve(from)?, resolve(to)?), weight)
+            .is_some()
+        {
+            return Err(invalid("duplicate bigram"));
+        }
     }
-    let sequence_offset = HEADER_LEN as u32;
-    let string_offset = sequence_offset + sequences.len() as u32;
-    let bigram_offset = string_offset + strings.len() as u32;
-    let mut bytes = vec![0u8; HEADER_LEN];
-    bytes[0..8].copy_from_slice(MAGIC);
-    bytes[8..10].copy_from_slice(&VERSION.to_le_bytes());
-    bytes[12..16].copy_from_slice(&(entries.len() as u32).to_le_bytes());
-    bytes[16..20].copy_from_slice(&sequence_offset.to_le_bytes());
-    bytes[20..24].copy_from_slice(&string_offset.to_le_bytes());
-    bytes[24..28].copy_from_slice(&bigram_offset.to_le_bytes());
-    bytes[28..32].copy_from_slice(&(bigrams.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&sequences);
-    bytes.extend_from_slice(&strings);
-    bytes.extend_from_slice(&bigram_bytes);
-    let mut hasher = Hasher::new();
-    hasher.update(&bytes[HEADER_LEN..]);
-    bytes[32..36].copy_from_slice(&hasher.finalize().to_le_bytes());
-    std::fs::write(path, bytes)?;
+    let mut bytes = vec![0; HEADER_LEN];
+    bytes[..8].copy_from_slice(MAGIC);
+    set(&mut bytes, 8, VERSION);
+    set(&mut bytes, 12, as_u32(entries.len())?);
+    set(&mut bytes, 16, as_u32(transitions.len())?);
+    let mut transition_bytes = Vec::new();
+    for ((from, to), weight) in transitions {
+        transition_bytes.extend_from_slice(&from.to_le_bytes());
+        transition_bytes.extend_from_slice(&to.to_le_bytes());
+        transition_bytes.extend_from_slice(&weight.to_le_bytes());
+    }
+    for (index, section) in [records, syllables, words, transition_bytes]
+        .into_iter()
+        .enumerate()
+    {
+        let offset = as_u32(bytes.len())?;
+        set(&mut bytes, 20 + index * 8, offset);
+        set(&mut bytes, 24 + index * 8, as_u32(section.len())?);
+        bytes.extend_from_slice(&section);
+    }
+    set(&mut bytes, 56, crc32fast::hash(INVENTORY.as_bytes()));
+    let crc = checksum(&bytes);
+    set(&mut bytes, 52, crc);
+    validate(&bytes)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staging = tempfile::NamedTempFile::new_in(parent)?;
+    staging.write_all(&bytes)?;
+    staging.as_file().sync_all()?;
+    staging.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
 
-fn parse(bytes: &[u8]) -> Result<(Vec<DictEntry>, CodeIndex)> {
-    if bytes.len() < HEADER_LEN || &bytes[0..8] != MAGIC {
-        return Err(invalid("invalid dictionary magic or short header"));
-    }
-    if u16::from_le_bytes([bytes[8], bytes[9]]) != VERSION {
-        return Err(invalid("unsupported dictionary version"));
-    }
-    let count = u32_at(bytes, 12)? as usize;
-    let sequence_offset = u32_at(bytes, 16)? as usize;
-    let string_offset = u32_at(bytes, 20)? as usize;
-    let bigram_offset = u32_at(bytes, 24)? as usize;
-    if sequence_offset != HEADER_LEN
-        || sequence_offset > string_offset
-        || string_offset > bigram_offset
-        || bigram_offset > bytes.len()
-    {
-        return Err(invalid("dictionary section offsets out of bounds"));
-    }
-    let expected = u32_at(bytes, 32)?;
-    let mut hasher = Hasher::new();
-    hasher.update(&bytes[HEADER_LEN..]);
-    if hasher.finalize() != expected {
-        return Err(invalid("dictionary checksum mismatch"));
-    }
-    let sequence_bytes = &bytes[sequence_offset..string_offset];
-    let string_bytes = &bytes[string_offset..bigram_offset];
-    let mut cursor = 0;
-    let mut entries = Vec::with_capacity(count);
-    let mut by_code: CodeIndex = HashMap::new();
-    for index in 0..count {
-        if cursor >= sequence_bytes.len() {
-            return Err(invalid("truncated dictionary sequence index"));
-        }
-        let length = sequence_bytes[cursor] as usize;
-        cursor += 1;
-        let end = cursor
-            .checked_add(
-                length
-                    .checked_mul(2)
-                    .ok_or_else(|| invalid("sequence length overflow"))?,
-            )
-            .ok_or_else(|| invalid("sequence index overflow"))?;
-        if end + 3 > sequence_bytes.len() {
-            return Err(invalid("truncated dictionary sequence"));
-        }
-        let mut syllables = Vec::with_capacity(length);
-        let mut code = Vec::with_capacity(length * 2);
-        for chunk in sequence_bytes[cursor..end].chunks_exact(2) {
-            let id = SyllableId::from_raw(u16::from_le_bytes([chunk[0], chunk[1]]))
-                .ok_or_else(|| invalid("dictionary references unknown syllable"))?;
-            syllables.push(id);
-            code.extend_from_slice(&id.raw().to_le_bytes());
-        }
-        let offset = u16::from_le_bytes([sequence_bytes[end], sequence_bytes[end + 1]]) as usize;
-        let frequency = u16::from_le_bytes([sequence_bytes[end + 2], 0]);
-        let end_string = string_bytes[offset..]
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or_else(|| invalid("unterminated dictionary word"))?
-            + offset;
-        let word = std::str::from_utf8(&string_bytes[offset..end_string])
-            .map_err(|_| invalid("dictionary word is not UTF-8"))?
-            .to_owned();
-        let entry = DictEntry {
-            word,
-            syllables,
-            frequency,
-        };
-        by_code.entry(code).or_default().push(index);
-        entries.push(entry);
-        cursor = end + 3;
-    }
-    Ok((entries, by_code))
+fn as_u32(n: usize) -> Result<u32> {
+    u32::try_from(n).map_err(|_| invalid("dictionary exceeds 32-bit format bounds"))
+}
+fn set(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-fn u32_at(bytes: &[u8], offset: usize) -> Result<u32> {
-    bytes
-        .get(offset..offset + 4)
-        .and_then(|v| v.try_into().ok())
-        .map(u32::from_le_bytes)
-        .ok_or_else(|| invalid("dictionary header truncated"))
+pub fn quantize_log_probability(probability: f64) -> u16 {
+    u16::MAX - (-probability.clamp(f64::MIN_POSITIVE, 1.0).ln() * 1024.0).round() as u16
+}
+
+pub fn log_probability(weight: u16) -> f32 {
+    -f32::from(u16::MAX - weight) / 1024.0
 }

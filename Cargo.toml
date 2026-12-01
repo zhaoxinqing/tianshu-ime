@@ -12,3 +12,7 @@ migala-core = { path = "crates/migala-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+
+[profile.test.package.migala-core]
+# Enforce the release-like decoder timing budget in `cargo test --workspace`.
+opt-level = 2

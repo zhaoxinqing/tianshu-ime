@@ -21,7 +21,11 @@ const ZERO_INITIALS: [&str; 12] = [
 ];
 
 pub fn syllables() -> &'static [&'static str] {
-    static SYLLABLES: LazyLock<Vec<&str>> = LazyLock::new(|| INVENTORY.lines().collect());
+    static SYLLABLES: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        let syllables: Vec<_> = INVENTORY.lines().collect();
+        debug_assert!(syllables.windows(2).all(|pair| pair[0] < pair[1]));
+        syllables
+    });
     &SYLLABLES
 }
 
@@ -30,12 +34,41 @@ pub struct SyllableId(u16);
 
 impl SyllableId {
     pub fn parse(spelling: &str) -> Option<Self> {
+        let spelling = spelling.trim();
         let normalized;
-        let spelling = if spelling.contains('v') || spelling.contains("u:") {
-            normalized = spelling.replace('v', "ü").replace("u:", "ü");
+        let spelling = if spelling
+            .bytes()
+            .any(|b| b.is_ascii_uppercase() || matches!(b, b'v' | b':'))
+            || spelling.contains('Ü')
+        {
+            normalized = spelling
+                .to_ascii_lowercase()
+                .replace(['v', 'Ü'], "ü")
+                .replace("u:", "ü");
             normalized.as_str()
         } else {
             spelling
+        };
+        let spelling = match spelling {
+            "nue" => "nüe",
+            "lue" => "lüe",
+            "jü" => "ju",
+            "qü" => "qu",
+            "xü" => "xu",
+            "yü" => "yu",
+            "jüe" => "jue",
+            "qüe" => "que",
+            "xüe" => "xue",
+            "yüe" => "yue",
+            "jüan" => "juan",
+            "qüan" => "quan",
+            "xüan" => "xuan",
+            "yüan" => "yuan",
+            "jün" => "jun",
+            "qün" => "qun",
+            "xün" => "xun",
+            "yün" => "yun",
+            other => other,
         };
         syllables()
             .binary_search(&spelling)
