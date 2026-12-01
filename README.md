@@ -7,3 +7,23 @@
 
 ## 文档索引
 - [项目开发文档（PRD 与跨端技术架构规格 v1.1）](docs/项目开发文档.md)
+
+## Android 本地构建
+
+使用 JDK 17、Rustup 和 Android SDK 命令行工具。构建会通过 NDK Clang 生成两种 ABI 的 Rust JNI 库，并打包共享词典与键位方案。
+
+```sh
+# macOS / Homebrew
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+sdkmanager --licenses
+sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+rustup target add aarch64-linux-android x86_64-linux-android
+
+cd platforms/android
+printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+./gradlew :app:assembleDebug :app:check testDebugUnitTest
+```
+
+APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，从宿主页打开系统输入法设置，启用并选择米旮旯输入法，然后用测试沙盒体验文本、数字和密码输入。

@@ -1,0 +1,2 @@
+platforms/android/gradlew text eol=lf
+platforms/android/gradlew.bat text eol=crlf

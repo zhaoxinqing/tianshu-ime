@@ -5,7 +5,7 @@ use std::{
 };
 
 use migala_core::{
-    dictionary::{write_dict, DictEntry, StaticDictionary},
+    dictionary::{quantize_log_probability, write_dict, DictEntry, StaticDictionary},
     *,
 };
 
@@ -36,6 +36,35 @@ fn input(engine: &mut MigalaEngine, digits: &str) {
     for key in digits.chars() {
         engine.input_key(key).unwrap();
     }
+}
+
+#[test]
+fn non_finite_probabilities_quantize_to_minimum_weight() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(quantize_log_probability(value), 0);
+    }
+    assert_eq!(quantize_log_probability(1.0), u16::MAX);
+}
+
+#[test]
+fn user_only_words_have_symmetric_unseen_bigram_cost() {
+    let entries = [entry("东", "dong", u16::MAX), entry("安", "an", u16::MAX)];
+    let sentence_score = |digits, first, second| {
+        let mut engine = engine(&entries, &[]);
+        engine.user_dict().set_pinned("晚", "wan", true).unwrap();
+        input(&mut engine, digits);
+        let snapshot = engine.snapshot();
+        let sentence = snapshot
+            .candidates
+            .iter()
+            .find(|candidate| candidate.kind == CandidateKind::WholeSentence)
+            .unwrap();
+        assert_eq!(sentence.text, format!("{first}{second}"));
+        sentence.score
+    };
+    let user_to_static = sentence_score("9531", "晚", "东");
+    let static_to_user = sentence_score("3195", "东", "晚");
+    assert!((static_to_user - user_to_static).abs() < 0.01);
 }
 
 #[test]

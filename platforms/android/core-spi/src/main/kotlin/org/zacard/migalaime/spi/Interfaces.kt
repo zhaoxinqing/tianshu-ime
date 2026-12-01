@@ -19,7 +19,11 @@ data class KeyboardFrame(val left: Float, val top: Float, val right: Float, val 
 
 interface KeyboardPanelProvider {
     val panelId: String
-    fun createView(context: Context, theme: ImeThemeTokens, commitText: (String) -> Unit): View
+    fun createView(context: Context, theme: ImeThemeTokens, onAction: (KeyboardAction) -> Unit): KeyboardPanelView
+}
+
+abstract class KeyboardPanelView(context: Context) : View(context) {
+    abstract fun render(state: KeyboardUiState)
 }
 
 interface InputScheme {

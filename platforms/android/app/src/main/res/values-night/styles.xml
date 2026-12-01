@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Migala" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#86D8C5</item>
+    </style>
+</resources>

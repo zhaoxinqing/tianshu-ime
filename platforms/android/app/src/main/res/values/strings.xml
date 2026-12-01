@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">米旮旯输入法</string>
+    <string name="subtype_chinese">米旮旯3</string>
+    <string name="subtype_english">English</string>
+    <string name="voice_model_required">请先在设置中导入离线语音模型</string>
+    <string name="engine_unavailable">中文词库暂时不可用，可切换到英文继续输入</string>
+</resources>

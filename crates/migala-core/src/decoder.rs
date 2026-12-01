@@ -31,7 +31,14 @@ struct Path {
     previous_slot: usize,
     previous_path: usize,
     edge: usize,
-    last_id: Option<u32>,
+    previous: PreviousWord,
+}
+
+#[derive(Clone, Copy, Default)]
+enum PreviousWord {
+    #[default]
+    Start,
+    Word(Option<u32>),
 }
 
 pub(crate) fn decode(
@@ -59,10 +66,12 @@ pub(crate) fn decode(
         .collect();
     let filter_slot = (0..session.digits.len() / 2)
         .find(|slot| !session.locks.iter().any(|(index, _)| index == slot));
-    let last_id = session
+    let previous = session
         .committed_segments
         .last()
-        .and_then(|segment| segment.last_static_id);
+        .map_or(PreviousWord::Start, |segment| {
+            PreviousWord::Word(segment.last_static_id)
+        });
     let mut user_rows = HashMap::new();
     if !user.is_empty()? {
         for id in slots.iter().copied().flatten() {
@@ -132,7 +141,7 @@ pub(crate) fn decode(
         });
         lattice.push(edges);
     }
-    let beams = viterbi(&lattice, dictionary, last_id);
+    let beams = viterbi(&lattice, dictionary, previous);
     let pinyin_candidates = filter_slot.map_or_else(Vec::new, |slot| {
         let mut ranked: Vec<_> = slots[slot]
             .iter()
@@ -145,7 +154,7 @@ pub(crate) fn decode(
                             .iter()
                             .map(|path| {
                                 path.score - beams[slot][0].score
-                                    + transition(dictionary, path.last_id, edge.static_id)
+                                    + transition(dictionary, path.previous, edge.static_id)
                             })
                             .max_by(f32::total_cmp)
                             .unwrap_or(0.0);
@@ -254,24 +263,24 @@ fn static_edges<'a>(
     }
 }
 
-fn transition(dict: &StaticDictionary, from: Option<u32>, to: Option<u32>) -> f32 {
+fn transition(dict: &StaticDictionary, from: PreviousWord, to: Option<u32>) -> f32 {
     match (from, to) {
-        (Some(from), Some(to)) => {
+        (PreviousWord::Word(Some(from)), Some(to)) => {
             BIGRAM_WEIGHT * dict.bigram(from, to).map_or(UNSEEN_BIGRAM, log_probability)
         }
-        (Some(_), None) => BIGRAM_WEIGHT * UNSEEN_BIGRAM,
-        _ => 0.0,
+        (PreviousWord::Word(_), _) => BIGRAM_WEIGHT * UNSEEN_BIGRAM,
+        (PreviousWord::Start, _) => 0.0,
     }
 }
 
 fn viterbi(
     lattice: &[Vec<Edge<'_>>],
     dict: &StaticDictionary,
-    context: Option<u32>,
+    context: PreviousWord,
 ) -> Vec<Vec<Path>> {
     let mut beams = vec![Vec::new(); lattice.len() + 1];
     beams[0].push(Path {
-        last_id: context,
+        previous: context,
         ..Path::default()
     });
     for (slot, edges) in lattice.iter().enumerate() {
@@ -283,7 +292,7 @@ fn viterbi(
                 if beam.len() == BEAM && unigram_score <= beam[BEAM - 1].score {
                     break;
                 }
-                let score = unigram_score + transition(dict, path.last_id, edge.static_id);
+                let score = unigram_score + transition(dict, path.previous, edge.static_id);
                 if beam.len() == BEAM && score <= beam[BEAM - 1].score {
                     continue;
                 }
@@ -298,7 +307,7 @@ fn viterbi(
                         previous_slot: slot,
                         previous_path: path_index,
                         edge: index,
-                        last_id: edge.static_id,
+                        previous: PreviousWord::Word(edge.static_id),
                     },
                 );
             }
@@ -357,7 +366,7 @@ fn whole_sentence(
         segment: CommittedSegment {
             text: String::new(),
             syllables: ids,
-            last_static_id: final_path.last_id,
+            last_static_id: parts[0].static_id,
         },
     }
 }

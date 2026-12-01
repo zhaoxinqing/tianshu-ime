@@ -1,10 +1,20 @@
 import com.android.build.api.artifact.SingleArtifact
+import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
+import javax.inject.Inject
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.LocalState
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application")
@@ -14,6 +24,13 @@ plugins {
 android {
     namespace = "org.zacard.migalaime.app"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
+    ndkVersion = "27.2.12479018"
+    androidResources { noCompress += "bin" }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     defaultConfig {
         applicationId = "org.zacard.migalaime"
         minSdk = 26
@@ -21,12 +38,77 @@ android {
         versionCode = 1
         versionName = "0.1.0"
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
+
+kotlin { jvmToolchain(17) }
 
 dependencies {
     implementation(project(":core-spi"))
     implementation(project(":core-asr"))
     implementation(project(":ui-keyboard"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+abstract class BundleImeAssets : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val assets: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val destination: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val directory = destination.get().asFile.apply { mkdirs() }
+        assets.forEach { it.copyTo(directory.resolve(it.name), overwrite = true) }
+    }
+}
+
+abstract class BuildRustJni @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val ndkVersionFile: RegularFileProperty
+
+    @get:LocalState
+    abstract val cargoTarget: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val jniLibs: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val workspace = sources.single { it.name == "Cargo.lock" }.parentFile
+        val ndk = ndkVersionFile.get().asFile.parentFile
+        val prebuilt = ndk.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty()
+        val bin = checkNotNull(prebuilt.firstOrNull { it.resolve("bin/llvm-ar").isFile }) {
+            "Could not find Android NDK LLVM toolchain"
+        }.resolve("bin")
+        val targetDirectory = cargoTarget.get().asFile
+        val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")
+        mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+            .forEach { (abi, target) ->
+                val targetEnv = target.replace('-', '_')
+                val clang = bin.resolve("${target}26-clang")
+                exec.exec {
+                    workingDir(workspace)
+                    executable = if (cargo.isFile) cargo.absolutePath else "cargo"
+                    args("build", "--locked", "--release", "-p", "migala-ffi", "--target", target)
+                    environment("CARGO_TARGET_DIR", targetDirectory)
+                    environment("CARGO_TARGET_${targetEnv.uppercase()}_LINKER", clang.absolutePath)
+                    environment("CC_$targetEnv", clang.absolutePath)
+                    environment("AR_$targetEnv", bin.resolve("llvm-ar").absolutePath)
+                    environment("CARGO_TARGET_${targetEnv.uppercase()}_RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+                }
+                targetDirectory.resolve("$target/release/libmigala_ffi.so")
+                    .copyTo(jniLibs.get().file("$abi/libmigala_ffi.so").asFile, overwrite = true)
+            }
+    }
 }
 
 abstract class VerifyVariantNetworkPermissions : DefaultTask() {
@@ -65,7 +147,23 @@ val verifyZeroNetworkPermissions by tasks.registering {
     doLast { check(verifiedVariants.isNotEmpty()) { "No merged manifests to verify" } }
 }
 
+val workspace = rootProject.layout.projectDirectory.dir("../..")
+val bundleImeAssets by tasks.registering(BundleImeAssets::class) {
+    assets.from(workspace.file("shared-assets/dicts/sys_dict.bin"), workspace.file("shared-assets/schemes/migala3.json"))
+    destination.set(layout.buildDirectory.dir("generated/imeAssets"))
+}
+
+val buildRustJni by tasks.registering(BuildRustJni::class) {
+    sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"))
+    val version = android.ndkVersion
+    ndkVersionFile.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("ndk/$version/source.properties") })
+    cargoTarget.set(layout.buildDirectory.dir("rust-target"))
+    jniLibs.set(layout.buildDirectory.dir("generated/rustJniLibs"))
+}
+
 androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleImeAssets, BundleImeAssets::destination)
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustJni, BuildRustJni::jniLibs)
     val suffix = variant.name.replaceFirstChar { it.uppercaseChar() }
     val verify = tasks.register<VerifyVariantNetworkPermissions>("verify${suffix}ZeroNetworkPermissions")
     variant.artifacts.use(verify)

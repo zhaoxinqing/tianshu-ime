@@ -1,0 +1,175 @@
+package org.zacard.migalaime.app
+
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedText
+import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnectionWrapper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.zacard.migalaime.spi.Panels
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EditorActionBridgeTest {
+    @Test fun passwordVariationsRouteToPrivateEnglishOrNumeric() {
+        for (variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) {
+            val route = route(InputType.TYPE_CLASS_TEXT or variation)
+            assertEquals(Panels.English, route.panel)
+            assertTrue(route.privateInput)
+            assertFalse(route.allowChinese)
+        }
+        val pin = route(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        assertEquals(Panels.Number, pin.panel)
+        assertTrue(pin.privateInput)
+    }
+
+    @Test fun numericPhoneAndAddressVariationsRouteToDirectInput() {
+        for (type in listOf(InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)) {
+            assertEquals(Panels.Number, route(type).panel)
+            assertFalse(route(type).allowChinese)
+        }
+        for (type in listOf(InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
+            assertEquals(Panels.English, route(InputType.TYPE_CLASS_TEXT or type).panel)
+        }
+        assertEquals(Panels.English, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING).panel)
+    }
+
+    @Test fun enterLabelsAndActionFollowEditorInfo() {
+        val labels = mapOf(EditorInfo.IME_ACTION_SEARCH to "搜索", EditorInfo.IME_ACTION_SEND to "发送", EditorInfo.IME_ACTION_GO to "前往",
+            EditorInfo.IME_ACTION_NEXT to "下一项", EditorInfo.IME_ACTION_DONE to "完成", EditorInfo.IME_ACTION_NONE to "↵")
+        for ((action, label) in labels) assertEquals(label, route(InputType.TYPE_CLASS_TEXT, action).enterLabel)
+        val input = RecordingInput()
+        EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH)).enter()
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEARCH), input.actions)
+        EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_ENTER_ACTION)).enter()
+        assertEquals("\n", input.value)
+    }
+
+    @Test fun backspaceDeletesOneEmojiViaCodePoints() {
+        val input = RecordingInput("a😀b", 3)
+        bridge(input).backspace()
+        assertEquals("ab", input.value)
+        assertEquals(1, input.codePointDeletes)
+    }
+
+    @Test fun fallbackBackspaceDeletesBothUtf16UnitsOfEmoji() {
+        val input = RecordingInput("a😀b", 3).apply { codePointDeletion = false }
+        bridge(input).backspace()
+        assertEquals("ab", input.value)
+        assertEquals(listOf(2 to 0), input.unitDeletes)
+    }
+
+    @Test fun backspaceRepairsSelectionOrCursorThatBisectsEmoji() {
+        val cursor = RecordingInput("a😀b", 2)
+        bridge(cursor).backspace()
+        assertEquals("ab", cursor.value)
+        assertEquals(listOf(1 to 1), cursor.unitDeletes)
+
+        val selection = RecordingInput("a😀b", 2, 3)
+        bridge(selection).backspace()
+        assertEquals("ab", selection.value)
+    }
+
+    @Test fun cursorMovementCollapsesSelectionAndClampsToCodePointBoundaries() {
+        val input = RecordingInput("a😀bc", 1, 3)
+        val bridge = bridge(input)
+        bridge.moveCursorBy(1)
+        assertEquals(3, input.start)
+        bridge.moveCursorBy(-1)
+        assertEquals(1, input.start)
+        bridge.moveCursorBy(Int.MIN_VALUE)
+        assertEquals(0, input.start)
+        bridge.moveCursorBy(Int.MAX_VALUE)
+        assertEquals(5, input.start)
+    }
+
+    @Test fun pairedSymbolsPlaceCursorInsideWithOrWithoutExtractedText() {
+        for (extracted in listOf(true, false)) {
+            val input = RecordingInput("a", 1).apply { extracts = extracted }
+            bridge(input).commit("（）", cursorInsidePair = true)
+            assertEquals("a（）", input.value)
+            assertEquals(2, input.start)
+        }
+    }
+
+    private fun bridge(input: RecordingInput) = EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT), input.start, input.end)
+
+    private fun route(type: Int, options: Int = 0) = EditorRoute.from(EditorInfo().apply { inputType = type; imeOptions = options })
+}
+
+internal class RecordingInput(var value: String = "", var start: Int = 0, var end: Int = start) : InputConnectionWrapper(null, false) {
+    var codePointDeletion = true
+    var extracts = true
+    var codePointDeletes = 0
+    val unitDeletes = mutableListOf<Pair<Int, Int>>()
+    val actions = mutableListOf<Int>()
+    val composing = mutableListOf<String>()
+    private var composingRange: IntRange? = null
+
+    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = value.substring(maxOf(0, minOf(start, end) - n), minOf(start, end))
+    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = value.substring(maxOf(start, end), minOf(value.length, maxOf(start, end) + n))
+    override fun getSelectedText(flags: Int): CharSequence = value.substring(minOf(start, end), maxOf(start, end))
+    override fun getExtractedText(request: ExtractedTextRequest?, flags: Int) = if (!extracts) null else ExtractedText().apply {
+        text = value
+        selectionStart = start
+        selectionEnd = end
+    }
+
+    override fun setSelection(start: Int, end: Int): Boolean {
+        this.start = start
+        this.end = end
+        return true
+    }
+
+    override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+        if (!codePointDeletion) return false
+        codePointDeletes++
+        val left = if (start == 0) 0 else Character.offsetByCodePoints(value, start, -1)
+        replace(left, start, "")
+        return true
+    }
+
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+        unitDeletes += beforeLength to afterLength
+        replace(start - beforeLength, end + afterLength, "")
+        return true
+    }
+
+    override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        replaceEditingRange(text.toString())
+        composingRange = null
+        return true
+    }
+
+    override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
+        val offset = composingRange?.first ?: minOf(start, end)
+        replaceEditingRange(text.toString())
+        composingRange = offset until start
+        composing += text.toString()
+        return true
+    }
+
+    override fun finishComposingText(): Boolean { composingRange = null; return true }
+    override fun beginBatchEdit() = true
+    override fun endBatchEdit() = true
+    override fun sendKeyEvent(event: KeyEvent) = true
+    override fun performEditorAction(editorAction: Int): Boolean = actions.add(editorAction)
+
+    private fun replaceEditingRange(text: String) {
+        val range = composingRange
+        if (range == null) replace(minOf(start, end), maxOf(start, end), text)
+        else replace(range.first, range.last + 1, text)
+    }
+
+    private fun replace(from: Int, to: Int, text: String) {
+        value = value.replaceRange(from, to, text)
+        setSelection(from + text.length, from + text.length)
+    }
+}

@@ -394,6 +394,9 @@ fn set(bytes: &mut [u8], offset: usize, value: u32) {
 }
 
 pub fn quantize_log_probability(probability: f64) -> u16 {
+    if !probability.is_finite() {
+        return 0;
+    }
     u16::MAX - (-probability.clamp(f64::MIN_POSITIVE, 1.0).ln() * 1024.0).round() as u16
 }
 
