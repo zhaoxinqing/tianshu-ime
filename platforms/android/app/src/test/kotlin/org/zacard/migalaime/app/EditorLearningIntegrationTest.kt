@@ -232,7 +232,7 @@ class EditorLearningIntegrationTest {
             input = next
             bound = next
             val info = EditorInfo().apply { inputType = type }
-            coordinator.start(EditorActionBridge({ next.takeIf { bound === next } }, EditorRoute.from(info), next.start, next.end))
+            coordinator.start(EditorActionBridge({ next.takeIf { bound === next } }, EditorRoute.from(info), next.start, next.end, checkedInsertion = true))
         }
 
         fun type(digits: String) {

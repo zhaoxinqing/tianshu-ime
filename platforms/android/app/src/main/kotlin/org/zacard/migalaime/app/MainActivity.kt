@@ -16,7 +16,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -147,7 +146,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun field(label: String, type: Int, action: Int) = EditText(this).apply {
+    private fun field(label: String, type: Int, action: Int) = CheckedInsertionEditText(this).apply {
         id = android.view.View.generateViewId()
         hint = label
         setSingleLine()

@@ -49,10 +49,13 @@ internal class EditorActionBridge(
     val route: EditorRoute,
     initialStart: Int = -1,
     initialEnd: Int = -1,
+    private val checkedInsertion: Boolean = false,
 ) {
     private val connectionIdentity = connection()
     private var selection = Range(initialStart, initialEnd)
     private var compositionAnchor: EditorContext? = null
+    private var waitingForCaret = false
+    private var insertedSegment = false
     private val expectedSelections = ArrayDeque<Range>()
 
     fun matches(input: InputConnection?): Boolean = input != null && input === connectionIdentity
@@ -65,30 +68,40 @@ internal class EditorActionBridge(
         val last get() = maxOf(start, end)
     }
 
-    private data class EditorContext(val before: String, val after: String, val selection: Range, val selected: String) {
+    private data class EditorContext(val before: String, val after: String, val selection: Range) {
         fun anchor() = copy(before = before.takeLast(CONTEXT))
     }
 
-    enum class CommitResult { Blocked, Dispatched, Unconfirmed, Confirmed }
+    enum class CommitResult { Blocked, SelectionRequired, Dispatched, Unconfirmed, Confirmed }
 
     // The unconfirmed composition is owned entirely by the keyboard.
     fun startComposition() {
-        if (Build.VERSION.SDK_INT >= 34 && !route.privateInput) {
+        if (Build.VERSION.SDK_INT >= 34 && checkedInsertion && !route.privateInput) {
             compositionAnchor = activeConnection()?.let { tryReadContext(it, CONTEXT) }
             compositionAnchor?.selection?.let(::predict)
         }
     }
 
-    fun discardComposition() { compositionAnchor = null }
+    fun discardComposition() {
+        compositionAnchor = null
+        waitingForCaret = false
+        insertedSegment = false
+    }
 
     fun commitCandidate(value: String): CommitResult = replaceExplicitly(value, checkAnchor = true)
 
     private fun replaceExplicitly(value: String, checkAnchor: Boolean, cursorInsidePair: Boolean = false): CommitResult {
         if (Build.VERSION.SDK_INT < 34 || route.privateInput) return CommitResult.Blocked
+        if (!checkedInsertion) return CommitResult.Blocked
+        if (selection.known && selection.start != selection.end) return requireCaret(checkAnchor)
         val input = activeConnection() ?: return CommitResult.Blocked
         val window = CONTEXT + value.length
         val before = tryReadContext(input, window) ?: return CommitResult.Blocked
         val range = before.selection
+        if (range.start != range.end ||
+            (before.before.lastOrNull()?.isHighSurrogate() == true && before.after.firstOrNull()?.isLowSurrogate() == true)) {
+            return requireCaret(checkAnchor)
+        }
         if (range.first > Int.MAX_VALUE - value.length) return CommitResult.Blocked
         if (checkAnchor) {
             val anchor = compositionAnchor ?: return CommitResult.Blocked
@@ -99,7 +112,7 @@ internal class EditorActionBridge(
         val sent = try {
             // A single app-side operation. Never retry through commitText, which can
             // replace an unrelated composing span. A true result can mean only dispatch.
-            input.replaceText(range.first, range.last, value, 1, null)
+            input.replaceText(range.start, range.start, value, 1, null)
         } catch (_: RuntimeException) {
             // The editor could have acted before throwing. Do not retry that candidate.
             return CommitResult.Unconfirmed
@@ -110,12 +123,20 @@ internal class EditorActionBridge(
         val after = tryReadContext(input, window)
         after?.selection?.let(::predict)
         val confirmed = after?.selection == Range(expected, expected) &&
-            after.before == (before.before + value).takeLast(window) && after.after == before.after &&
-            after.selected.isEmpty() && after != before && isCurrent()
+            after.before == (before.before + value).takeLast(window) && after.after == before.after && isCurrent()
         if (!confirmed) return CommitResult.Unconfirmed
-        if (checkAnchor) compositionAnchor = after.anchor()
+        if (checkAnchor) {
+            compositionAnchor = after.anchor()
+            insertedSegment = true
+        }
         if (cursorInsidePair) moveCursorBy(-1)
         return CommitResult.Confirmed
+    }
+
+    private fun requireCaret(candidate: Boolean): CommitResult {
+        // A tail after partial commit cannot re-anchor away from the confirmed prefix.
+        if (candidate && !insertedSegment) waitingForCaret = true
+        return CommitResult.SelectionRequired
     }
 
     private fun tryReadContext(input: InputConnection, beforeLength: Int): EditorContext? =
@@ -131,8 +152,7 @@ internal class EditorActionBridge(
             if (surrounding.offset < 0 || surrounding.offset > Int.MAX_VALUE - end) return null
             val absolute = Range(surrounding.offset + surrounding.selectionStart, surrounding.offset + surrounding.selectionEnd)
             return EditorContext(text.subSequence(maxOf(0, start - beforeLength), start).toString(),
-                text.subSequence(end, minOf(text.length, end + CONTEXT)).toString(), absolute,
-                text.subSequence(start, minOf(end, start + CONTEXT)).toString())
+                text.subSequence(end, minOf(text.length, end + CONTEXT)).toString(), absolute)
         }
         return null
     }
@@ -273,6 +293,13 @@ internal class EditorActionBridge(
         }
         selection = next
         expectedSelections.clear()
+        if (waitingForCaret) {
+            if (next.known && next.start == next.end) {
+                waitingForCaret = false
+                startComposition()
+            }
+            return false
+        }
         return true
     }
 

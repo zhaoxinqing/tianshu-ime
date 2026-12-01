@@ -20,6 +20,7 @@ internal class InputSessionCoordinator(
     private val reportEngineError: () -> Unit,
     private val reportCandidateRejected: () -> Unit = {},
     private val reportUnsupportedCommit: () -> Unit = {},
+    private val reportSelectionRequired: () -> Unit = {},
 ) : Closeable {
     private var editor: EditorActionBridge? = null
     private var panel = Panels.Chinese
@@ -231,9 +232,12 @@ internal class InputSessionCoordinator(
                 if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 return
             }
-            if (result == EditorActionBridge.CommitResult.Blocked) {
-                if (effect.candidate) settleCommit(token, effect, result)
-                if (bridge.isCurrent()) reportUnsupportedCommit()
+            if (result == EditorActionBridge.CommitResult.Blocked || result == EditorActionBridge.CommitResult.SelectionRequired) {
+                if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
+                if (bridge.isCurrent()) {
+                    if (result == EditorActionBridge.CommitResult.SelectionRequired) reportSelectionRequired()
+                    else reportUnsupportedCommit()
+                }
                 return
             }
             if (result == EditorActionBridge.CommitResult.Unconfirmed) {
@@ -269,6 +273,7 @@ internal class InputSessionCoordinator(
         when (action) {
             is KeyboardAction.Text -> when (bridge.commit(action.value, action.cursorInsidePair, dictated)) {
                 EditorActionBridge.CommitResult.Blocked -> reportUnsupportedCommit()
+                EditorActionBridge.CommitResult.SelectionRequired -> reportSelectionRequired()
                 EditorActionBridge.CommitResult.Unconfirmed -> reportCandidateRejected()
                 EditorActionBridge.CommitResult.Dispatched, EditorActionBridge.CommitResult.Confirmed -> Unit
             }

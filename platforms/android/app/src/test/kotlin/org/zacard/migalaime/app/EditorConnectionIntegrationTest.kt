@@ -8,13 +8,13 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.TextSnapshot
-import android.widget.EditText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.zacard.migalaime.spi.KeyboardAction
@@ -41,7 +41,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun lengthFilteredEditTextCanCommitAnAlternativeThatFits() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             filters = arrayOf(InputFilter.LengthFilter(1))
             setSelection(0)
@@ -63,7 +63,7 @@ class EditorConnectionIntegrationTest {
 
     @Test fun lengthFilterAllowsExactCommitAndDoesNotLearnRejectionOrTruncation() {
         for ((limit, text) in listOf(0 to "", 1 to "中", 2 to "中国")) {
-            val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+            val edit = focusedCheckedEditor().apply {
                 inputType = InputType.TYPE_CLASS_TEXT
                 filters = arrayOf(InputFilter.LengthFilter(limit))
             }
@@ -83,7 +83,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun staleCommitDoesNotDeleteAnApplicationOwnedComposingRange() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abcde")
             setSelection(5)
@@ -122,7 +122,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun explicitCommitPreservesCharactersInUnreportedSpan() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abcdef")
             setSelection(5)
@@ -155,7 +155,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun editTextBackspaceCallbackKeepsNextDigitAndExternalMoveStillCancels() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abcd")
             setSelection(4)
@@ -232,7 +232,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun editTextMovesCaretAndCancelsNativePreedit() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abc")
             setSelection(3)
@@ -253,7 +253,7 @@ class EditorConnectionIntegrationTest {
     }
 
     @Test fun editTextAcceptsCandidateAndLearns() {
-        val edit = EditText(RuntimeEnvironment.getApplication()).apply {
+        val edit = focusedCheckedEditor().apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abc")
             setSelection(3)
@@ -270,7 +270,7 @@ class EditorConnectionIntegrationTest {
         }
     }
 
-    internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor) : AutoCloseable {
+    internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor, private val checkedInsertion: Boolean = true) : AutoCloseable {
         private val context = RuntimeEnvironment.getApplication()
         val worker = ManualExecutor()
         val ui = ArrayDeque<() -> Unit>()
@@ -278,15 +278,16 @@ class EditorConnectionIntegrationTest {
         var bound = input
         var rejectedCandidates = 0
         var blockedCommits = 0
+        var caretRequired = 0
         val coordinator = InputSessionCoordinator({ NativeSessionEngine.open(context) }, worker, { ui.addLast(it) },
-            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ }, { blockedCommits++ })
+            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ }, { blockedCommits++ }, { caretRequired++ })
 
         init { start(input, cursor, end) }
 
         fun start(input: InputConnection, cursor: Int, end: Int = cursor) {
             bound = input
             val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
-            coordinator.start(EditorActionBridge({ bound }, EditorRoute.from(info), cursor, end))
+            coordinator.start(EditorActionBridge({ bound }, EditorRoute.from(info), cursor, end, checkedInsertion = checkedInsertion))
         }
 
         fun type(digits: String) {
@@ -319,5 +320,13 @@ class EditorConnectionIntegrationTest {
             coordinator.close()
             flush()
         }
+    }
+}
+
+internal fun focusedCheckedEditor(): CheckedInsertionEditText {
+    val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+    return CheckedInsertionEditText(activity).also {
+        activity.setContentView(it)
+        check(it.requestFocus())
     }
 }

@@ -161,7 +161,7 @@ class InputSessionCoordinatorTest {
             val next = RecordingInput()
             input = next
             val info = EditorInfo().apply { inputType = type; imeOptions = EditorInfo.IME_ACTION_SEARCH or options }
-            coordinator.start(EditorActionBridge({ next }, EditorRoute.from(info), 0, 0))
+            coordinator.start(EditorActionBridge({ next }, EditorRoute.from(info), 0, 0, checkedInsertion = true))
         }
 
         fun flush() {

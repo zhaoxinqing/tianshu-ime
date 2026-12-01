@@ -51,6 +51,9 @@ class MigalaInputMethodService : InputMethodService() {
             reportUnsupportedCommit = {
                 Toast.makeText(this, R.string.selection_commit_unavailable, Toast.LENGTH_SHORT).show()
             },
+            reportSelectionRequired = {
+                Toast.makeText(this, R.string.insertion_caret_required, Toast.LENGTH_SHORT).show()
+            },
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
         coordinator.settings(preferences.settings())
@@ -69,7 +72,8 @@ class MigalaInputMethodService : InputMethodService() {
         stopVoice()
         engineErrorShown = false
         host?.resetPanel()
-        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd))
+        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd,
+            info.extras?.getBoolean(CHECKED_INSERTION) == true))
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
     }
 
