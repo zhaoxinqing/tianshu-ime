@@ -97,8 +97,8 @@ class EditorActionBridgeTest {
         for (extracted in listOf(true, false)) {
             val input = RecordingInput("a", 1).apply { extracts = extracted }
             bridge(input).commit("（）", cursorInsidePair = true)
-            assertEquals("a（）", input.value)
-            assertEquals(2, input.start)
+            assertEquals(if (extracted) "a（）" else "a", input.value)
+            assertEquals(if (extracted) 2 else 1, input.start)
         }
     }
 
@@ -248,6 +248,8 @@ internal class RecordingInput(var value: String = "", var start: Int = 0, var en
                     val caret = if (left != right || right == value.length) right else Character.offsetByCodePoints(value, right, 1)
                     setSelection(caret, caret)
                 }
+                KeyEvent.KEYCODE_ENTER -> replace(left, right, "\n")
+                else -> if (event.unicodeChar > 0) replace(left, right, String(Character.toChars(event.unicodeChar)))
             }
         }
         return true

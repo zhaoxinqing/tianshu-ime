@@ -48,6 +48,9 @@ class MigalaInputMethodService : InputMethodService() {
             reportCandidateRejected = {
                 Toast.makeText(this, R.string.candidate_not_committed, Toast.LENGTH_SHORT).show()
             },
+            reportUnsupportedCommit = {
+                Toast.makeText(this, R.string.selection_commit_unavailable, Toast.LENGTH_SHORT).show()
+            },
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
         coordinator.settings(preferences.settings())
@@ -78,7 +81,7 @@ class MigalaInputMethodService : InputMethodService() {
 
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -113,7 +116,7 @@ class MigalaInputMethodService : InputMethodService() {
         }.getOrNull()
         val started = provider != null && runCatching {
             provider.start(AsrMode.Dictation) { segment ->
-                main.post { if (voiceGeneration == token) coordinator.accept(KeyboardAction.Text(segment)) }
+                main.post { if (voiceGeneration == token) coordinator.commitDictation(segment) }
             }
         }.isSuccess
         if (!started) Toast.makeText(this, R.string.voice_model_required, Toast.LENGTH_SHORT).show()

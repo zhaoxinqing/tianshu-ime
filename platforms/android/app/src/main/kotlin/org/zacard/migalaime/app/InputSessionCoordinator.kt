@@ -19,6 +19,7 @@ internal class InputSessionCoordinator(
     private val voice: () -> Unit,
     private val reportEngineError: () -> Unit,
     private val reportCandidateRejected: () -> Unit = {},
+    private val reportUnsupportedCommit: () -> Unit = {},
 ) : Closeable {
     private var editor: EditorActionBridge? = null
     private var panel = Panels.Chinese
@@ -27,14 +28,14 @@ internal class InputSessionCoordinator(
     private var engine: SessionEngine? = null
     private var engineGeneration = -1L
     private var composition = Composition()
-    private var unconfirmedSegment = false
+    private var pendingCommit: Long? = null // worker only
+    private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
     private var closed = false
 
     fun start(bridge: EditorActionBridge) {
         generation++
         editor = bridge
-        unconfirmedSegment = false
         panel = bridge.route.panel
         previousPanels.clear()
         state = state.copy(composition = Composition(), enterLabel = bridge.route.enterLabel,
@@ -46,7 +47,6 @@ internal class InputSessionCoordinator(
     fun finish() {
         val token = ++generation
         editor = null
-        unconfirmedSegment = false
         state = state.copy(composition = Composition())
         publish()
         resetEngine(token)
@@ -57,14 +57,13 @@ internal class InputSessionCoordinator(
         publish()
     }
 
-    fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int, composingStart: Int, composingEnd: Int) {
+    fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int) {
         val bridge = editor ?: return
-        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd)) invalidateComposition()
+        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end)) invalidateComposition()
     }
 
     private fun invalidateComposition() {
         val token = ++generation
-        unconfirmedSegment = false
         editor?.discardComposition()
         state = state.copy(composition = Composition())
         publish()
@@ -80,7 +79,16 @@ internal class InputSessionCoordinator(
     }
 
     fun accept(action: KeyboardAction) {
+        accept(action, dictated = false)
+    }
+
+    fun commitDictation(value: String) {
+        accept(KeyboardAction.Text(value), dictated = true)
+    }
+
+    private fun accept(action: KeyboardAction, dictated: Boolean) {
         val bridge = editor?.takeIf { it.isCurrent() } ?: return
+        if (dictated && bridge.route.privateInput) return
         when (action) {
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
@@ -95,7 +103,7 @@ internal class InputSessionCoordinator(
             KeyboardAction.Voice -> if (!bridge.route.privateInput) voice()
             else -> {
                 if (!bridge.route.allowChinese) {
-                    deliverDirect(bridge, action)
+                    deliverDirect(bridge, action, dictated)
                     return
                 }
                 val source = panel
@@ -103,9 +111,9 @@ internal class InputSessionCoordinator(
                     if (source != Panels.Chinese || (!composition.active &&
                             (action is KeyboardAction.Text || action is KeyboardAction.Cursor ||
                                 action == KeyboardAction.Backspace || action == KeyboardAction.Enter))) {
-                        return@submit Effect(direct = action)
+                        return@submit Effect(direct = action, dictated = dictated)
                     }
-                    ChineseAction(action, prepareEngine(token)).apply()
+                    ChineseAction(action, prepareEngine(token)).apply().copy(dictated = dictated)
                 }
             }
         }
@@ -149,12 +157,50 @@ internal class InputSessionCoordinator(
         if (closed) return
         worker.execute {
             if (generation != token) return@execute
+            if (pendingCommit != null && pendingCommit != token) {
+                // A focus/selection change invalidates the pending edit and its buffered input.
+                pendingCommit = null
+                queuedOperations.clear()
+                engineGeneration = -1L
+            }
+            if (pendingCommit == token) queuedOperations.addLast { runOperation(token, operation) }
+            else runOperation(token, operation)
+        }
+    }
+
+    private fun runOperation(token: Long, operation: (Long) -> Effect) {
+        if (generation != token) return
+        try {
+            val effect = operation(token)
+            if (effect.candidate) pendingCommit = token
+            else effect.composition?.let { composition = it }
+            postToUi {
+                val bridge = if (generation == token) editor?.takeIf { it.isCurrent() } else null
+                if (bridge != null) deliver(bridge, effect, token)
+                else if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
+            }
+        } catch (_: Exception) {
+            resetAfterError(token)
+        } catch (_: LinkageError) {
+            resetAfterError(token)
+        }
+    }
+
+    private fun settleCommit(token: Long, effect: Effect, result: EditorActionBridge.CommitResult) {
+        if (closed) return
+        worker.execute {
+            if (pendingCommit != token) return@execute
+            pendingCommit = null
             try {
-                val effect = operation(token)
-                effect.composition?.let { composition = it }
-                postToUi {
-                    if (generation == token) editor?.takeIf { it.isCurrent() }?.let { deliver(it, effect) }
+                if (effect.checkpoint) engine?.settle(result != EditorActionBridge.CommitResult.Blocked)
+                if (result == EditorActionBridge.CommitResult.Confirmed) {
+                    if (!effect.checkpoint) engine?.clear()
+                    effect.composition?.let { composition = it }
+                } else if (result == EditorActionBridge.CommitResult.Unconfirmed) {
+                    engine?.clear()
+                    composition = Composition()
                 }
+                while (pendingCommit == null && queuedOperations.isNotEmpty()) queuedOperations.removeFirst()()
             } catch (_: Exception) {
                 resetAfterError(token)
             } catch (_: LinkageError) {
@@ -164,6 +210,8 @@ internal class InputSessionCoordinator(
     }
 
     private fun resetAfterError(token: Long) {
+        pendingCommit = null
+        queuedOperations.clear()
         engineGeneration = -1L
         composition = Composition()
         postToUi {
@@ -175,18 +223,26 @@ internal class InputSessionCoordinator(
         }
     }
 
-    private fun deliver(bridge: EditorActionBridge, effect: Effect) {
+    private fun deliver(bridge: EditorActionBridge, effect: Effect, token: Long) {
         if (effect.commit != null) {
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
-            else EditorActionBridge.CandidateCommit(bridge.commit(effect.commit))
-            if (editor !== bridge) return
-            if (!result.delivered) {
-                invalidateComposition()
-                if (effect.candidate && bridge.isCurrent()) reportCandidateRejected()
+            else bridge.commit(effect.commit)
+            if (editor !== bridge || generation != token) {
+                if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 return
             }
-            if (effect.candidate && !result.confirmed) unconfirmedSegment = true
-            effect.learning?.takeUnless { unconfirmedSegment }?.let { phrase ->
+            if (result == EditorActionBridge.CommitResult.Blocked) {
+                if (effect.candidate) settleCommit(token, effect, result)
+                if (bridge.isCurrent()) reportUnsupportedCommit()
+                return
+            }
+            if (result == EditorActionBridge.CommitResult.Unconfirmed) {
+                invalidateComposition()
+                if (bridge.isCurrent()) reportCandidateRejected()
+                return
+            }
+            if (effect.candidate) settleCommit(token, effect, result)
+            effect.learning?.takeIf { result == EditorActionBridge.CommitResult.Confirmed }?.let { phrase ->
                 // Acceptance is final for this editor even if focus changes before the disk write.
                 worker.execute {
                     try {
@@ -201,18 +257,21 @@ internal class InputSessionCoordinator(
         }
         effect.composition?.let {
             if (!it.active) {
-                unconfirmedSegment = false
                 bridge.discardComposition()
             } else if (!state.composition.active) bridge.startComposition()
             state = state.copy(composition = it)
             publish()
         }
-        effect.direct?.let { deliverDirect(bridge, it) }
+        effect.direct?.let { deliverDirect(bridge, it, effect.dictated) }
     }
 
-    private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction) {
+    private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
         when (action) {
-            is KeyboardAction.Text -> bridge.commit(action.value, action.cursorInsidePair)
+            is KeyboardAction.Text -> when (bridge.commit(action.value, action.cursorInsidePair, dictated)) {
+                EditorActionBridge.CommitResult.Blocked -> reportUnsupportedCommit()
+                EditorActionBridge.CommitResult.Unconfirmed -> reportCandidateRejected()
+                EditorActionBridge.CommitResult.Dispatched, EditorActionBridge.CommitResult.Confirmed -> Unit
+            }
             is KeyboardAction.Cursor -> bridge.moveCursorBy(action.delta)
             KeyboardAction.Backspace -> bridge.backspace()
             KeyboardAction.Enter -> bridge.enter()
@@ -238,16 +297,25 @@ internal class InputSessionCoordinator(
         val direct: KeyboardAction? = null,
         val learning: ConfirmedPhrase? = null,
         val candidate: Boolean = false,
+        val checkpoint: Boolean = false,
+        val dictated: Boolean = false,
     )
 
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {
         fun apply(): Effect {
+            var checkpoint = false
             when (val operation = action) {
-                is KeyboardAction.Digit -> native.key(operation.value)
+                is KeyboardAction.Digit -> {
+                    checkpoint = operation.value == 0 && composition.active && composition.digits.size % 2 == 0
+                    if (checkpoint) native.checkpoint()
+                    native.key(operation.value)
+                }
                 is KeyboardAction.Select -> {
                     val index = if (composition.candidates.getOrNull(operation.index) == operation.candidate) operation.index
                     else composition.candidates.indexOfFirst { it.sameWord(operation.candidate) }
                     if (index < 0) return Effect()
+                    native.checkpoint()
+                    checkpoint = true
                     native.select(index)
                 }
                 is KeyboardAction.Lock -> {
@@ -269,18 +337,20 @@ internal class InputSessionCoordinator(
                 else -> return Effect()
             }
             val snapshot = native.snapshot()
+            val candidate = snapshot.committed != null && (snapshot.action == "Commit" || action is KeyboardAction.Select)
+            if (checkpoint && !candidate) native.settle(keep = true)
             return Effect(snapshot.composition, if (snapshot.action == "DirectPunctuation") "，" else snapshot.committed,
-                learning = snapshot.learning, candidate = snapshot.action == "Commit" || action is KeyboardAction.Select)
+                learning = snapshot.learning, candidate = candidate, checkpoint = checkpoint && candidate)
         }
 
         fun finishComposition(): Effect {
             val index = composition.candidates.indexOfFirst { it.consumedSyllables == (composition.digits.size + 1) / 2 }
             if (index >= 0) {
+                native.checkpoint()
                 native.select(index)
                 val result = native.snapshot()
-                return Effect(result.composition, result.committed, learning = result.learning, candidate = true)
+                return Effect(result.composition, checkNotNull(result.committed), learning = result.learning, candidate = true, checkpoint = true)
             }
-            native.clear()
             return Effect(Composition(), composition.preedit, candidate = true)
         }
 

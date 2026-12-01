@@ -1,14 +1,13 @@
 package org.zacard.migalaime.app
 
-import android.os.Build
-import android.text.InputFilter
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.SurroundingText
-import android.view.inputmethod.TextSnapshot
+import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,218 +18,297 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.zacard.migalaime.app.EditorConnectionIntegrationTest.Fixture
-
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
-class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest()
+import org.zacard.migalaime.spi.KeyboardAction
+import org.zacard.migalaime.spi.Panels
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30])
 class LegacyEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
-    @Test fun plainAndroid11ConnectionPreservesHiddenSpanText() {
-        assertEquals(30, Build.VERSION.SDK_INT)
+    @Test fun plainLegacyEditTextAllowsKeyboardFallbackAtItsCurrentSelection() {
         val edit = editor()
-        val real = edit.connection()
-        Fixture(real, 5).use { fixture ->
-            val baseline = fixture.typePhrase()
-            assertTrue(real.setComposingRegion(1, 3))
-            fixture.select("中国")
-            fixture.flush()
-            assertEquals("abcde中国fgh", edit.text.toString())
-            assertEquals(baseline.withLearning(), fixture.rows())
+        val input = edit.connection()
+        val transport = QueuedConnection(input, Readback.None)
+        transport.dispatchKeyTo = { key ->
+            when (key.action) {
+                KeyEvent.ACTION_DOWN -> edit.onKeyDown(key.keyCode, key)
+                KeyEvent.ACTION_UP -> edit.onKeyUp(key.keyCode, key)
+                else -> false
+            }
+        }
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            f.select("中国")
+            f.flush()
+            assertEquals("abcdef", edit.text.toString())
+            assertTrue(f.state.composition.active)
+            f.coordinator.accept(KeyboardAction.Switch(Panels.English))
+            f.coordinator.accept(KeyboardAction.Text("x"))
+            f.flush()
+            transport.drainApp()
+            assertEquals(listOf("key", "key"), transport.dispatched)
+            assertTrue(transport.appResults.first())
+            assertEquals("abcdexf", edit.text.toString())
+        }
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
+    @Test fun explicitSelectionWinsOverAppSpanInstalledAfterDispatch() {
+        for ((index, span) in listOf(1 to 3, 5 to 6, 4 to 6).withIndex()) {
+            val (start, end) = span
+            val edit = editor()
+            edit.setSelection(3, 5)
+            val real = edit.connection()
+            val transport = QueuedConnection(real, Readback.Absolute)
+            transport.beforeReplace = { assertTrue(real.setComposingRegion(start, end)) }
+            Fixture(transport, 3, 5).use { f ->
+                f.typePhrase()
+                f.select("中国")
+                f.flush()
+                assertEquals(listOf("replace:3:5"), transport.dispatched)
+                assertEquals(listOf(true), transport.appResults)
+                assertEquals("abc中国f", edit.text.toString())
+                assertEquals(listOf("中国\tzhong guo\t${index + 1}"), f.rows())
+            }
+        }
+    }
+
+    @Test fun rejectedOrUnexecutedReplaceNeverFallsBackAndDoesNotLearn() {
+        for (dispatchAccepted in listOf(false, true)) {
+            val edit = editor()
+            val transport = QueuedConnection(edit.connection(), Readback.Absolute)
+            transport.dispatchReplace = dispatchAccepted
+            transport.appAcceptsReplace = false
+            Fixture(transport, 5).use { f ->
+                f.typePhrase()
+                f.select("中国")
+                f.flush()
+                assertEquals(listOf("replace:5:5"), transport.dispatched)
+                assertEquals(if (dispatchAccepted) listOf(false) else emptyList(), transport.appResults)
+                assertEquals("abcdef", edit.text.toString())
+                assertEquals(emptyList<String>(), f.rows())
+                assertEquals(!dispatchAccepted, f.state.composition.active)
+            }
+        }
+    }
+
+    @Test fun movedSelectionWithoutCallbackRetainsCandidateThenNewInputUsesNewSelection() {
+        val edit = editor()
+        val transport = QueuedConnection(edit.connection(), Readback.Absolute)
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            edit.setSelection(2)
+            f.select("中国")
+            f.flush()
+            assertEquals("abcdef", edit.text.toString())
+            assertTrue(f.state.composition.active)
+            assertTrue(transport.dispatched.isEmpty())
+            f.coordinator.updateSelection(transport, 5, 5, 2, 2)
+            f.typePhrase()
+            f.select("中国")
+            f.flush()
+            assertEquals("ab中国cdef", edit.text.toString())
+            assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
+        }
+    }
+
+    @Test fun blockedTailCanBeRetriedWithoutRepeatingTheConfirmedPrefix() {
+        val edit = editor()
+        val transport = QueuedConnection(edit.connection(), Readback.Absolute)
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            f.select("中")
+            f.flush()
+            assertEquals("abcde中f", edit.text.toString())
+            assertTrue(f.rows().isEmpty())
+            val tail = f.state.composition
+            transport.dispatchReplace = false
+            f.select("国")
+            f.flush()
+            assertEquals(tail, f.state.composition)
+            assertEquals("abcde中f", edit.text.toString())
+            transport.dispatchReplace = true
+            f.select("国")
+            f.flush()
+            assertEquals("abcde中国f", edit.text.toString())
+            assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
+        }
+    }
+
+    @Test fun directUnicodeAndDictationShareTheExplicitRangeWithoutLearning() {
+        for (dictated in listOf(false, true)) {
+            val edit = editor()
+            val real = edit.connection()
+            val transport = QueuedConnection(real, Readback.Absolute)
+            transport.beforeReplace = { assertTrue(real.setComposingRegion(1, 3)) }
+            Fixture(transport, 5).use { f ->
+                val value = if (dictated) "语音" else "，"
+                if (dictated) f.coordinator.commitDictation(value)
+                else f.coordinator.accept(KeyboardAction.Text(value))
+                f.flush()
+                assertEquals(listOf("replace:5:5"), transport.dispatched)
+                assertEquals("abcde${value}f", edit.text.toString())
+                f.typePhrase()
+                assertTrue(f.rows().isEmpty())
+            }
         }
     }
 }
 
 abstract class EditorFallbackIntegrationTest {
-    @Test fun hiddenSpansBeforeAfterOrAcrossCaretPreserveAppCharacters() {
-        for ((start, end) in listOf(1 to 3, 6 to 8, 4 to 6)) {
-            val edit = editor()
-            val real = edit.connection()
-            val input = FallbackConnection(real)
-            Fixture(input, 5).use { fixture ->
-                val baseline = fixture.typePhrase()
-                assertTrue(real.setComposingRegion(start, end))
-                fixture.select("中国")
-                fixture.flush()
-                assertEquals("abcde中国fgh", edit.text.toString())
-                assertEquals(-1, BaseInputConnection.getComposingSpanEnd(edit.text))
-                assertEquals(baseline.withLearning(), fixture.rows())
-                assertEquals(listOf("begin", "finish", "commit", "end"), input.edits)
-            }
-        }
-    }
+    @Test fun appRejectsFinishDespiteDispatchReceiptWithRelativeReadback() = rejectedFinish(Readback.Relative)
 
-    @Test fun opaqueConnectionPreservesHiddenSpanTextAndSkipsLearning() {
+    @Test fun appRejectsFinishDespiteDispatchReceiptWithoutReadback() = rejectedFinish(Readback.None)
+
+    private fun rejectedFinish(readback: Readback) {
         val edit = editor()
         val real = edit.connection()
-        Fixture(FallbackConnection(real, opaque = true), 5).use { fixture ->
-            val baseline = fixture.typePhrase()
+        val transport = QueuedConnection(real, readback)
+        transport.appAcceptsFinish = false
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
             assertTrue(real.setComposingRegion(1, 3))
-            fixture.select("中国")
-            fixture.flush()
-            assertEquals("abcde中国fgh", edit.text.toString())
-            assertEquals(-1, BaseInputConnection.getComposingSpanEnd(edit.text))
-            assertEquals(baseline, fixture.rows())
-            assertEquals(0, fixture.rejectedCandidates)
+            f.select("中国")
+            f.flush()
+            transport.drainApp()
+            assertRetained(f, edit, transport)
+            assertEquals(1, BaseInputConnection.getComposingSpanStart(edit.text))
         }
     }
 
-    @Test fun lateReportedSpanStopsCandidateWithoutTouchingTheEditor() {
+    @Test fun appRestartsComposingAfterReadbackBeforeCommitWouldExecute() {
         val edit = editor()
         val real = edit.connection()
-        val input = FallbackConnection(real)
-        Fixture(input, 5).use { fixture ->
-            val baseline = fixture.typePhrase()
-            assertTrue(real.setComposingRegion(4, 6))
-            fixture.select("中国")
-            fixture.worker.drain()
-            fixture.coordinator.updateSelection(input, 5, 5, 5, 5, 4, 6)
-            fixture.flush()
-            assertEquals("abcdefgh", edit.text.toString())
-            assertEquals(4, BaseInputConnection.getComposingSpanStart(edit.text))
-            assertTrue(input.edits.isEmpty())
-            assertEquals(baseline, fixture.rows())
+        val transport = QueuedConnection(real, Readback.Relative)
+        transport.beforeCommit = { assertTrue(real.setComposingRegion(1, 3)) }
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            f.select("中国")
+            f.flush()
+            transport.drainApp()
+            assertRetained(f, edit, transport)
         }
     }
 
-    @Test fun ordinaryInputAndExplicitSelectionReplacementStillWork() {
-        for (selected in listOf(false, true)) {
-            val edit = editor()
-            if (selected) edit.setSelection(4, 6)
-            Fixture(FallbackConnection(edit.connection()), edit.selectionStart, edit.selectionEnd).use { fixture ->
-                val baseline = fixture.typePhrase()
-                fixture.select("中国")
-                fixture.flush()
-                assertEquals(if (selected) "abcd中国gh" else "abcde中国fgh", edit.text.toString())
-                assertEquals(baseline.withLearning(), fixture.rows())
-            }
-        }
-    }
-
-    @Test fun cannotCommitWhenBatchOrFinishFails() {
-        for (failure in listOf("batch", "rejected", "exception")) {
-            val edit = editor()
-            val real = edit.connection()
-            val input = FallbackConnection(real, fail = failure)
-            Fixture(input, 5).use { fixture ->
-                val baseline = fixture.typePhrase()
-                assertTrue(real.setComposingRegion(1, 3))
-                fixture.select("中国")
-                fixture.flush()
-                assertEquals("abcdefgh", edit.text.toString())
-                assertEquals(1, BaseInputConnection.getComposingSpanStart(edit.text))
-                assertEquals(if (failure == "batch") listOf("begin") else listOf("begin", "finish", "end"), input.edits)
-                assertEquals(baseline, fixture.rows())
-                assertEquals(1, fixture.rejectedCandidates)
-                assertFalse(fixture.state.composition.active)
-            }
-        }
-    }
-
-    @Test fun switchingConnectionDuringFinishClosesOldBatchWithoutCommitting() {
+    @Test fun repeatedSelectionAndZeroRetainNativeCandidatesAndExplicitClearWorks() {
         val edit = editor()
-        val real = edit.connection()
-        val next = editor()
-        val input = FallbackConnection(real)
-        Fixture(input, 5).use { fixture ->
-            val baseline = fixture.typePhrase()
-            assertTrue(real.setComposingRegion(1, 3))
-            input.afterFinish = { fixture.bound = next.connection() }
-            fixture.select("中国")
-            fixture.flush()
-            assertEquals("abcdefgh", edit.text.toString())
-            assertEquals("abcdefgh", next.text.toString())
-            assertEquals(listOf("begin", "finish", "end"), input.edits)
-            assertEquals(baseline, fixture.rows())
+        val transport = QueuedConnection(edit.connection(), Readback.None)
+        Fixture(transport, -1).use { f ->
+            f.typePhrase()
+            val before = f.state.composition
+            f.select("中国")
+            f.select("中")
+            f.coordinator.accept(KeyboardAction.Digit(0))
+            f.flush()
+            assertEquals(before, f.state.composition)
+            assertEquals(3, f.blockedCommits)
+            assertTrue(transport.dispatched.isEmpty())
+            f.coordinator.accept(KeyboardAction.Clear)
+            f.flush()
+            assertFalse(f.state.composition.active)
+            assertEquals("abcdef", edit.text.toString())
+            assertTrue(f.rows().isEmpty())
         }
     }
 
-    @Test fun selectionShiftDuringFinishBlocksCommit() {
-        val edit = editor()
-        val real = edit.connection()
-        val input = FallbackConnection(real)
-        Fixture(input, 5).use { fixture ->
-            val baseline = fixture.typePhrase()
-            input.afterFinish = { edit.setSelection(7) }
-            fixture.select("中国")
-            fixture.flush()
-            assertEquals("abcdefgh", edit.text.toString())
-            assertEquals(7, edit.selectionStart)
-            assertEquals(listOf("begin", "finish", "end"), input.edits)
-            assertEquals(baseline, fixture.rows())
+    @Test fun relativeSelectedTextAndDictationArePreservedWhenReplacementIsUnavailable() {
+        val edit = editor().apply { setSelection(2, 5) }
+        val transport = QueuedConnection(edit.connection(), Readback.Relative)
+        Fixture(transport, 2, 5).use { f ->
+            f.typePhrase()
+            f.select("中国")
+            f.flush()
+            assertRetained(f, edit, transport)
+            assertEquals(2, edit.selectionStart)
+            assertEquals(5, edit.selectionEnd)
+        }
+        Fixture(transport, 2, 5).use { f ->
+            f.coordinator.commitDictation("语音")
+            f.flush()
+            assertEquals("abcdef", edit.text.toString())
+            assertTrue(transport.dispatched.isEmpty())
+            assertEquals(1, f.blockedCommits)
         }
     }
 
-    @Test fun rejectedAndTruncatedCandidatesDoNotLearnOrRestoreEditorText() {
-        for ((limit, want) in listOf(8 to "abcdefgh", 9 to "abcde中fgh")) {
-            val edit = editor().apply { filters = arrayOf(InputFilter.LengthFilter(limit)) }
-            Fixture(FallbackConnection(edit.connection()), 5).use { fixture ->
-                val baseline = fixture.typePhrase()
-                fixture.select("中国")
-                fixture.flush()
-                assertEquals(want, edit.text.toString())
-                assertEquals(baseline, fixture.rows())
-                assertEquals(1, fixture.rejectedCandidates)
-                assertFalse(fixture.state.composition.active)
-            }
-        }
+    private fun assertRetained(f: Fixture, edit: EditText, transport: QueuedConnection) {
+        assertEquals("abcdef", edit.text.toString())
+        assertEquals(listOf(8, 1, 4, 6), f.state.composition.digits)
+        assertTrue(f.state.composition.candidates.any { it.text == "中国" })
+        assertTrue(f.rows().isEmpty())
+        assertEquals(1, f.blockedCommits)
+        assertTrue(transport.dispatched.isEmpty())
+        assertTrue(transport.appResults.isEmpty())
     }
 
-    internal fun Fixture.typePhrase(): List<String> {
-        type("8146")
-        flush()
-        return rows()
-    }
-
-    internal fun List<String>.withLearning(): List<String> {
-        val key = "中国\tzhong guo\t"
-        val previous = singleOrNull { it.startsWith(key) }
-        val frequency = previous?.removePrefix(key)?.toInt() ?: 0
-        return (filterNot { it == previous } + "$key${frequency + 1}").sorted()
-    }
+    internal fun Fixture.typePhrase() { type("8146"); flush() }
 
     protected fun editor() = EditText(RuntimeEnvironment.getApplication()).apply {
         inputType = InputType.TYPE_CLASS_TEXT
-        setText("abcdefgh")
+        setText("abcdef")
         setSelection(5)
     }
 
     protected fun EditText.connection() = checkNotNull(onCreateInputConnection(EditorInfo()))
 
-    private class FallbackConnection(
-        input: InputConnection,
-        private val opaque: Boolean = false,
-        private val fail: String? = null,
-    ) : InputConnectionWrapper(input, false) {
-        val edits = mutableListOf<String>()
-        var afterFinish: () -> Unit = {}
+    protected enum class Readback { Absolute, Relative, None }
 
-        override fun takeSnapshot(): TextSnapshot? = null
+    // IME calls receive a transport receipt. App commands run on a separate
+    // simulated queue against a real framework EditText input connection.
+    protected class QueuedConnection(private val app: InputConnection, private val readback: Readback) :
+        InputConnectionWrapper(app, false) {
+        private val appQueue = ArrayDeque<() -> Boolean>()
+        val dispatched = mutableListOf<String>()
+        val appResults = mutableListOf<Boolean>()
+        var appAcceptsFinish = true
+        var dispatchReplace = true
+        var appAcceptsReplace = true
+        var beforeCommit: () -> Unit = {}
+        var beforeReplace: () -> Unit = {}
+        var dispatchKeyTo: (KeyEvent) -> Boolean = { app.sendKeyEvent(it) }
+
+        fun drainApp() { while (appQueue.isNotEmpty()) appResults += appQueue.removeFirst()() }
+
+        private fun enqueue(operation: String, command: () -> Boolean): Boolean {
+            dispatched += operation
+            appQueue += command
+            return true
+        }
+
+        override fun beginBatchEdit() = enqueue("begin") { app.beginBatchEdit() }
+        override fun endBatchEdit() = enqueue("end") { app.endBatchEdit() }
+        override fun finishComposingText() = enqueue("finish") { appAcceptsFinish && app.finishComposingText() }
+        override fun commitText(text: CharSequence, newCursorPosition: Int) = enqueue("commit") {
+            beforeCommit()
+            app.commitText(text, newCursorPosition)
+        }
+        override fun sendKeyEvent(event: KeyEvent) = enqueue("key") { dispatchKeyTo(event) }
+        override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+            if (!dispatchReplace) {
+                dispatched += "replace:$start:$end"
+                return false
+            }
+            return enqueue("replace:$start:$end") {
+                beforeReplace()
+                appAcceptsReplace && app.replaceText(start, end, text, newCursorPosition, textAttribute)
+            }
+        }
+
         override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
-            if (opaque) return null
-            val result = super.getSurroundingText(beforeLength, afterLength, flags) ?: return null
-            return SurroundingText(result.text, result.selectionStart, result.selectionEnd, -1)
+            drainApp()
+            if (readback == Readback.None) return null
+            val text = app.getSurroundingText(beforeLength, afterLength, flags) ?: return null
+            return if (readback == Readback.Absolute) text else SurroundingText(text.text, text.selectionStart, text.selectionEnd, -1)
         }
-        override fun getTextBeforeCursor(n: Int, flags: Int) = if (opaque) null else super.getTextBeforeCursor(n, flags)
-        override fun getTextAfterCursor(n: Int, flags: Int) = if (opaque) null else super.getTextAfterCursor(n, flags)
-        override fun beginBatchEdit(): Boolean {
-            edits += "begin"
-            return fail != "batch" && super.beginBatchEdit()
+        override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+            drainApp()
+            return if (readback == Readback.None) null else app.getTextBeforeCursor(n, flags)
         }
-        override fun finishComposingText(): Boolean {
-            edits += "finish"
-            if (fail == "exception") error("Editor could not finish composing")
-            if (fail == "rejected") return false
-            return super.finishComposingText().also { afterFinish() }
-        }
-        override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
-            edits += "commit"
-            return super.commitText(text, newCursorPosition)
-        }
-        override fun endBatchEdit(): Boolean {
-            edits += "end"
-            return super.endBatchEdit()
+        override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? {
+            drainApp()
+            return if (readback == Readback.None) null else app.getTextAfterCursor(n, flags)
         }
     }
 }

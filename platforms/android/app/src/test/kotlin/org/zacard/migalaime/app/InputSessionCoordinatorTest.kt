@@ -175,6 +175,12 @@ class InputSessionCoordinatorTest {
         var keyCalls = 0
         var closes = 0
         val selections = mutableListOf<Int>()
+        private var saved: EngineSnapshot? = null
+        override fun checkpoint() { saved = current }
+        override fun settle(keep: Boolean) {
+            if (!keep) current = checkNotNull(saved)
+            saved = null
+        }
         override fun key(digit: Int) {
             keyCalls++
             current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = listOf(whole, prefix)))

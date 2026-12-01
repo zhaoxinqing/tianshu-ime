@@ -21,6 +21,8 @@ class MigalaNative private constructor() : Closeable {
 
     fun key(codePoint: Int) = checked(keyNative(id(), codePoint))
     fun keyDeferred(codePoint: Int) = checked(keyDeferredNative(id(), codePoint))
+    fun checkpointComposition() = checked(checkpointNative(id()))
+    fun settleComposition(keep: Boolean) = checked(settleNative(id(), keep))
     fun backspace() = checked(backspaceNative(id()))
     fun clear() = checked(clearNative(id()))
     fun lockSyllable(slot: Int, syllable: String) = checked(lockNative(id(), slot, syllable))
@@ -45,6 +47,8 @@ class MigalaNative private constructor() : Closeable {
     private external fun destroyNative(id: Long)
     private external fun keyNative(id: Long, scalar: Int): Int
     private external fun keyDeferredNative(id: Long, scalar: Int): Int
+    private external fun checkpointNative(id: Long): Int
+    private external fun settleNative(id: Long, keep: Boolean): Int
     private external fun backspaceNative(id: Long): Int
     private external fun clearNative(id: Long): Int
     private external fun lockNative(id: Long, slot: Int, value: String): Int

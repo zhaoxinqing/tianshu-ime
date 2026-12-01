@@ -82,6 +82,27 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_keyDeferredNat
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_checkpointNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    status(with_engine(id as u64, MigalaEngine::checkpoint_composition))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_settleNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    keep: jboolean,
+) -> jint {
+    status(with_engine(id as u64, |engine| {
+        engine.settle_composition(keep != 0)
+    }))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_backspaceNative(
     _: JNIEnv,
     _: JObject,

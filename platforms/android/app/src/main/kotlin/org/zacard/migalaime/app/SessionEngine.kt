@@ -23,6 +23,8 @@ internal data class ConfirmedPhrase(val text: String, val reading: String)
 
 internal interface SessionEngine : Closeable {
     fun key(digit: Int)
+    fun checkpoint()
+    fun settle(keep: Boolean)
     fun backspace()
     fun clear()
     fun lock(choice: PinyinChoice)
@@ -35,6 +37,8 @@ internal interface SessionEngine : Closeable {
 
 internal class NativeSessionEngine(private val native: MigalaNative) : SessionEngine {
     override fun key(digit: Int) = native.keyDeferred('0'.code + digit)
+    override fun checkpoint() = native.checkpointComposition()
+    override fun settle(keep: Boolean) = native.settleComposition(keep)
     override fun backspace() = native.backspace()
     override fun clear() = native.clear()
     override fun lock(choice: PinyinChoice) = native.lockSyllable(choice.slot, choice.spelling)

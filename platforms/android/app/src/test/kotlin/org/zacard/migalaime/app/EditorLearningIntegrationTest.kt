@@ -25,7 +25,7 @@ class EditorLearningIntegrationTest {
             if (runNative) f.worker.drain()
             assertEquals(emptyList<String>(), f.rows())
             f.start(RecordingInput().apply { rejectReads = true }, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-            f.coordinator.updateSelection(old, 2, 2, 0, 0, -1, -1)
+            f.coordinator.updateSelection(old, 2, 2, 0, 0)
             f.coordinator.accept(KeyboardAction.Text("test7"))
             f.flush()
             assertEquals("", old.value)
@@ -44,7 +44,7 @@ class EditorLearningIntegrationTest {
             f.select("中国")
             f.flush()
             assertEquals("", f.input.value)
-            assertFalse(f.state.composition.active)
+            assertEquals(failure == "rejected", f.state.composition.active)
             assertEquals(emptyList<String>(), f.rows())
         }
     }
@@ -89,10 +89,10 @@ class EditorLearningIntegrationTest {
         f.start(RecordingInput("abc", 3))
         f.type("8")
         f.type("146")
-        f.coordinator.updateSelection(f.input, 3, 3, 3, 3, -1, -1)
+        f.coordinator.updateSelection(f.input, 3, 3, 3, 3)
         assertTrue(f.state.composition.active)
         f.input.setSelection(1, 1)
-        f.coordinator.updateSelection(f.input, 3, 3, 1, 1, -1, -1)
+        f.coordinator.updateSelection(f.input, 3, 3, 1, 1)
         f.flush()
         assertEquals("abc", f.input.value)
         assertEquals(1, f.input.start)
@@ -119,7 +119,7 @@ class EditorLearningIntegrationTest {
         f.input.finishComposingText()
         f.input.value = "application edit"
         f.input.setSelection(5, 5)
-        f.coordinator.updateSelection(f.input, 2, 2, 5, 5, -1, -1)
+        f.coordinator.updateSelection(f.input, 2, 2, 5, 5)
         f.flush()
         assertEquals("application edit", f.input.value)
         assertEquals(5, f.input.start)
@@ -127,14 +127,14 @@ class EditorLearningIntegrationTest {
         assertEquals(emptyList<String>(), f.rows())
     }
 
-    @Test fun sameCaretExternalTextReplacementInvalidatesTheCandidateAnchor() = Fixture().use { f ->
+    @Test fun sameCaretExternalTextReplacementBlocksTheStaleCandidate() = Fixture().use { f ->
         f.start(RecordingInput("甲乙", 2))
         f.type("8146")
         f.input.value = "中国"
         f.select("中国")
         f.flush()
         assertEquals("中国", f.input.value)
-        assertFalse(f.state.composition.active)
+        assertTrue(f.state.composition.active)
         assertEquals(emptyList<String>(), f.rows())
     }
 
@@ -142,11 +142,11 @@ class EditorLearningIntegrationTest {
         f.start(RecordingInput("中国", 2))
         f.type("8146")
         val old = f.input
-        f.coordinator.updateSelection(old, 2, 2, 2, 2, 0, 2)
-        assertFalse(f.state.composition.active)
-        f.coordinator.updateSelection(old, 2, 2, 2, 2, -1, -1)
+        f.coordinator.updateSelection(old, 2, 2, 2, 2)
+        assertTrue(f.state.composition.active)
+        f.coordinator.updateSelection(old, 2, 2, 2, 2)
         f.flush()
-        assertFalse(f.state.composition.active)
+        assertTrue(f.state.composition.active)
         f.start(RecordingInput("other", 5))
         f.flush()
         assertEquals("中国", old.value)
@@ -154,13 +154,13 @@ class EditorLearningIntegrationTest {
         assertEquals(emptyList<String>(), f.rows())
     }
 
-    @Test fun editorsWithUnavailableReadbackCanCommitWithoutLearning() = Fixture().use { f ->
+    @Test fun editorsWithUnavailableReadbackRetainCandidatesWithoutLearning() = Fixture().use { f ->
         f.type("8146")
         f.input.extracts = false
         f.select("中国")
         f.flush()
-        assertEquals("中国", f.input.value)
-        assertFalse(f.state.composition.active)
+        assertEquals("", f.input.value)
+        assertTrue(f.state.composition.active)
         assertEquals(emptyList<String>(), f.rows())
     }
 
@@ -193,7 +193,7 @@ class EditorLearningIntegrationTest {
         f.start(RecordingInput("ab😀cd", 2))
         f.type("8146")
         f.input.setSelection(1, 5)
-        f.coordinator.updateSelection(f.input, 2, 2, 1, 5, -1, -1)
+        f.coordinator.updateSelection(f.input, 2, 2, 1, 5)
         f.flush()
         assertEquals("ab😀cd", f.input.value)
         assertEquals(1, f.input.start)

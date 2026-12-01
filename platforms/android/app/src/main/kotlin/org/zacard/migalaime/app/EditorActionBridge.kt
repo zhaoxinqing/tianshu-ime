@@ -2,6 +2,7 @@ package org.zacard.migalaime.app
 
 import android.os.Build
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -51,7 +52,6 @@ internal class EditorActionBridge(
 ) {
     private val connectionIdentity = connection()
     private var selection = Range(initialStart, initialEnd)
-    private var editorComposing = false
     private var compositionAnchor: EditorContext? = null
     private val expectedSelections = ArrayDeque<Range>()
 
@@ -65,131 +65,110 @@ internal class EditorActionBridge(
         val last get() = maxOf(start, end)
     }
 
-    private data class EditorContext(val before: String, val after: String, val selection: Range?, val selected: String = "") {
+    private data class EditorContext(val before: String, val after: String, val selection: Range, val selected: String) {
         fun anchor() = copy(before = before.takeLast(CONTEXT))
     }
 
-    data class CandidateCommit(val delivered: Boolean, val confirmed: Boolean = false)
+    enum class CommitResult { Blocked, Dispatched, Unconfirmed, Confirmed }
 
-    // The unconfirmed composition is owned entirely by the keyboard. Android does not
-    // expose a cross-process token for a composing span or a conditional range edit.
+    // The unconfirmed composition is owned entirely by the keyboard.
     fun startComposition() {
-        if (route.privateInput) return
-        compositionAnchor = activeConnection()?.let { readContext(it, CONTEXT) }
-        compositionAnchor?.selection?.let(::predict)
+        if (Build.VERSION.SDK_INT >= 34 && !route.privateInput) {
+            compositionAnchor = activeConnection()?.let { tryReadContext(it, CONTEXT) }
+            compositionAnchor?.selection?.let(::predict)
+        }
     }
 
     fun discardComposition() { compositionAnchor = null }
 
-    fun commitCandidate(value: String): CandidateCommit {
-        if (route.privateInput || editorComposing) return CandidateCommit(false)
-        val input = activeConnection() ?: return CandidateCommit(false)
+    fun commitCandidate(value: String): CommitResult = replaceExplicitly(value, checkAnchor = true)
+
+    private fun replaceExplicitly(value: String, checkAnchor: Boolean, cursorInsidePair: Boolean = false): CommitResult {
+        if (Build.VERSION.SDK_INT < 34 || route.privateInput) return CommitResult.Blocked
+        val input = activeConnection() ?: return CommitResult.Blocked
         val window = CONTEXT + value.length
-        val before = readContext(input, window)
-        val anchor = compositionAnchor
-        val range = before?.selection ?: selection.takeIf { it.known }
-        if (anchor != null && before != null &&
-            (before.before.takeLast(CONTEXT) != anchor.before || before.after != anchor.after ||
-                before.selected != anchor.selected ||
-                (anchor.selection != null && before.selection != null && anchor.selection != before.selection))) {
-            return CandidateCommit(false)
+        val before = tryReadContext(input, window) ?: return CommitResult.Blocked
+        val range = before.selection
+        if (range.first > Int.MAX_VALUE - value.length) return CommitResult.Blocked
+        if (checkAnchor) {
+            val anchor = compositionAnchor ?: return CommitResult.Blocked
+            if (before.anchor() != anchor || (selection.known && range != selection)) return CommitResult.Blocked
         }
-        if (range != null && selection.known && range != selection) return CandidateCommit(false)
-        if (!isCurrent()) return CandidateCommit(false)
+        if (!isCurrent()) return CommitResult.Blocked
 
-        val accepted = try {
-            if (Build.VERSION.SDK_INT >= 34 && before?.selection != null) {
-                if (hasComposingSpan(input) || !isCurrent()) return CandidateCommit(false)
-                // Replace the validated selection. Standard commitText can instead replace
-                // an unrelated composing range when a remote app has changed it silently.
-                input.replaceText(before.selection.first, before.selection.last, value, 1, null)
-            } else {
-                commitAtEditorSelection(input, value, before, window)
-            }
+        val sent = try {
+            // A single app-side operation. Never retry through commitText, which can
+            // replace an unrelated composing span. A true result can mean only dispatch.
+            input.replaceText(range.first, range.last, value, 1, null)
         } catch (_: RuntimeException) {
-            false
+            // The editor could have acted before throwing. Do not retry that candidate.
+            return CommitResult.Unconfirmed
         }
-        if (!accepted || !isCurrent()) return CandidateCommit(false)
-        val expected = range?.let { Range(it.first + value.length, it.first + value.length) }
-        val after = readContext(input, window)
-        val caretMatches = expected == null || after?.selection == null || after.selection == expected
-        val textMatches = before != null && after != null &&
-            after.before == (before.before + value).takeLast(window) && after.after == before.after && after.selected.isEmpty()
-        val changed = before != after
-        if (after?.selection != null) predict(after.selection)
-        else if (expected != null && (before == null || after == null || textMatches && changed)) predict(expected)
-        val confirmed = caretMatches && textMatches && changed
-        // Opaque editors can accept input without providing readback. Keep that input
-        // usable and skip learning. Observable rejection or truncation ends the phrase.
-        val delivered = (before == null || after == null || confirmed) && isCurrent()
-        if (delivered) compositionAnchor = after?.anchor()
-        return CandidateCommit(delivered, confirmed && delivered)
+        if (!sent) return CommitResult.Blocked
+        if (!isCurrent()) return CommitResult.Unconfirmed
+        val expected = range.first + value.length
+        val after = tryReadContext(input, window)
+        after?.selection?.let(::predict)
+        val confirmed = after?.selection == Range(expected, expected) &&
+            after.before == (before.before + value).takeLast(window) && after.after == before.after &&
+            after.selected.isEmpty() && after != before && isCurrent()
+        if (!confirmed) return CommitResult.Unconfirmed
+        if (checkAnchor) compositionAnchor = after.anchor()
+        if (cursorInsidePair) moveCursorBy(-1)
+        return CommitResult.Confirmed
     }
 
-    private fun commitAtEditorSelection(input: InputConnection, value: String, before: EditorContext?, window: Int): Boolean {
-        if (!input.beginBatchEdit()) return false
-        return try {
-            // commitText prefers the composing region to the selection. Request the editor
-            // to finish composing, which preserves text and selection by contract.
-            // Remote return values can acknowledge dispatch rather than app execution.
-            if (!isCurrent() || !input.finishComposingText() || !isCurrent()) return false
-            if (hasComposingSpan(input)) return false
-            if (before != null && readContext(input, window) != before) return false
-            if (!isCurrent()) return false
-            input.commitText(value, 1)
-        } finally {
-            input.endBatchEdit()
-        }
-    }
-
-    private fun hasComposingSpan(input: InputConnection): Boolean {
-        // Available to some local connections. Android's remote IME connection can
-        // return null, so this is additional evidence and never a span ownership test.
-        if (Build.VERSION.SDK_INT < 33) return false
-        return input.takeSnapshot()?.compositionStart?.let { it >= 0 } == true
-    }
+    private fun tryReadContext(input: InputConnection, beforeLength: Int): EditorContext? =
+        try { readContext(input, beforeLength) } catch (_: RuntimeException) { null }
 
     private fun readContext(input: InputConnection, beforeLength: Int): EditorContext? {
-        if (route.privateInput) return null
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 34 && !route.privateInput) {
             val surrounding = input.getSurroundingText(beforeLength, CONTEXT, 0) ?: return null
             val text = surrounding.text
             val start = minOf(surrounding.selectionStart, surrounding.selectionEnd)
             val end = maxOf(surrounding.selectionStart, surrounding.selectionEnd)
             if (start < 0 || end > text.length) return null
-            val absolute = surrounding.offset.takeIf { it >= 0 }?.let { offset ->
-                Range(offset + surrounding.selectionStart, offset + surrounding.selectionEnd)
-            }
+            if (surrounding.offset < 0 || surrounding.offset > Int.MAX_VALUE - end) return null
+            val absolute = Range(surrounding.offset + surrounding.selectionStart, surrounding.offset + surrounding.selectionEnd)
             return EditorContext(text.subSequence(maxOf(0, start - beforeLength), start).toString(),
                 text.subSequence(end, minOf(text.length, end + CONTEXT)).toString(), absolute,
                 text.subSequence(start, minOf(end, start + CONTEXT)).toString())
         }
-        val before = input.getTextBeforeCursor(beforeLength, 0) ?: return null
-        val after = input.getTextAfterCursor(CONTEXT, 0) ?: return null
-        return EditorContext(before.toString(), after.toString(), null)
+        return null
     }
 
     fun updateSelection(start: Int, end: Int) { selection = Range(start, end) }
 
-    fun commit(value: String, cursorInsidePair: Boolean = false): Boolean {
-        val input = activeConnection() ?: return false
-        if (value.isEmpty()) return true
-        val accepted = try {
-            input.commitText(value, 1)
-        } catch (_: RuntimeException) {
-            false
+    fun commit(value: String, cursorInsidePair: Boolean = false, dictated: Boolean = false): CommitResult {
+        if (value.isEmpty()) return CommitResult.Confirmed
+        if (!dictated && value.all { it in ' '..'~' || it == '\n' }) {
+            return typeKeys(value, cursorInsidePair)
         }
-        if (accepted && selection.known) {
-            val caret = selection.first + value.length
-            predict(caret)
-            if (cursorInsidePair) {
-                if (route.privateInput) {
-                    val inside = caret - 1
-                    if (input.setSelection(inside, inside)) predict(inside)
-                } else moveCursorBy(-1)
+        return replaceExplicitly(value, checkAnchor = false, cursorInsidePair = cursorInsidePair)
+    }
+
+    private fun typeKeys(value: String, cursorInsidePair: Boolean): CommitResult {
+        val input = activeConnection() ?: return CommitResult.Blocked
+        val events = try {
+            if (value == "\n") arrayOf(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER), KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            else KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(value.toCharArray())
+        } catch (_: RuntimeException) {
+            null
+        } ?: return CommitResult.Blocked
+        var started = false
+        for (event in events) {
+            val sent = try { isCurrent() && input.sendKeyEvent(event) } catch (_: RuntimeException) { false }
+            if (!sent) {
+                return if (started) CommitResult.Unconfirmed else CommitResult.Blocked
             }
-        } else if (accepted && cursorInsidePair) moveCursorBy(-1)
-        return accepted
+            started = true
+        }
+        if (selection.known) predict(selection.first + value.length)
+        if (cursorInsidePair) {
+            sendKey(input, KeyEvent.KEYCODE_DPAD_LEFT)
+            if (selection.known) predict((selection.first - 1).coerceAtLeast(0))
+        }
+        return CommitResult.Dispatched
     }
 
     private fun predict(caret: Int) = predict(Range(caret, caret))
@@ -216,7 +195,8 @@ internal class EditorActionBridge(
             val left = before?.lastOrNull()?.isHighSurrogate() == true && selected.first().isLowSurrogate()
             val right = selected.last().isHighSurrogate() && after?.firstOrNull()?.isLowSurrogate() == true
             if ((left || right) && !expandSelection(input, if (left) 1 else 0, if (right) 1 else 0)) return
-            if (input.commitText("", 1) && selection.known) predict(selection.first)
+            sendKey(input, KeyEvent.KEYCODE_DEL)
+            if (selection.known) predict(selection.first)
             return
         }
         if (bisectsPair) {
@@ -270,15 +250,14 @@ internal class EditorActionBridge(
         if (input.setSelection(position, position)) predict(position)
     }
 
-    fun selectionChanged(oldStart: Int, oldEnd: Int, start: Int, end: Int, composingStart: Int, composingEnd: Int): Boolean {
+    fun selectionChanged(oldStart: Int, oldEnd: Int, start: Int, end: Int): Boolean {
         val next = Range(start, end)
         if (route.privateInput) {
             selection = next
             return false
         }
-        val appSpan = composingStart >= 0 && composingEnd > composingStart
         val expected = expectedSelections.indexOf(next)
-        if (!appSpan && !editorComposing && next == selection) {
+        if (next == selection) {
             if (expected >= 0) expectedSelections.removeAt(expected)
             return false
         }
@@ -287,16 +266,14 @@ internal class EditorActionBridge(
         val old = Range(oldStart, oldEnd)
         if (old != selection || expected >= 0) {
             val actual = activeConnection()?.let(::readSelection)
-            if ((actual != null && actual != next) || (actual == null && expected >= 0 && old != selection && !appSpan)) {
+            if ((actual != null && actual != next) || (actual == null && expected >= 0 && old != selection)) {
                 if (expected >= 0) expectedSelections.removeAt(expected)
                 return false
             }
         }
-        val changed = next != selection || appSpan || editorComposing
         selection = next
-        editorComposing = appSpan
         expectedSelections.clear()
-        return changed
+        return true
     }
 
     private fun readSelection(input: InputConnection): Range? {

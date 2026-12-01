@@ -34,7 +34,7 @@ class EditorConnectionIntegrationTest {
             f.ui.removeFirst()() // engine initialization
             f.ui.removeFirst()() // backspace applied to the editor
             assertEquals("a", input.value)
-            f.coordinator.updateSelection(input, 2, 2, 1, 1, -1, -1)
+            f.coordinator.updateSelection(input, 2, 2, 1, 1)
             f.flush()
             assertEquals(listOf(8), f.state.composition.digits)
         }
@@ -106,9 +106,9 @@ class EditorConnectionIntegrationTest {
                 assertTrue(real.setComposingRegion(1, 3))
                 f.select("中国")
                 f.worker.drain()
-                if (callbackFirst) f.coordinator.updateSelection(input, 5, 5, 5, 5, 1, 3)
+                if (callbackFirst) f.coordinator.updateSelection(input, 5, 5, 5, 5)
                 f.flush()
-                if (!callbackFirst) f.coordinator.updateSelection(input, 5, 5, 5, 5, 1, 3)
+                if (!callbackFirst) f.coordinator.updateSelection(input, 5, 5, 5, 5)
                 f.start(RecordingInput("next", 4), 4)
                 f.flush()
                 assertEquals("abcdefgh", edit.text.toString())
@@ -121,7 +121,7 @@ class EditorConnectionIntegrationTest {
         }
     }
 
-    @Test fun unchangedTextWithAnUnreportedEditorSpanCannotReplaceItsCharacters() {
+    @Test fun explicitCommitPreservesCharactersInUnreportedSpan() {
         val edit = EditText(RuntimeEnvironment.getApplication()).apply {
             inputType = InputType.TYPE_CLASS_TEXT
             setText("abcdef")
@@ -134,10 +134,10 @@ class EditorConnectionIntegrationTest {
             assertTrue(real.setComposingRegion(1, 3))
             f.select("中国")
             f.flush()
-            assertEquals("abcdef", edit.text.toString())
-            assertEquals(1, BaseInputConnection.getComposingSpanStart(edit.text))
-            assertEquals(3, BaseInputConnection.getComposingSpanEnd(edit.text))
-            assertTrue(f.rows().isEmpty())
+            assertEquals("abcde中国f", edit.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(-1, BaseInputConnection.getComposingSpanEnd(edit.text))
+            assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
         }
     }
 
@@ -148,7 +148,7 @@ class EditorConnectionIntegrationTest {
             f.type("8")
             f.flush()
             assertEquals(listOf(8), f.state.composition.digits)
-            f.coordinator.updateSelection(input, 2, 2, 1, 1, -1, -1)
+            f.coordinator.updateSelection(input, 2, 2, 1, 1)
             f.flush()
             assertEquals(listOf(8), f.state.composition.digits)
         }
@@ -167,12 +167,12 @@ class EditorConnectionIntegrationTest {
             f.worker.drain()
             repeat(3) { f.ui.removeFirst()() }
             assertEquals("ab", edit.text.toString())
-            f.coordinator.updateSelection(input, 4, 4, 2, 2, -1, -1)
+            f.coordinator.updateSelection(input, 4, 4, 2, 2)
             f.flush()
             assertEquals(listOf(8), f.state.composition.digits)
 
             edit.setSelection(1)
-            f.coordinator.updateSelection(input, 2, 2, 1, 1, -1, -1)
+            f.coordinator.updateSelection(input, 2, 2, 1, 1)
             f.flush()
             assertEquals("ab", edit.text.toString())
             assertEquals(1, edit.selectionStart)
@@ -190,8 +190,8 @@ class EditorConnectionIntegrationTest {
                 repeat(4) { f.ui.removeFirst()() } // initialization and three repeat events
                 assertEquals("a", input.value)
                 if (!callbackFirst) f.flush()
-                f.coordinator.updateSelection(input, 5, 5, 1, 1, -1, -1)
-                f.coordinator.updateSelection(input, 5, 5, 3, 3, -1, -1)
+                f.coordinator.updateSelection(input, 5, 5, 1, 1)
+                f.coordinator.updateSelection(input, 5, 5, 3, 3)
                 f.flush()
                 assertEquals(listOf(8), f.state.composition.digits)
             }
@@ -207,7 +207,7 @@ class EditorConnectionIntegrationTest {
                 f.worker.drain()
                 repeat(2) { f.ui.removeFirst()() }
                 if (!callbackFirst) f.flush()
-                f.coordinator.updateSelection(input, 3, 1, 1, 1, -1, -1)
+                f.coordinator.updateSelection(input, 3, 1, 1, 1)
                 f.flush()
                 assertEquals("ab", input.value)
                 assertEquals(listOf(8), f.state.composition.digits)
@@ -224,7 +224,7 @@ class EditorConnectionIntegrationTest {
             f.type("8")
             f.worker.drain()
             repeat(3) { f.ui.removeFirst()() } // initialization, switch, and English text
-            f.coordinator.updateSelection(input, 2, 2, 3, 3, -1, -1)
+            f.coordinator.updateSelection(input, 2, 2, 3, 3)
             f.flush()
             assertEquals("abx", input.value)
             assertEquals(listOf(8), f.state.composition.digits)
@@ -242,10 +242,8 @@ class EditorConnectionIntegrationTest {
             f.type("8146")
             f.flush()
             assertEquals("abc", edit.text.toString())
-            val composingStart = BaseInputConnection.getComposingSpanStart(edit.text)
-            val composingEnd = BaseInputConnection.getComposingSpanEnd(edit.text)
             edit.setSelection(1)
-            f.coordinator.updateSelection(input, 3, 3, 1, 1, composingStart, composingEnd)
+            f.coordinator.updateSelection(input, 3, 3, 1, 1)
             f.flush()
             assertEquals("abc", edit.text.toString())
             assertEquals(1, Selection.getSelectionStart(edit.text))
@@ -279,8 +277,9 @@ class EditorConnectionIntegrationTest {
         var state = KeyboardUiState()
         var bound = input
         var rejectedCandidates = 0
+        var blockedCommits = 0
         val coordinator = InputSessionCoordinator({ NativeSessionEngine.open(context) }, worker, { ui.addLast(it) },
-            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ })
+            { _, next -> state = next }, {}, { error("Unexpected engine error") }, { rejectedCandidates++ }, { blockedCommits++ })
 
         init { start(input, cursor, end) }
 

@@ -47,6 +47,42 @@ fn non_finite_probabilities_quantize_to_minimum_weight() {
 }
 
 #[test]
+fn deferred_editor_checkpoint_restores_candidates_and_prior_segments() {
+    let entries = [
+        entry("中国", "zhong guo", u16::MAX),
+        entry("中", "zhong", u16::MAX),
+        entry("国", "guo", u16::MAX),
+    ];
+    let mut engine = engine(&entries, &[]);
+    input(&mut engine, "8146");
+    let prefix = engine
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|candidate| candidate.text == "中")
+        .unwrap();
+    engine.select_candidate_deferred(prefix).unwrap();
+    engine.checkpoint_composition().unwrap();
+    assert!(engine.checkpoint_composition().is_err());
+    assert_eq!(engine.input_key_deferred('0').unwrap(), KeyAction::Commit);
+    assert_eq!(engine.snapshot().completed_phrase, Some("中国"));
+    engine.settle_composition(false).unwrap();
+    assert_eq!(engine.snapshot().digits, [4, 6]);
+    assert_eq!(engine.snapshot().candidates[0].text, "国");
+    assert!(engine.snapshot().committed_text.is_none());
+    assert!(engine
+        .user_dict()
+        .get_state("中国", "zhong guo")
+        .unwrap()
+        .is_none());
+    engine.checkpoint_composition().unwrap();
+    assert_eq!(engine.input_key_deferred('0').unwrap(), KeyAction::Commit);
+    engine.settle_composition(true).unwrap();
+    assert_eq!(engine.snapshot().completed_phrase, Some("中国"));
+    assert!(engine.snapshot().digits.is_empty());
+}
+
+#[test]
 fn user_only_words_have_symmetric_unseen_bigram_cost() {
     let entries = [entry("东", "dong", u16::MAX), entry("安", "an", u16::MAX)];
     let sentence_score = |digits, first, second| {

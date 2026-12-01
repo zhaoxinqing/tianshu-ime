@@ -101,7 +101,7 @@ pub(crate) struct CommittedSegment {
     pub last_static_id: Option<u32>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct InputSession {
     pub(crate) digits: Vec<u8>,
     pub(crate) locks: Vec<(usize, SyllableId)>,
@@ -243,6 +243,13 @@ impl InputSession {
     }
 }
 
+struct CompositionCheckpoint {
+    session: InputSession,
+    candidates: Vec<Candidate>,
+    pinyin: Vec<PinyinCandidate>,
+    extension_input: Option<String>,
+}
+
 pub struct MigalaEngine {
     scheme: ShuangpinScheme,
     dictionary: StaticDictionary,
@@ -257,6 +264,7 @@ pub struct MigalaEngine {
     interceptors: Vec<Box<dyn EngineInterceptor>>,
     filters: Vec<Box<dyn CandidateFilter>>,
     extension_input: Option<String>,
+    checkpoint: Option<CompositionCheckpoint>,
     punctuation: Option<char>,
 }
 
@@ -276,6 +284,7 @@ impl MigalaEngine {
             interceptors: Vec::new(),
             filters: Vec::new(),
             extension_input: None,
+            checkpoint: None,
             punctuation: None,
         }
     }
@@ -325,6 +334,36 @@ impl MigalaEngine {
     /// Advance composition and return any completed phrase without writing to the user dictionary.
     pub fn input_key_deferred(&mut self, key: char) -> Result<KeyAction> {
         self.input_key_with_learning(key, false)
+    }
+
+    /// Keep one rollback point for a deferred editor operation.
+    pub fn checkpoint_composition(&mut self) -> Result<()> {
+        if self.checkpoint.is_some() {
+            return Err(invalid("composition checkpoint already exists"));
+        }
+        self.checkpoint = Some(CompositionCheckpoint {
+            session: self.session.clone(),
+            candidates: self.candidates.clone(),
+            pinyin: self.pinyin.clone(),
+            extension_input: self.extension_input.clone(),
+        });
+        Ok(())
+    }
+
+    /// Roll back when no edit was sent, or consume the checkpoint when it was used.
+    pub fn settle_composition(&mut self, keep: bool) -> Result<()> {
+        let checkpoint = self
+            .checkpoint
+            .take()
+            .ok_or_else(|| invalid("no composition checkpoint"))?;
+        if !keep {
+            self.session = checkpoint.session;
+            self.candidates = checkpoint.candidates;
+            self.pinyin = checkpoint.pinyin;
+            self.extension_input = checkpoint.extension_input;
+            self.reset_event();
+        }
+        Ok(())
     }
 
     fn input_key_with_learning(&mut self, key: char, learn: bool) -> Result<KeyAction> {
@@ -408,6 +447,11 @@ impl MigalaEngine {
     }
 
     pub fn clear(&mut self) {
+        self.checkpoint = None;
+        self.clear_composition();
+    }
+
+    fn clear_composition(&mut self) {
         self.reset_event();
         self.session.clear();
         self.extension_input = None;
@@ -440,7 +484,7 @@ impl MigalaEngine {
             .ok_or_else(|| invalid("candidate index out of range"))?;
         if self.extension_input.is_some() {
             let text = candidate.text.clone();
-            self.clear();
+            self.clear_composition();
             self.committed = Some(text);
             self.action = KeyAction::Commit;
             return Ok(());
