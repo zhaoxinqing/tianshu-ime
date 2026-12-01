@@ -145,6 +145,48 @@ class LocalAssetsTest {
         } finally { worker.shutdownNow() }
     }
 
+    @Test fun restoreRejectsMisplacedDuplicateAndMalformedChecksumBeforeMergingAnyRows() {
+        restore("重\tchong\t4\t1\t1\t123\n")
+        val before = store.backupDictionary()
+        val newRow = "早\tzao\t2\t0\t0\t0\n"
+        val payload = header + newRow + "九\tjiu\t1\t0\t0\t0\n"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val comment = "# migala-sha256 $digest\n"
+        val valid = payload.replaceFirst(header, header + comment)
+        val corruptions = listOf(
+            // The published reproduction: a normal comment displaces the declaration.
+            valid.replaceFirst(header, header + "# added comment\n") + "一\tyi\t1\t0\t0\t0\n",
+            payload + comment,
+            valid + comment,
+            valid.replace(comment, comment + comment),
+            valid.replace(digest, digest.dropLast(1)),
+            valid.replace(digest, "g".repeat(64)),
+            valid.replace(comment, "# migala-sha256\n"),
+            valid.replace(comment, "#\tmigala-sha256 $digest\n"),
+            valid.replace("migala-sha256", "MIGALA-SHA256"),
+            valid.replace("# migala-sha256", " # migala-sha256"),
+            valid.substringBefore("九\t"),
+            valid.replace("九\tjiu\t1", "九\tjiu\t9"),
+        )
+        for (corrupt in corruptions) {
+            assertThrows(IllegalArgumentException::class.java) { store.restoreDictionary(corrupt.byteInputStream()) }
+            assertArrayEquals(before, store.backupDictionary())
+        }
+
+        store.restoreDictionary(valid.byteInputStream())
+        val imported = store.backupDictionary()
+        assertTrue(imported.decodeToString().contains(newRow))
+        store.restoreDictionary(valid.byteInputStream())
+        assertArrayEquals(imported, store.backupDictionary())
+        store.restoreDictionary("# migala-userdict\t1\n行\thang\t2\t1\t0\n".byteInputStream())
+        restore("重\tchong\t9\t0\t0\t0\n一\tyi\t3\t0\t1\t42\n")
+        val merged = store.backupDictionary().decodeToString()
+        assertTrue(merged.contains("行\thang\t2\t1\t0\t0\n"))
+        assertTrue(merged.contains("一\tyi\t3\t0\t1\t42\n"))
+        assertTrue(merged.contains("重\tchong\t4\t1\t1\t123\n"))
+    }
+
     @Test fun settingsUsesLocalSafAndRecreatedActivityObservesOperation() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()

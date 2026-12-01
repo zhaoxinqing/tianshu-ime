@@ -52,13 +52,28 @@ internal class LocalAssetStore(private val context: Context) {
 
     fun restoreDictionary(source: InputStream) {
         val text = source.use { readText(it, MaxBackupBytes) }
-        val header = text.substringBefore('\n')
-        val remainder = text.substringAfter('\n', "")
-        if (remainder.startsWith("# migala-sha256")) {
-            val payload = "$header\n${remainder.substringAfter('\n', "")}"
-            check(remainder.substringBefore('\n') == ChecksumComment + digest(payload))
-        }
+        verifyDictionaryChecksum(text)
         MigalaNative.restoreUserDict(dictionary.absolutePath, text)
+    }
+
+    private fun verifyDictionaryChecksum(text: String) {
+        val lineStart = text.indexOf('\n') + 1
+        val lineEnd = text.indexOf('\n', lineStart)
+        var found = false
+        text.lineSequence().forEachIndexed { index, line ->
+            val comment = line.trimStart()
+            if (!comment.startsWith('#') || !comment.drop(1).trimStart().startsWith(ChecksumName, ignoreCase = true)) {
+                return@forEachIndexed
+            }
+            require(index == 1 && !found && lineEnd >= 0) { "Checksum declaration must appear only on line two" }
+            found = true
+        }
+        if (found) {
+            val payload = text.removeRange(lineStart, lineEnd + 1)
+            require(text.substring(lineStart, lineEnd) == ChecksumComment + digest(payload)) {
+                "Invalid checksum declaration or dictionary checksum mismatch"
+            }
+        }
     }
 
     fun backupDictionary(): ByteArray {
@@ -104,7 +119,8 @@ internal class LocalAssetStore(private val context: Context) {
         const val UserDictionaryFile = "user_dict.sqlite3"
         private const val MaxSchemeBytes = 64 * 1024
         private const val MaxBackupBytes = 16 * 1024 * 1024
-        private const val ChecksumComment = "# migala-sha256 "
+        private const val ChecksumName = "migala-sha256"
+        private const val ChecksumComment = "# $ChecksumName "
     }
 }
 
