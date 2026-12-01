@@ -6,6 +6,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.SurroundingText
+import android.view.inputmethod.TextAttribute
+import android.view.inputmethod.TextSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,6 +160,18 @@ internal class RecordingInput(var value: String = "", var start: Int = 0, var en
         check(!rejectReads)
         return value.substring(minOf(start, end), maxOf(start, end))
     }
+    override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? {
+        check(!rejectReads)
+        if (!extracts) return null
+        val offset = (minOf(start, end) - beforeLength).coerceAtLeast(0)
+        val limit = (maxOf(start, end) + afterLength).coerceAtMost(value.length)
+        return SurroundingText(value.substring(offset, limit), start - offset, end - offset, offset)
+    }
+
+    override fun takeSnapshot(): TextSnapshot? {
+        check(!rejectReads)
+        return null
+    }
     override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
         check(!rejectReads)
         return if (!extracts) null else ExtractedText().apply {
@@ -194,6 +209,15 @@ internal class RecordingInput(var value: String = "", var start: Int = 0, var en
         if (ignoreCommit) return true
         replaceEditingRange(text.toString())
         composingRange = null
+        return true
+    }
+
+    override fun replaceText(start: Int, end: Int, text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean {
+        check(!throwOnCommit)
+        if (!acceptCommit) return false
+        if (ignoreCommit) return true
+        composingRange = null
+        replace(start, end, text.toString())
         return true
     }
 

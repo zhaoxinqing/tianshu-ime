@@ -32,7 +32,6 @@ internal class InputSessionCoordinator(
 
     fun start(bridge: EditorActionBridge) {
         generation++
-        editor?.clearPreedit()
         editor = bridge
         unconfirmedSegment = false
         panel = bridge.route.panel
@@ -45,7 +44,6 @@ internal class InputSessionCoordinator(
 
     fun finish() {
         val token = ++generation
-        editor?.clearPreedit()
         editor = null
         unconfirmedSegment = false
         state = state.copy(composition = Composition())
@@ -66,6 +64,7 @@ internal class InputSessionCoordinator(
     private fun invalidateComposition() {
         val token = ++generation
         unconfirmedSegment = false
+        editor?.discardComposition()
         state = state.copy(composition = Composition())
         publish()
         resetEngine(token)
@@ -168,7 +167,7 @@ internal class InputSessionCoordinator(
         composition = Composition()
         postToUi {
             if (generation != token) return@postToUi
-            editor?.clearPreedit()
+            editor?.discardComposition()
             state = state.copy(composition = Composition())
             publish()
             reportEngineError()
@@ -180,7 +179,6 @@ internal class InputSessionCoordinator(
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
             else EditorActionBridge.CandidateCommit(bridge.commit(effect.commit))
             if (!result.delivered) {
-                bridge.clearPreedit()
                 invalidateComposition()
                 return
             }
@@ -199,9 +197,10 @@ internal class InputSessionCoordinator(
             }
         }
         effect.composition?.let {
-            if (!it.active) unconfirmedSegment = false
-            val reading = it.candidates.firstOrNull { candidate -> candidate.consumedSyllables == (it.digits.size + 1) / 2 }?.text
-            bridge.setPreedit(reading ?: it.preedit)
+            if (!it.active) {
+                unconfirmedSegment = false
+                bridge.discardComposition()
+            } else if (!state.composition.active) bridge.startComposition()
             state = state.copy(composition = it)
             publish()
         }
@@ -222,7 +221,6 @@ internal class InputSessionCoordinator(
         if (closed) return
         closed = true
         generation++
-        editor?.clearPreedit()
         editor = null
         worker.execute {
             engine?.close()
@@ -280,7 +278,7 @@ internal class InputSessionCoordinator(
                 return Effect(result.composition, result.committed, learning = result.learning, candidate = true)
             }
             native.clear()
-            return Effect(Composition(), composition.preedit)
+            return Effect(Composition(), composition.preedit, candidate = true)
         }
 
         private fun Candidate.sameWord(other: Candidate) = text == other.text && pinyin == other.pinyin && consumedSyllables == other.consumedSyllables

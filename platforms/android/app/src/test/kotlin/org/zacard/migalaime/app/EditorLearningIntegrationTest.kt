@@ -85,16 +85,14 @@ class EditorLearningIntegrationTest {
         assertEquals(emptyList<String>(), f.rows())
     }
 
-    @Test fun oldCallbackDoesNotCancelCurrentPreeditAndRealCaretMoveDoes() = Fixture().use { f ->
+    @Test fun unchangedCallbackKeepsPreeditAndRealCaretMoveClearsIt() = Fixture().use { f ->
         f.start(RecordingInput("abc", 3))
         f.type("8")
-        val early = f.input.start
         f.type("146")
-        val latest = f.input.start
-        f.coordinator.updateSelection(f.input, 3, 3, early, early, 3, early)
+        f.coordinator.updateSelection(f.input, 3, 3, 3, 3, -1, -1)
         assertTrue(f.state.composition.active)
         f.input.setSelection(1, 1)
-        f.coordinator.updateSelection(f.input, latest, latest, 1, 1, 3, latest)
+        f.coordinator.updateSelection(f.input, 3, 3, 1, 1, -1, -1)
         f.flush()
         assertEquals("abc", f.input.value)
         assertEquals(1, f.input.start)
@@ -109,7 +107,7 @@ class EditorLearningIntegrationTest {
         val next = RecordingInput("other", 5)
         f.bound = next
         f.drainUi()
-        assertEquals("中国", old.value)
+        assertEquals("", old.value)
         assertEquals("other", next.value)
         assertEquals(emptyList<String>(), f.rows())
     }
@@ -129,9 +127,10 @@ class EditorLearningIntegrationTest {
         assertEquals(emptyList<String>(), f.rows())
     }
 
-    @Test fun spanRemovedWithoutCallbackDoesNotDuplicateEditorCommittedText() = Fixture().use { f ->
+    @Test fun sameCaretExternalTextReplacementInvalidatesTheCandidateAnchor() = Fixture().use { f ->
+        f.start(RecordingInput("甲乙", 2))
         f.type("8146")
-        f.input.finishComposingText()
+        f.input.value = "中国"
         f.select("中国")
         f.flush()
         assertEquals("中国", f.input.value)
@@ -140,9 +139,11 @@ class EditorLearningIntegrationTest {
     }
 
     @Test fun spanRemovalAtSameCaretKeepsEditorAcceptedTextAcrossNextFocus() = Fixture().use { f ->
+        f.start(RecordingInput("中国", 2))
         f.type("8146")
         val old = f.input
-        old.finishComposingText()
+        f.coordinator.updateSelection(old, 2, 2, 2, 2, 0, 2)
+        assertFalse(f.state.composition.active)
         f.coordinator.updateSelection(old, 2, 2, 2, 2, -1, -1)
         f.flush()
         assertFalse(f.state.composition.active)
@@ -178,7 +179,7 @@ class EditorLearningIntegrationTest {
         assertEquals(emptyList<String>(), f.rows())
     }
 
-    @Test fun restartOnSameConnectionCancelsSpanThatIsStillActive() = Fixture().use { f ->
+    @Test fun restartOnSameConnectionDiscardsOnlyKeyboardPreedit() = Fixture().use { f ->
         f.start(RecordingInput("abc", 3))
         f.type("8146")
         f.coordinator.finish()
@@ -188,11 +189,11 @@ class EditorLearningIntegrationTest {
         assertFalse(f.state.composition.active)
     }
 
-    @Test fun externalSelectionKeepsCommittedTextAndRemapsSelectedRange() = Fixture().use { f ->
+    @Test fun externalSelectionKeepsTheExactAppRangeAndCommittedText() = Fixture().use { f ->
         f.start(RecordingInput("ab😀cd", 2))
         f.type("8146")
-        f.input.setSelection(1, 7)
-        f.coordinator.updateSelection(f.input, 4, 4, 1, 7, 2, 4)
+        f.input.setSelection(1, 5)
+        f.coordinator.updateSelection(f.input, 2, 2, 1, 5, -1, -1)
         f.flush()
         assertEquals("ab😀cd", f.input.value)
         assertEquals(1, f.input.start)
