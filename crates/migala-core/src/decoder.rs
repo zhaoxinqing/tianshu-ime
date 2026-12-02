@@ -26,9 +26,9 @@ const MAX_EDGES_PER_SPAN: usize = 64;
 const WORD_PENALTY: f32 = 1.25;
 const BIGRAM_WEIGHT: f32 = 0.55;
 const UNSEEN_BIGRAM: f32 = -2.6;
-const RARE_WORD_THRESHOLD: f32 = -13.2;
+const RARE_WORD_THRESHOLD: f32 = -14.6;
 const RARE_WORD_SLOPE: f32 = 0.75;
-const PREFIX_EDGE_PENALTY: f32 = 1.5;
+const PREFIX_EDGE_PENALTY: f32 = 2.2;
 const TYPO_EDGE_PENALTY: f32 = 2.35;
 
 pub(crate) type UserCache = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
@@ -425,11 +425,11 @@ fn promote_shuangpin_per_char_selection(
     // whole-sentence candidates so the user is NEVER trapped in 8+ full-sentence combinations!
     let slot0_explicit =
         session.last_edited_slot == Some(0) || session.locks.iter().any(|&(idx, _)| idx == 0);
-    if size < 3 && !slot0_explicit {
+    if size < 2 {
         return;
     }
 
-    let keep_full = 2usize;
+    let keep_full = if size == 2 && !slot0_explicit { 3usize } else { 2usize };
     let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
     let mut deferred_full: Vec<Candidate> = Vec::new();
     let mut prefixes: Vec<Candidate> = Vec::new();
@@ -461,6 +461,10 @@ fn promote_shuangpin_per_char_selection(
         results.extend(singles.drain(..take_singles));
         let take_prefixes = prefixes.len().min(3);
         results.extend(prefixes.drain(..take_prefixes));
+    } else if size == 2 {
+        // 2-char Shuangpin -> keep top 3 2-char words at #1..#3, then surface top 3 single chars at #4..#6!
+        let take_singles = singles.len().min(3);
+        results.extend(singles.drain(..take_singles));
     } else {
         // Multi-char input (3+ syllables) -> put top 2 prefix phrases + top 4 single chars right at #3..#8!
         let take_prefixes = prefixes.len().min(2);
@@ -759,13 +763,21 @@ fn inject_qwerty_super_jianpin(
 
     let mut inserted = 0usize;
     for cand in extras {
-        if results
+        let target_pos = insert_base + inserted;
+        if let Some(existing_idx) = results
             .iter()
-            .any(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
+            .position(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
         {
-            continue;
+            if existing_idx <= target_pos {
+                inserted += 1;
+                if inserted >= 4 {
+                    break;
+                }
+                continue;
+            }
+            results.remove(existing_idx);
         }
-        let pos = (insert_base + inserted).min(results.len());
+        let pos = target_pos.min(results.len());
         results.insert(pos, cand);
         inserted += 1;
         if inserted >= 4 {
@@ -874,13 +886,21 @@ fn inject_t9_super_jianpin(
 
     let mut inserted = 0usize;
     for cand in extras {
-        if results
+        let target_pos = exact_lexical_front + inserted;
+        if let Some(existing_idx) = results
             .iter()
-            .any(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
+            .position(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
         {
-            continue;
+            if existing_idx <= target_pos {
+                inserted += 1;
+                if inserted >= 5 {
+                    break;
+                }
+                continue;
+            }
+            results.remove(existing_idx);
         }
-        let pos = (exact_lexical_front + inserted).min(results.len());
+        let pos = target_pos.min(results.len());
         results.insert(pos, cand);
         inserted += 1;
         if inserted >= 5 {

@@ -910,4 +910,44 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
             >= 2,
         "focusing/locking slot 2 should synthesize in-place 3rd-char substitution candidates"
     );
+
+    // 11. Modern rime-frost lexicon & 2-char Shuangpin single-char surfacing (`哈喽`, `好哒`, `二维码`, `螺蛳粉`)
+    e.set_mode(InputMode::T9Shuangpin);
+    e.clear();
+    input(&mut e, "4251"); // ha(42) + lou(51)
+    let shuangpin_halou = e.snapshot().candidates;
+    assert_eq!(shuangpin_halou[0].text, "哈喽");
+    assert!(
+        shuangpin_halou
+            .iter()
+            .take(6)
+            .any(|c| c.kind == migala_core::CandidateKind::Character && c.text == "哈"),
+        "2-char Shuangpin must surface 1st-syllable single char 哈 right in top 6: {:?}",
+        shuangpin_halou.iter().take(6).map(|c| &c.text).collect::<Vec<_>>()
+    );
+
+    e.set_mode(InputMode::QwertyQuanpin);
+    for (pinyin, expected) in [
+        ("halou", "哈喽"),
+        ("haoda", "好哒"),
+        ("erweima", "二维码"),
+        ("luosifen", "螺蛳粉"),
+        ("xiaohongshu", "小红书"),
+    ] {
+        e.clear();
+        input(&mut e, pinyin);
+        assert!(
+            e.snapshot().candidates.iter().take(3).any(|c| c.text == expected),
+            "{pinyin} should surface {expected} in top 3, got {:?}",
+            e.snapshot().candidates.iter().take(5).map(|c| &c.text).collect::<Vec<_>>()
+        );
+    }
+
+    e.set_mode(InputMode::T9Quanpin);
+    e.clear();
+    input(&mut e, "42568"); // h-a-l-o-u
+    assert!(
+        e.snapshot().candidates.iter().take(3).any(|c| c.text == "哈喽"),
+        "T9 Quanpin 42568 should surface 哈喽 in top 3"
+    );
 }
