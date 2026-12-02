@@ -22,6 +22,7 @@ internal class ImePreferences(context: Context) {
             heightPercent = preferences.getInt(HeightPercent, 100).coerceIn(75, 130),
             hapticDurationMillis = preferences.getInt(HapticDuration, 0).coerceIn(0, 50),
             chineseMode = mode,
+            neuralRerankEnabled = preferences.getBoolean(NeuralRerank, true),
         )
     }
 
@@ -35,6 +36,7 @@ internal class ImePreferences(context: Context) {
     companion object {
         const val ChineseMode = "chineseMode"
         const val FullPinyin = "fullPinyin"
+        const val NeuralRerank = "neuralRerankEnabled"
         const val ShowKeyHints = "showKeyHints"
         const val Haptics = "haptics"
         const val HapticStrength = "hapticStrength"

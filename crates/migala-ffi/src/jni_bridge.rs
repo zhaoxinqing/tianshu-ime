@@ -335,3 +335,47 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_importNative(
         })
     }))
 }
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_openRerankerNative(
+    mut env: JNIEnv,
+    _: JObject,
+    model_dir: JString,
+) -> jlong {
+    guarded(|| open_reranker(&java_text(&mut env, &model_dir)?)).unwrap_or(0) as jlong
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_destroyRerankerNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) {
+    migala_reranker_destroy(id as u64);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_selfTestRerankerNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    migala_reranker_self_test(id as u64)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_scoreRerankerNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    context: JString,
+    candidates_json: JString,
+) -> jstring {
+    let ctx = java_text(&mut env, &context);
+    let cands = java_text(&mut env, &candidates_json);
+    java_string(&mut env, || {
+        let ctx = ctx?;
+        let cands = cands?;
+        with_reranker(id as u64, |lm| score_reranker(lm, &ctx, &cands))
+    })
+}

@@ -123,8 +123,14 @@ internal class NativeSessionEngine(
                     },
                     candidates = List(candidates.length()) {
                         val item = candidates.getJSONObject(it)
-                        Candidate(item.getString("text"), item.getString("pinyin"), CandidateKind.valueOf(item.getString("kind")),
-                            item.getInt("consumed_syllables"), item.getBoolean("pinned"))
+                        Candidate(
+                            item.getString("text"),
+                            item.getString("pinyin"),
+                            CandidateKind.valueOf(item.getString("kind")),
+                            item.getInt("consumed_syllables"),
+                            item.getBoolean("pinned"),
+                            item.optDouble("score", 0.0).toFloat(),
+                        )
                     },
                     pinyinChoices = List(pinyin.length()) {
                         val item = pinyin.getJSONObject(it)

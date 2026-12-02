@@ -27,6 +27,12 @@ int32_t migala_engine_pin(uint64_t handle, const char *word, const char *pinyin,
 int32_t migala_engine_block(uint64_t handle, const char *word, const char *pinyin, bool value);
 int32_t migala_engine_import_tsv(uint64_t handle, const char *tsv);
 
+/* Optional local INT8 Neural LM reranker (shared across Android and iOS). */
+uint64_t migala_reranker_open(const char *model_dir);
+void migala_reranker_destroy(uint64_t handle);
+int32_t migala_reranker_self_test(uint64_t handle);
+char *migala_reranker_score(uint64_t handle, const char *context, const char *candidates_json);
+
 /* Strings are caller-owned, or NULL on failure. */
 char *migala_engine_snapshot_json(uint64_t handle);
 char *migala_engine_export_tsv(uint64_t handle);

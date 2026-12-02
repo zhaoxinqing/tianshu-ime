@@ -31,6 +31,7 @@ data class Candidate(
     val kind: CandidateKind,
     val consumedSyllables: Int,
     val pinned: Boolean = false,
+    val score: Float = 0f,
 )
 
 data class PinyinChoice(val slot: Int, val spelling: String)
@@ -53,6 +54,7 @@ data class KeyboardSettings(
     val heightPercent: Int = 100,
     val hapticDurationMillis: Int = 0,
     val chineseMode: ChineseInputMode = ChineseInputMode.T9Shuangpin,
+    val neuralRerankEnabled: Boolean = true,
 ) {
     val fullPinyin: Boolean get() = chineseMode == ChineseInputMode.QwertyQuanpin
 }

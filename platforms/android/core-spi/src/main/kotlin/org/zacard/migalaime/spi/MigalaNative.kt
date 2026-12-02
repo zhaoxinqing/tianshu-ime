@@ -14,10 +14,23 @@ class MigalaNative private constructor() : Closeable {
         fun restoreUserDict(path: String, tsv: String) {
             check(restoreUserDictNative(path, tsv) == 0) { "Could not merge user dictionary" }
         }
+        fun openReranker(modelDir: String): Long = openRerankerNative(modelDir).also {
+            check(it != 0L) { "Could not open neural text reranker" }
+        }
+        fun destroyReranker(handle: Long) { if (handle != 0L) destroyRerankerNative(handle) }
+        fun selfTestReranker(handle: Long) {
+            check(selfTestRerankerNative(handle) == 0) { "Neural text reranker self-test failed" }
+        }
+        fun scoreReranker(handle: Long, context: String, candidatesJson: String): String =
+            checkNotNull(scoreRerankerNative(handle, context, candidatesJson))
 
         private external fun validateSchemeNative(json: String): Int
         private external fun backupUserDictNative(path: String): String?
         private external fun restoreUserDictNative(path: String, tsv: String): Int
+        private external fun openRerankerNative(modelDir: String): Long
+        private external fun destroyRerankerNative(id: Long)
+        private external fun selfTestRerankerNative(id: Long): Int
+        private external fun scoreRerankerNative(id: Long, context: String, candidatesJson: String): String?
 
         /** Use a private dictionary file and install updates by atomic rename. */
         fun open(dictPath: String, userDictPath: String, schemeJson: String? = null): MigalaNative {

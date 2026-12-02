@@ -24,7 +24,10 @@ import java.util.concurrent.Executors
 class MigalaInputMethodService : InputMethodService() {
     private lateinit var coordinator: InputSessionCoordinator
     private val localAssets by lazy { LocalAssetOperations.get(this) }
+    private val textRerankerOps by lazy { TextRerankerOperations.get(this) }
+    private lateinit var neuralReranker: NeuralRerankerSession
     private val dictionaryObserver = { coordinator.userDictionaryChanged() }
+    private val textRerankerObserver = { neuralReranker.reloadModel() }
     private lateinit var preferences: ImePreferences
     private val main = Handler(Looper.getMainLooper())
     private var host: KeyboardHost? = null
@@ -45,6 +48,7 @@ class MigalaInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         preferences = ImePreferences(this)
+        neuralReranker = NeuralRerankerSession(activeModel = { textRerankerOps.models.active() })
         coordinator = InputSessionCoordinator(
             engineFactory = { NativeSessionEngine.open(applicationContext) },
             worker = Executors.newSingleThreadExecutor { Thread(it, "Migala decoder") },
@@ -72,9 +76,11 @@ class MigalaInputMethodService : InputMethodService() {
             reportContextChanged = {
                 Toast.makeText(this, R.string.editor_context_changed, Toast.LENGTH_SHORT).show()
             },
+            reranker = neuralReranker,
         )
         preferences.preferences.registerOnSharedPreferenceChangeListener(settingsListener)
         localAssets.observeDictionary(dictionaryObserver)
+        textRerankerOps.observeModelChanges(textRerankerObserver)
         coordinator.settings(preferences.settings())
     }
 
@@ -143,6 +149,7 @@ class MigalaInputMethodService : InputMethodService() {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             voiceSession.trimMemory()
+            neuralReranker.trimMemory()
         }
     }
 
@@ -150,6 +157,7 @@ class MigalaInputMethodService : InputMethodService() {
     override fun onLowMemory() {
         super.onLowMemory()
         voiceSession.trimMemory()
+        neuralReranker.trimMemory()
     }
 
     override fun onEvaluateFullscreenMode() = false
@@ -326,7 +334,9 @@ class MigalaInputMethodService : InputMethodService() {
         stopVoice()
         voiceSession.close()
         localAssets.removeDictionaryObserver(dictionaryObserver)
+        textRerankerOps.removeModelChangeObserver(textRerankerObserver)
         coordinator.close()
+        neuralReranker.close()
         host = null
         super.onDestroy()
     }

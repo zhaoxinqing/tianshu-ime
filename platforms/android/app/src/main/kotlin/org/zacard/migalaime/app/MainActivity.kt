@@ -43,6 +43,12 @@ class MainActivity : Activity() {
     private lateinit var voiceModelStatus: TextView
     private val modelOperations by lazy { VoiceModelOperations.get(applicationContext) }
     private val modelObserver: () -> Unit = ::refreshVoiceModel
+    private lateinit var textRerankerStatus: TextView
+    private lateinit var textRerankerToggle: Switch
+    private lateinit var textRerankerImportButton: Button
+    private lateinit var textRerankerRemoveButton: Button
+    private val textRerankerOps by lazy { TextRerankerOperations.get(applicationContext) }
+    private val textRerankerObserver: () -> Unit = ::refreshTextReranker
     private val component by lazy { ComponentName(this, MigalaInputMethodService::class.java) }
     private var launchedPicker = false
     private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -126,6 +132,55 @@ class MainActivity : Activity() {
                 .setNegativeButton("取消", null).show()
         }
 
+        content.addView(section("本地文字重排模型（离线语义消歧）"))
+        textRerankerStatus = text("", 16f)
+        content.addView(textRerankerStatus)
+        textRerankerToggle = Switch(this).apply {
+            text = "启用神经重排"
+            minHeight = dp(48)
+            isChecked = settings.neuralRerankEnabled
+            setOnCheckedChangeListener { _, checked ->
+                keyboardPreferences.preferences.edit().putBoolean(ImePreferences.NeuralRerank, checked).apply()
+                refreshTextReranker()
+            }
+        }
+        content.addView(textRerankerToggle)
+        textRerankerImportButton = Button(this).apply {
+            text = "从本地导入文字模型 (.zip)"
+            setOnClickListener {
+                if (textRerankerOps.busy) return@setOnClickListener
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                    putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                }
+                try {
+                    startActivityForResult(intent, 3)
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this@MainActivity, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        content.addView(textRerankerImportButton)
+        textRerankerRemoveButton = Button(this).apply {
+            text = "移除模型释放空间"
+            setOnClickListener {
+                if (textRerankerOps.busy) return@setOnClickListener
+                val active = textRerankerOps.models.active()
+                if (active == null) {
+                    Toast.makeText(this@MainActivity, "当前未导入本地文字重排模型", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("移除文字重排模型？")
+                    .setMessage("将删除「${active.name}」并释放约 ${formatSizeMb(active.sizeBytes)} MB 空间，输入法会自动回退到内置 N-gram 引擎。")
+                    .setPositiveButton("移除") { _, _ -> textRerankerOps.removeActive() }
+                    .setNegativeButton("取消", null).show()
+            }
+        }
+        content.addView(textRerankerRemoveButton)
+        refreshTextReranker()
+
         content.addView(section("离线语音"))
         voiceModelStatus = text("", 16f)
         content.addView(voiceModelStatus)
@@ -176,6 +231,8 @@ class MainActivity : Activity() {
         refreshStatus()
         if (modelOperations.outcome == null && !modelOperations.busy) modelOperations.recover()
         modelOperations.observe(modelObserver)
+        if (textRerankerOps.outcome == null && !textRerankerOps.busy) textRerankerOps.recover()
+        textRerankerOps.observe(textRerankerObserver)
         localAssets.observe(assetObserver)
         localAssets.loadStatus()
     }
@@ -187,10 +244,12 @@ class MainActivity : Activity() {
         launchedPicker = false
         modeButton.text = currentModeLabel()
         refreshStatus()
+        refreshTextReranker()
     }
 
     override fun onStop() {
         modelOperations.removeObserver(modelObserver)
+        textRerankerOps.removeObserver(textRerankerObserver)
         localAssets.removeObserver(assetObserver)
         contentResolver.unregisterContentObserver(settingsObserver)
         super.onStop()
@@ -201,9 +260,12 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         launchedPicker = false
         val uri = if (resultCode == RESULT_OK) data?.data else null
-        if (requestCode == 2) uri?.let(::importVoiceModel)
-        else LocalAssetOperations.Action.entries.find { it.request == requestCode }?.let {
-            if (!localAssets.completePicker(it, uri)) assetBusy()
+        when (requestCode) {
+            2 -> uri?.let(::importVoiceModel)
+            3 -> uri?.let(::importTextReranker)
+            else -> LocalAssetOperations.Action.entries.find { it.request == requestCode }?.let {
+                if (!localAssets.completePicker(it, uri)) assetBusy()
+            }
         }
     }
 
@@ -244,6 +306,34 @@ class MainActivity : Activity() {
         if (!VoiceModelOperations.importFrom(applicationContext, uri)) {
             Toast.makeText(this, "正在处理语音模型，请完成后重试", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun importTextReranker(uri: Uri) {
+        if (!textRerankerOps.importFrom(applicationContext, uri)) {
+            Toast.makeText(this, "正在处理文字重排模型，请完成后重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshTextReranker() {
+        val active = textRerankerOps.models.active()
+        val enabled = keyboardPreferences.settings().neuralRerankEnabled
+        textRerankerImportButton.isEnabled = !textRerankerOps.busy
+        textRerankerRemoveButton.isEnabled = !textRerankerOps.busy && active != null
+        textRerankerToggle.isEnabled = !textRerankerOps.busy
+        val summary = when {
+            active == null -> "未导入 — 当前使用内置 N-gram 引擎"
+            enabled -> "已启用：${active.name} (${formatSizeMb(active.sizeBytes)} MB)"
+            else -> "已停用：${active.name} (${formatSizeMb(active.sizeBytes)} MB) — 当前使用内置 N-gram 引擎"
+        }
+        textRerankerStatus.text = when {
+            textRerankerOps.busy -> "正在导入并自检文字重排模型…"
+            else -> listOfNotNull(summary, textRerankerOps.outcome?.message).joinToString("\n")
+        }
+    }
+
+    private fun formatSizeMb(bytes: Long): String {
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(java.util.Locale.US, "%.1f", mb)
     }
 
     private fun refreshVoiceModel() {

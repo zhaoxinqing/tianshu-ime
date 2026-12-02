@@ -11,14 +11,16 @@ use std::{
 };
 
 use migala_core::{
-    dictionary::StaticDictionary, Error, InputMode, MigalaEngine, Result, ShuangpinSchemeLoader,
-    UserDict,
+    dictionary::StaticDictionary, Error, InputMode, MigalaEngine, NeuralLm, Result,
+    ShuangpinSchemeLoader, UserDict,
 };
 
 #[cfg(feature = "jni-bridge")]
 mod jni_bridge;
 
 static HANDLES: LazyLock<Mutex<HashMap<u64, MigalaEngine>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static RERANKERS: LazyLock<Mutex<HashMap<u64, NeuralLm>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -259,6 +261,81 @@ pub unsafe extern "C" fn migala_engine_import_tsv(id: u64, tsv: *const c_char) -
     status(guarded(|| {
         with_engine(id, |engine| engine.import_tsv(unsafe { text(tsv)? }))
     }))
+}
+
+fn open_reranker(model_dir: &str) -> Result<u64> {
+    // SAFETY: Caller guarantees immutable unpacked model directory; replaced atomically.
+    let lm = unsafe { NeuralLm::open(Path::new(model_dir))? };
+    #[allow(deprecated)]
+    let id = NEXT_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| invalid("native handle space exhausted"))?;
+    RERANKERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(id, lm);
+    Ok(id)
+}
+
+fn destroy_reranker(id: u64) {
+    let lm = RERANKERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&id);
+    drop(lm);
+}
+
+fn with_reranker<T>(id: u64, f: impl FnOnce(&NeuralLm) -> Result<T>) -> Result<T> {
+    let rerankers = RERANKERS.lock().unwrap_or_else(|error| error.into_inner());
+    let lm = rerankers
+        .get(&id)
+        .ok_or_else(|| invalid("reranker is closed or invalid"))?;
+    guarded(|| f(lm))
+}
+
+fn score_reranker(lm: &NeuralLm, context: &str, candidates_json: &str) -> Result<String> {
+    let candidates: Vec<String> = serde_json::from_str(candidates_json)?;
+    let refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    let scores = lm.score_candidates(context, &refs);
+    Ok(serde_json::to_string(&scores)?)
+}
+
+/// # Safety
+/// `model_dir` must be a valid NUL-terminated UTF-8 path to an immutable unpacked model directory.
+#[no_mangle]
+pub unsafe extern "C" fn migala_reranker_open(model_dir: *const c_char) -> u64 {
+    guarded(|| unsafe { open_reranker(text(model_dir)?) }).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn migala_reranker_destroy(id: u64) {
+    let _ = guarded(|| {
+        destroy_reranker(id);
+        Ok(())
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn migala_reranker_self_test(id: u64) -> i32 {
+    status(guarded(|| with_reranker(id, NeuralLm::self_test)))
+}
+
+/// # Safety
+/// `context` and `candidates_json` must be valid NUL-terminated UTF-8 strings for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_reranker_score(
+    id: u64,
+    context: *const c_char,
+    candidates_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let ctx = unsafe { text(context)? };
+        let cands = unsafe { text(candidates_json)? };
+        Ok(owned_string(with_reranker(id, |lm| {
+            score_reranker(lm, ctx, cands)
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety
