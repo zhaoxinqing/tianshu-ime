@@ -117,6 +117,17 @@ public final class AppGroupContainer: @unchecked Sendable {
             guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !list.contains(s) else { return }
             list.append(s)
         }
+        // 1. Exact App Group IDs extracted directly from Sideloadly / AltStore / SideStore / Xcode `embedded.mobileprovision`!
+        let provisioned = extractProvisionedGroupInfo()
+        for gid in provisioned.groups {
+            add(gid)
+        }
+        // 2. Synthesize team-prefixed & team-suffixed variants if Sideloadly rewrote the group identifier
+        if let team = provisioned.teamId, !team.isEmpty {
+            add("group.\(team).org.zacard.migalaime")
+            add("group.org.zacard.migalaime.\(team)")
+        }
+        // 3. Bundle ID derived candidates (e.g. `org.zacard.migalaime.<TEAM_HASH>`)
         if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
             var hostBid = bid
             for extSuffix in [".keyboard", ".voicewidget"] {
@@ -127,10 +138,53 @@ public final class AppGroupContainer: @unchecked Sendable {
                 }
             }
             add("group.\(hostBid)")
+            if let team = provisioned.teamId, !team.isEmpty {
+                add("group.\(team).\(hostBid)")
+            }
         }
         add(Bundle.main.object(forInfoDictionaryKey: "MigalaAppGroupIdentifier") as? String)
         add("group.org.zacard.migalaime")
         return list
+    }
+
+    private static func extractProvisionedGroupInfo() -> (groups: [String], teamId: String?) {
+        let bundleURL = Bundle.main.bundleURL
+        // Check both current bundle (`HostApp.app` or `.appex`) and parent `.app` when running inside `PlugIns/*.appex`
+        let parentAppURL = bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        let provisionURLs = [
+            bundleURL.appendingPathComponent("embedded.mobileprovision"),
+            parentAppURL.appendingPathComponent("embedded.mobileprovision"),
+        ]
+        var foundGroups: [String] = []
+        var foundTeam: String?
+        let plistStartMarker = Data("<plist".utf8)
+        let plistEndMarker = Data("</plist>".utf8)
+
+        for url in provisionURLs {
+            guard let raw = try? Data(contentsOf: url),
+                  let startRange = raw.range(of: plistStartMarker),
+                  let endRange = raw.range(of: plistEndMarker, in: startRange.lowerBound..<raw.endIndex) else {
+                continue
+            }
+            let xmlSlice = raw.subdata(in: startRange.lowerBound..<endRange.upperBound)
+            guard let plist = (try? PropertyListSerialization.propertyList(from: xmlSlice, options: [], format: nil)) as? [String: Any] else {
+                continue
+            }
+            if let entitlements = plist["Entitlements"] as? [String: Any] {
+                if let groups = entitlements["com.apple.security.application-groups"] as? [String] {
+                    for g in groups where !g.isEmpty && !foundGroups.contains(g) {
+                        foundGroups.append(g)
+                    }
+                }
+                if foundTeam == nil, let team = entitlements["com.apple.developer.team-identifier"] as? String, !team.isEmpty {
+                    foundTeam = team
+                }
+            }
+            if foundTeam == nil, let prefixes = plist["ApplicationIdentifierPrefix"] as? [String], let first = prefixes.first, !first.isEmpty {
+                foundTeam = first
+            }
+        }
+        return (foundGroups, foundTeam)
     }
 
     private static func resolveActiveGroup() -> (id: String, url: URL?) {
@@ -154,6 +208,15 @@ public final class AppGroupContainer: @unchecked Sendable {
     public var voiceModelsRoot: URL { subdir("voice-models") }
     public var textRerankerModelsRoot: URL { subdir("text-reranker-models") }
     public var voiceIpcDir: URL { subdir("voice-ipc") }
+    public var voiceBootstrapReadyURL: URL { voiceIpcDir.appendingPathComponent("bootstrap_ready.flag") }
+
+    public var isVoiceBootstrapReady: Bool {
+        FileManager.default.fileExists(atPath: voiceBootstrapReadyURL.path)
+    }
+
+    public func markVoiceBootstrapReady() {
+        try? atomicWrite(Data("1".utf8), to: voiceBootstrapReadyURL)
+    }
 
     /// Atomically installs `sys_dict.bin` from app/extension bundle if missing or size differs,
     /// preserving inode immutability for live `mmap` readers via atomic rename.

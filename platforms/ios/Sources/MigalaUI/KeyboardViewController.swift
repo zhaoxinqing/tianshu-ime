@@ -145,6 +145,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     #if canImport(AppIntents)
     private var coldIntentMicHost: UIViewController?
+    private var settingsIntentHost: UIViewController?
+    private var bootstrapIntentHost: UIViewController?
     private var pendingColdSessionId: String = UUID().uuidString.lowercased()
     #endif
 
@@ -158,6 +160,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
         voiceClient = KeyboardVoiceClient(
             ipc: VoiceIpcBus(container: container),
             hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
+            isSharedContainerAvailable: { [weak self] in self?.container.isSharedContainer ?? false },
             onUiUpdate: { [weak self] snap in
                 self?.coordinator?.updateVoiceUi(
                     status: snap.status,
@@ -194,7 +197,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
                 let dark = self.traitCollection.userInterfaceStyle == .dark
                 self.canvasView.update(panel: panel, state: state, darkMode: dark)
                 self.updateKeyboardHeight(percent: state.settings.heightPercent)
-                self.syncColdZeroJumpIntentOverlay(state: state)
+                self.syncIntentOverlays(state: state)
             },
             onVoiceTrigger: { [weak self] in
                 self?.voiceClient.handle(.voice)
@@ -226,6 +229,12 @@ open class MigalaKeyboardViewController: UIInputViewController {
         coordinator.applySettings(preferences.settings())
     }
 
+    open override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        canvasView.layoutIfNeeded()
+        syncIntentOverlays(state: coordinator?.state ?? KeyboardUiState())
+    }
+
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         coordinator.applySettings(preferences.settings())
@@ -244,7 +253,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        // Immediately drop Neural LM KV-cache + mmap handle to stay well below iOS 60 MB Jetsam limit!
         rerankerSession.trimMemory()
     }
 
@@ -291,18 +299,22 @@ open class MigalaKeyboardViewController: UIInputViewController {
         }
     }
 
-    /// On iOS 18+, when `JumpFreeVoiceDaemon` is cold (`!voiceClient.isDaemonWarm`) and Full Access is enabled,
-    /// places a zero-chrome SwiftUI `Button(intent: StartVoiceDictationIntent)` directly over the `🎤` toolbar slot.
-    /// Tapping it wakes `HostApp` in the background (`openAppWhenRun = false` — ZERO foreground jump!), starts the
-    /// Dynamic Island Live Activity + recording, and attaches `KeyboardVoiceClient` immediately!
-    private func syncColdZeroJumpIntentOverlay(state: KeyboardUiState) {
+    /// Synchronizes official `AppIntents` button overlays for:
+    /// 1) iOS 18+ cold zero-jump `StartVoiceDictationIntent` (`openAppWhenRun = false`) once initial Mic auth is ready
+    /// 2) `OpenVoiceBootstrapIntent` (`openAppWhenRun = true`) on `一键激活` (works 100% on iOS 16–18 where `openURL:` is blocked)
+    /// 3) `OpenHostSettingsIntent` (`openAppWhenRun = true`) on toolbar `⚙` Settings icon
+    private func syncIntentOverlays(state: KeyboardUiState) {
         #if canImport(AppIntents)
+        // 1. Cold zero-jump mic overlay (only after first-time Mic authorization succeeded in HostApp)
         if #available(iOS 18.0, *),
            hasFullAccess,
+           container.isSharedContainer,
+           container.isVoiceBootstrapReady,
            !state.privateInput,
            state.voiceStatus.isEmpty,
            !voiceClient.isDaemonWarm,
-           let micRect = canvasView.toolbarMicFrame {
+           let micRect = canvasView.toolbarMicFrame,
+           micRect.width > 10 {
             let sid = pendingColdSessionId
             let overlay = ColdZeroJumpMicOverlayView(sessionId: sid) { [weak self] launchedSid in
                 guard let self else { return }
@@ -310,25 +322,59 @@ open class MigalaKeyboardViewController: UIInputViewController {
                 self.voiceClient.attachIntentSession(sessionId: launchedSid, mode: .dictation)
                 self.pendingColdSessionId = UUID().uuidString.lowercased()
             }
-            if let host = coldIntentMicHost as? UIHostingController<ColdZeroJumpMicOverlayView> {
-                host.rootView = overlay
-                host.view.frame = micRect
-                host.view.isHidden = false
-            } else {
-                let host = UIHostingController(rootView: overlay)
-                host.view.backgroundColor = .clear
-                host.view.isOpaque = false
-                host.view.frame = micRect
-                addChild(host)
-                canvasView.addSubview(host.view)
-                host.didMove(toParent: self)
-                coldIntentMicHost = host
-            }
-            return
+            mountOverlay(overlay, into: &coldIntentMicHost, frame: micRect)
+        } else {
+            coldIntentMicHost?.view.isHidden = true
         }
-        coldIntentMicHost?.view.isHidden = true
+
+        // 2. `一键激活` bootstrap button overlay (`OpenVoiceBootstrapIntent`)
+        if #available(iOS 16.0, *),
+           state.voiceNeedsBootstrap,
+           let bootRect = canvasView.bootstrapButtonFrame,
+           bootRect.width > 10 {
+            let overlay = BootstrapAppIntentOverlayView { [weak self] in
+                self?.voiceClient.cancelActiveSession()
+            }
+            mountOverlay(overlay, into: &bootstrapIntentHost, frame: bootRect)
+        } else {
+            bootstrapIntentHost?.view.isHidden = true
+        }
+
+        // 3. Toolbar `⚙` settings button overlay (`OpenHostSettingsIntent`)
+        if #available(iOS 16.0, *),
+           state.voiceStatus.isEmpty,
+           let settingsRect = canvasView.settingsButtonFrame,
+           settingsRect.width > 10 {
+            let overlay = SettingsAppIntentOverlayView { [weak self] in
+                self?.voiceClient.cancelActiveSession()
+            }
+            mountOverlay(overlay, into: &settingsIntentHost, frame: settingsRect)
+        } else {
+            settingsIntentHost?.view.isHidden = true
+        }
         #endif
     }
+
+    #if canImport(AppIntents)
+    private func mountOverlay<V: View>(_ rootView: V, into slot: inout UIViewController?, frame: CGRect) {
+        if let host = slot as? UIHostingController<V> {
+            host.rootView = rootView
+            host.view.frame = frame
+            host.view.isHidden = false
+        } else {
+            slot?.view.removeFromSuperview()
+            slot?.removeFromParent()
+            let host = UIHostingController(rootView: rootView)
+            host.view.backgroundColor = .clear
+            host.view.isOpaque = false
+            host.view.frame = frame
+            addChild(host)
+            canvasView.addSubview(host.view)
+            host.didMove(toParent: self)
+            slot = host
+        }
+    }
+    #endif
 
     private func updateKeyboardHeight(percent: Int) {
         let baseH = KeyboardLayoutEngine.defaultHeaderPt + KeyboardLayoutEngine.defaultBodyPt
@@ -376,13 +422,17 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     private func openContainingAppURL(_ url: URL) {
         extensionContext?.open(url, completionHandler: nil)
-        // Responder chain fallback for custom keyboard extensions on iOS
-        let selector = sel_registerName("openURL:")
+        // Modern `openURL:options:completionHandler:` responder-chain fallback for iOS 16/17
+        let modernSel = sel_registerName("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: selector) {
-                _ = current.perform(selector, with: url)
-                break
+            if current.responds(to: modernSel) {
+                typealias OpenFn = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                if let imp = current.method(for: modernSel) {
+                    let fn = unsafeBitCast(imp, to: OpenFn.self)
+                    fn(current, modernSel, url as NSURL, [:] as NSDictionary, nil)
+                }
+                return
             }
             responder = current.next
         }
@@ -404,6 +454,42 @@ private struct ColdZeroJumpMicOverlayView: View {
         .simultaneousGesture(
             TapGesture().onEnded {
                 onTriggered(sessionId)
+            }
+        )
+    }
+}
+
+@available(iOS 16.0, *)
+private struct BootstrapAppIntentOverlayView: View {
+    let onTapped: () -> Void
+
+    var body: some View {
+        Button(intent: OpenVoiceBootstrapIntent()) {
+            Color.white.opacity(0.001)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                onTapped()
+            }
+        )
+    }
+}
+
+@available(iOS 16.0, *)
+private struct SettingsAppIntentOverlayView: View {
+    let onTapped: () -> Void
+
+    var body: some View {
+        Button(intent: OpenHostSettingsIntent()) {
+            Color.white.opacity(0.001)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                onTapped()
             }
         )
     }

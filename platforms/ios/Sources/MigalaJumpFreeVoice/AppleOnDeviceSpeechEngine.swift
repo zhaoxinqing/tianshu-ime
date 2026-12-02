@@ -32,24 +32,66 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
         close()
     }
 
+    private static let candidateLocaleIds = ["zh-CN", "zh-Hans-CN", "zh_CN", "zh-TW", "zh-HK"]
+
     public static var isSupportedOnDevice: Bool {
-        guard let rec = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")) else { return false }
-        return rec.supportsOnDeviceRecognition
+        resolveOnDeviceRecognizer(preferred: nil) != nil
+    }
+
+    private static func resolveOnDeviceRecognizer(preferred: Locale?) -> SFSpeechRecognizer? {
+        var locales: [Locale] = []
+        if let preferred { locales.append(preferred) }
+        for id in candidateLocaleIds {
+            locales.append(Locale(identifier: id))
+        }
+        for loc in locales {
+            if let rec = SFSpeechRecognizer(locale: loc), rec.supportsOnDeviceRecognition {
+                return rec
+            }
+        }
+        if let def = SFSpeechRecognizer(), def.supportsOnDeviceRecognition {
+            return def
+        }
+        return nil
     }
 
     public func load(modelDirectory: URL?) throws {
-        guard SFSpeechRecognizer.authorizationStatus() != .denied,
-              SFSpeechRecognizer.authorizationStatus() != .restricted else {
-            throw AsrEngineError.onDeviceSpeechUnavailable("请在系统设置中开启天枢输入法的本地「语音识别」权限，或导入 SenseVoice 离线模型 ZIP")
+        let auth = SFSpeechRecognizer.authorizationStatus()
+        switch auth {
+        case .denied, .restricted:
+            throw AsrEngineError.onDeviceSpeechUnavailable("请在「系统设置 → 隐私与安全性 → 语音识别」开启 Tianshu IME 权限，或导入 SenseVoice 离线模型 ZIP")
+        case .notDetermined:
+            if !Self.requestSpeechAuthSync() {
+                throw AsrEngineError.onDeviceSpeechUnavailable("请先打开 Tianshu IME 主应用完成首次本地语音识别授权，或导入 SenseVoice 离线模型 ZIP")
+            }
+        case .authorized:
+            break
+        @unknown default:
+            break
         }
-        guard let rec = SFSpeechRecognizer(locale: locale), rec.supportsOnDeviceRecognition else {
-            throw AsrEngineError.onDeviceSpeechUnavailable("当前设备尚未就绪 iOS 端侧中文离线模型，请在「文件」导入 SenseVoice 离线 ZIP 包")
+        guard let rec = Self.resolveOnDeviceRecognizer(preferred: locale) else {
+            throw AsrEngineError.onDeviceSpeechUnavailable("当前 iPhone 尚未下载系统离线中文听写包（可在系统键盘听写一次自动就绪），或在 Tianshu IME 中导入 SenseVoice 离线模型 ZIP")
         }
-        guard let fmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(MigalaVoiceSampleRate), channels: 1, interleaved: true) else {
-            throw AsrEngineError.loadFailed("无法创建 16kHz PCM16 音频格式")
+        // Standard Float32 non-interleaved 16 kHz format expected natively by `SFSpeechAudioBufferRecognitionRequest`
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: Double(MigalaVoiceSampleRate), channels: 1) else {
+            throw AsrEngineError.loadFailed("无法创建 16kHz Float32 音频格式")
         }
         self.recognizer = rec
         self.audioFormat = fmt
+    }
+
+    private static func requestSpeechAuthSync() -> Bool {
+        if Thread.isMainThread {
+            return SFSpeechRecognizer.authorizationStatus() == .authorized
+        }
+        let sema = DispatchSemaphore(value: 0)
+        var ok = false
+        SFSpeechRecognizer.requestAuthorization { status in
+            ok = (status == .authorized)
+            sema.signal()
+        }
+        _ = sema.wait(timeout: .now() + 8.0)
+        return ok
     }
 
     public func selfTest() throws {
@@ -112,10 +154,14 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
             return
         }
         pcmBuffer.frameLength = AVAudioFrameCount(samples.count)
-        if let channelData = pcmBuffer.int16ChannelData?[0] {
+        if let channelData = pcmBuffer.floatChannelData?[0] {
+            for i in 0..<samples.count {
+                channelData[i] = Float(samples[i]) / 32768.0
+            }
+        } else if let int16Data = pcmBuffer.int16ChannelData?[0] {
             samples.withUnsafeBufferPointer { src in
                 if let base = src.baseAddress {
-                    channelData.update(from: base, count: samples.count)
+                    int16Data.update(from: base, count: samples.count)
                 }
             }
         }

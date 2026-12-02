@@ -12,6 +12,13 @@ struct MigalaVoiceWidgetBundle: WidgetBundle {
     }
 }
 
+@available(iOS 16.2, *)
+extension MigalaVoiceWidgetBundle: AppIntentsPackage {
+    static var includedPackages: [any AppIntentsPackage.Type] {
+        [MigalaVoiceIntentsPackage.self]
+    }
+}
+
 struct MigalaVoiceLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MigalaVoiceActivityAttributes.self) { context in

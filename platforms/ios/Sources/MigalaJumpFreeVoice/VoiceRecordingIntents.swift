@@ -1,6 +1,10 @@
 import Foundation
 import MigalaCoreKit
 
+public extension Notification.Name {
+    static let migalaVoiceBootstrapRequested = Notification.Name("org.zacard.migalaime.openBootstrap")
+}
+
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
 
@@ -78,6 +82,44 @@ public final class SystemVoiceLiveActivityManager: VoiceLiveActivityManaging, @u
 #if canImport(AppIntents) && os(iOS)
 import AppIntents
 
+/// Required Swift Package bridge so Xcode 16 `appintentsmetadataprocessor` exports all Tianshu IME App Intents
+/// into `MigalaHostApp.app/Metadata.appintents` and extension bundles!
+@available(iOS 16.0, *)
+public struct MigalaVoiceIntentsPackage: AppIntentsPackage {
+    public init() {}
+}
+
+/// Official iOS 16+/18+ AppIntent (`openAppWhenRun = true`) to open Tianshu IME settings from `KeyboardExtension`
+/// (replaces legacy `UIApplication.openURL(_:)` which iOS 18 hard-blocks in keyboard extensions).
+@available(iOS 16.0, *)
+public struct OpenHostSettingsIntent: AppIntent {
+    public static var title: LocalizedStringResource = "打开天枢输入法设置"
+    public static var openAppWhenRun: Bool = true
+
+    public init() {}
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        return .result()
+    }
+}
+
+/// Official iOS 16+/18+ AppIntent (`openAppWhenRun = true`) to perform one-time Microphone/Speech authorization
+/// and start warm background Jump-Free Voice Standby (`免跳转语音热待命`).
+@available(iOS 16.0, *)
+public struct OpenVoiceBootstrapIntent: AppIntent {
+    public static var title: LocalizedStringResource = "激活天枢免跳转语音守护"
+    public static var openAppWhenRun: Bool = true
+
+    public init() {}
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        NotificationCenter.default.post(name: .migalaVoiceBootstrapRequested, object: nil)
+        return .result()
+    }
+}
+
 /// iOS 17+ background intent to finish or stop voice dictation from Dynamic Island, Lock Screen,
 /// or Keyboard Extension without bringing `HostApp` to the foreground (`openAppWhenRun = false`).
 @available(iOS 17.0, *)
@@ -105,9 +147,9 @@ public struct StopVoiceDictationIntent: LiveActivityIntent {
 }
 
 /// iOS 18+ `AudioRecordingIntent` + `LiveActivityIntent` (`openAppWhenRun = false`):
-/// When bound to a SwiftUI `Button(intent:)` inside `MigalaKeyboardExtension` (or Control Center / Action Button),
+/// When bound to a SwiftUI `Button(intent:)` inside `MigalaKeyboardExtension` (after initial Mic authorization),
 /// iOS launches `HostApp` directly in the background with ZERO screen jump, grants microphone recording
-/// privilege paired with the mandatory Live Activity, and streams offline recognition back to the keyboard!
+/// privilege paired with the Live Activity, and streams offline recognition back to the keyboard!
 @available(iOS 18.0, *)
 public struct StartVoiceDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     public static var title: LocalizedStringResource = "启动天枢免跳转离线语音"
@@ -132,7 +174,6 @@ public struct StartVoiceDictationIntent: AudioRecordingIntent, LiveActivityInten
         let voiceStore = VoiceModelStore(root: container.voiceModelsRoot)
 
         #if canImport(ActivityKit)
-        // Apple requires `AudioRecordingIntent` to start a Live Activity immediately upon recording!
         SystemVoiceLiveActivityManager.shared.startOrUpdate(
             phase: .listening,
             engineName: "离线语音",

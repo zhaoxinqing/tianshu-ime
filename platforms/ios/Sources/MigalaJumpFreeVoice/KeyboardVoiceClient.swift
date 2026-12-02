@@ -30,6 +30,7 @@ public final class KeyboardVoiceClient {
 
     public let ipc: VoiceIpcBus
     private let hasFullAccess: () -> Bool
+    private let isSharedContainerAvailable: () -> Bool
     private let postToMain: (@escaping () -> Void) -> Void
     private let onUiUpdate: (UiSnapshot) -> Void
     private let onCommitSegment: (_ text: String, _ autoPunctuate: Bool) -> Void
@@ -43,10 +44,12 @@ public final class KeyboardVoiceClient {
     private var stateObserverToken: UUID?
     private var segmentObserverToken: UUID?
     private var noticeDismissWorkItem: DispatchWorkItem?
+    private var intentWatchdogWorkItem: DispatchWorkItem?
 
     public init(
         ipc: VoiceIpcBus,
         hasFullAccess: @escaping () -> Bool = { true },
+        isSharedContainerAvailable: @escaping () -> Bool = { true },
         postToMain: @escaping (@escaping () -> Void) -> Void = { block in
             if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
         },
@@ -56,6 +59,7 @@ public final class KeyboardVoiceClient {
     ) {
         self.ipc = ipc
         self.hasFullAccess = hasFullAccess
+        self.isSharedContainerAvailable = isSharedContainerAvailable
         self.postToMain = postToMain
         self.onUiUpdate = onUiUpdate
         self.onCommitSegment = onCommitSegment
@@ -84,7 +88,7 @@ public final class KeyboardVoiceClient {
     }
 
     public var isDaemonWarm: Bool {
-        hasFullAccess() && ipc.isDaemonWarm()
+        hasFullAccess() && isSharedContainerAvailable() && ipc.isDaemonWarm()
     }
 
     public var isSessionActive: Bool {
@@ -92,24 +96,40 @@ public final class KeyboardVoiceClient {
     }
 
     /// Binds to an active session started via iOS 18 `StartVoiceDictationIntent` (`openAppWhenRun = false`)
-    /// so `KeyboardExtension` immediately displays the immersive voice panel and receives segments!
+    /// so `KeyboardExtension` immediately displays the minimal voice panel and receives segments,
+    /// with a 1.2s watchdog fallback to one-tap bootstrap if iOS/Sideloadly blocked background wakeup!
     public func attachIntentSession(sessionId: String, mode: VoiceIpcMode = .dictation) {
         guard checkFullAccessOrWarn() else { return }
         cancelDismissTimer()
+        intentWatchdogWorkItem?.cancel()
         activeSessionId = sessionId
         activeMode = mode
         stopping = false
         attemptedTouchDown = false
         lastConsumedSegmentSeq = ipc.latestSegmentSeq()
         onUiUpdate(UiSnapshot(
-            status: "正在聆听…",
-            subtitle: "灵动岛后台免跳转录音中 · 说完点「说完了」自动带标点上屏",
+            status: "正在录音…",
+            subtitle: "后台免跳转录音中",
             engineBadge: "免跳转 · 离线识别",
             level: 0,
             recording: true,
             isError: false,
             needsBootstrap: false
         ))
+
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self, self.activeSessionId == sessionId else { return }
+            let daemon = self.ipc.readState()
+            let alive = self.ipc.isDaemonWarm() && (daemon.phase == .listening || daemon.phase == .preparing || daemon.phase == .holding)
+            if !alive {
+                self.activeSessionId = nil
+                self.activeMode = nil
+                self.stopping = false
+                self.showColdBootstrapPrompt()
+            }
+        }
+        intentWatchdogWorkItem = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1200), execute: watchdog)
     }
 
     public func handle(_ action: KeyboardAction) {
@@ -226,6 +246,8 @@ public final class KeyboardVoiceClient {
 
     public func cancelActiveSession() {
         cancelDismissTimer()
+        intentWatchdogWorkItem?.cancel()
+        intentWatchdogWorkItem = nil
         attemptedTouchDown = false
         stopping = false
         if let sid = activeSessionId {
@@ -321,24 +343,39 @@ public final class KeyboardVoiceClient {
     }
 
     private func checkFullAccessOrWarn() -> Bool {
-        if hasFullAccess() { return true }
-        onUiUpdate(UiSnapshot(
-            status: "需开启「允许完全访问」以启用免跳转语音",
-            subtitle: "天枢输入法 100% 零联网，完全访问仅用于键盘与本地语音引擎进程间通信",
-            engineBadge: "隐私保护 · 零网络",
-            level: 0,
-            recording: false,
-            isError: true,
-            needsBootstrap: false
-        ))
-        scheduleAutoDismiss(after: 3.5)
-        return false
+        if !hasFullAccess() {
+            onUiUpdate(UiSnapshot(
+                status: "请开启「允许完全访问」",
+                subtitle: "设置 → 通用 → 键盘 → Tianshu Keyboard 开启允许完全访问",
+                engineBadge: "隐私保护 · 零网络",
+                level: 0,
+                recording: false,
+                isError: true,
+                needsBootstrap: false
+            ))
+            scheduleAutoDismiss(after: 3.5)
+            return false
+        }
+        if !isSharedContainerAvailable() {
+            onUiUpdate(UiSnapshot(
+                status: "签名缺少 App Group 共享容器",
+                subtitle: "请在 Sideloadly 中保持 App Groups 开启后重装",
+                engineBadge: "签名检测",
+                level: 0,
+                recording: false,
+                isError: true,
+                needsBootstrap: false
+            ))
+            scheduleAutoDismiss(after: 4.0)
+            return false
+        }
+        return true
     }
 
     private func showColdBootstrapPrompt() {
         onUiUpdate(UiSnapshot(
-            status: "激活后台免跳转语音守护",
-            subtitle: "点击下方「一键激活」开启后台热待命，后续聊天内点麦克风或长按空格直接说话零跳转",
+            status: "请点击「一键激活」开启语音待命",
+            subtitle: "开启后台热待命后，任意聊天内点麦克风或长按空格直接说话零跳转",
             engineBadge: "免跳转语音引导",
             level: 0,
             recording: false,

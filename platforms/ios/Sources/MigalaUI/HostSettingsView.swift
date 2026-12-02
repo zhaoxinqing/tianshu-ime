@@ -98,6 +98,7 @@ public final class HostSettingsViewModel: ObservableObject {
     public let ipc: VoiceIpcBus
 
     private var stateToken: UUID?
+    private var bootstrapObserver: NSObjectProtocol?
 
     public init() {
         let c = AppGroupContainer()
@@ -123,10 +124,20 @@ public final class HostSettingsViewModel: ObservableObject {
         ensureDaemonInitialized()
         voiceStore.recover()
         refreshAll()
+        autoWarmStandbyIfAlreadyAuthorized()
 
         self.stateToken = DarwinNotifier.shared.observe(DarwinNotifier.voiceStateChanged) { [weak self] in
             Task { @MainActor in
                 self?.daemonState = self?.ipc.readState() ?? VoiceDaemonState()
+            }
+        }
+        self.bootstrapObserver = NotificationCenter.default.addObserver(
+            forName: .migalaVoiceBootstrapRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.requestVoicePermissionsAndStartStandby()
             }
         }
     }
@@ -134,6 +145,9 @@ public final class HostSettingsViewModel: ObservableObject {
     deinit {
         if let t = stateToken {
             DarwinNotifier.shared.removeObserver(name: DarwinNotifier.voiceStateChanged, token: t)
+        }
+        if let obs = bootstrapObserver {
+            NotificationCenter.default.removeObserver(obs)
         }
     }
 
@@ -195,18 +209,45 @@ public final class HostSettingsViewModel: ObservableObject {
         requestVoicePermissionsAndStartStandby()
     }
 
+    public func autoWarmStandbyIfAlreadyAuthorized() {
+        guard settings.voiceStandbyPolicy != .onDemandOnly,
+              !ipc.isDaemonWarm(),
+              AVAudioSession.sharedInstance().recordPermission == .granted else {
+            return
+        }
+        ensureDaemonInitialized()
+        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                if case .success = result {
+                    self.bannerMessage = "后台免跳转语音已自动进入热待命，切回任意应用即可直接语音输入"
+                }
+                self.refreshAll()
+            }
+        }
+    }
+
     public func requestVoicePermissionsAndStartStandby() {
         ensureDaemonInitialized()
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
             guard let self else { return }
             guard micGranted else {
                 Task { @MainActor in
-                    self.presentAlert(title: "需要麦克风权限", message: "请在 iOS 系统设置中开启 Tianshu IME 的麦克风权限后再试。")
+                    self.presentAlert(title: "需要麦克风权限", message: "请在「系统设置 → 隐私与安全性 → 麦克风」中开启 Tianshu IME 的麦克风权限后再试。")
                 }
                 return
             }
             if self.settings.voiceEnginePreference != .sherpaOnly && self.voiceStore.active() == nil {
-                SFSpeechRecognizer.requestAuthorization { _ in
+                SFSpeechRecognizer.requestAuthorization { authStatus in
+                    if authStatus == .denied || authStatus == .restricted {
+                        Task { @MainActor in
+                            self.presentAlert(
+                                title: "需要本地语音识别权限",
+                                message: "未导入 SenseVoice 离线模型时需调用 iOS 端侧离线语音。请在「系统设置 → 隐私与安全性 → 语音识别」开启权限，或在下方导入 SenseVoice 模型 ZIP。"
+                            )
+                        }
+                        return
+                    }
                     self.startDaemonStandbyNow()
                 }
             } else {
@@ -216,12 +257,25 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     private func startDaemonStandbyNow() {
+        // Pre-verify selected offline ASR engine so any missing SenseVoice / system dictation pack is caught immediately
+        let resolved = OfflineAsrResolver.makeEngine(preference: settings.voiceEnginePreference, voiceStore: voiceStore)
+        do {
+            try resolved.engine.load(modelDirectory: resolved.modelDirectory)
+            resolved.engine.close()
+        } catch {
+            Task { @MainActor in
+                self.presentAlert(title: "离线语音引擎未就绪", message: error.localizedDescription)
+                self.refreshAll()
+            }
+            return
+        }
+
         JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
             Task { @MainActor in
                 guard let self else { return }
                 switch result {
                 case .success:
-                    self.bannerMessage = "免跳转语音守护已就绪！切回任意聊天应用，点麦克风或长按空格即可直接说话上屏"
+                    self.bannerMessage = "✅ 免跳转语音守护已就绪（引擎：\(resolved.engine.engineDisplayName)）！切回任意聊天应用，点麦克风或长按空格即可直接说话上屏"
                 case .failure(let err):
                     self.presentAlert(title: "启动免跳转守护失败", message: err.localizedDescription)
                 }
@@ -436,7 +490,10 @@ public struct MigalaHostRootView: View {
                     crossPlatformAssetsSection
                 }
                 .navigationTitle("天枢输入法")
-                .onAppear { vm.refreshAll() }
+                .onAppear {
+                    vm.refreshAll()
+                    vm.autoWarmStandbyIfAlreadyAuthorized()
+                }
                 .onOpenURL { url in vm.handleIncomingURL(url) }
                 .fileImporter(
                     isPresented: $vm.isShowingImporter,
@@ -503,7 +560,7 @@ public struct MigalaHostRootView: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("v1.2.2 · 零联网")
+                    Text("v1.2.4 · 零联网")
                         .font(.caption.bold())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -517,15 +574,13 @@ public struct MigalaHostRootView: View {
                         .background(Color.green.opacity(0.15))
                         .foregroundStyle(.green)
                         .clipShape(Capsule())
-                    if !vm.container.isSharedContainer {
-                        Text("待开启完全访问")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.orange.opacity(0.16))
-                            .foregroundStyle(.orange)
-                            .clipShape(Capsule())
-                    }
+                    Text(vm.container.isSharedContainer ? "App Group 已连通" : "签名缺 App Group")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((vm.container.isSharedContainer ? Color.teal : Color.orange).opacity(0.16))
+                        .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
+                        .clipShape(Capsule())
                 }
                 Text("纯本地九宫格天枢双拼 / 超级简拼 / Qwen3-0.6B 蒸馏语义重排 / 免跳转离线语音输入。开启「允许完全访问」仅用于键盘与本地语音及模型容器通信，100% 零网络请求。")
                     .font(.footnote)

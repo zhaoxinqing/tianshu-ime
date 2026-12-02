@@ -12,99 +12,295 @@ public protocol VoiceLiveActivityManaging: AnyObject, Sendable {
     func endAll()
 }
 
-/// Production `AVAudioEngine` 16 kHz mono Int16 capture source with iOS background audio session support.
+/// Production `AVAudioEngine` 16 kHz mono Int16 capture source with iOS background audio session support,
+/// progressive `AVAudioSession` route fallbacks, interruption recovery, and zero-failure pure-Swift resampling.
 public final class AVAudioEngineCaptureSource: PcmCaptureSource {
-    private let audioEngine = AVAudioEngine()
-    private var converter: AVAudioConverter?
+    private var audioEngine: AVAudioEngine?
     private var running = false
     private var sampleResidual: [Int16] = []
-    private let residualLock = NSLock()
+    private var resamplePos: Double = 0.0
+    private let stateLock = NSLock()
     private let targetFrameSamples = 800 // 50 ms @ 16 kHz
+    private var onFrameCallback: (@Sendable ([Int16]) -> Void)?
+    private var interruptionObserver: NSObjectProtocol?
+    private var configChangeObserver: NSObjectProtocol?
 
     public init() {}
+
+    deinit {
+        stop()
+    }
 
     public func start(onFrame: @escaping @Sendable ([Int16]) -> Void) throws {
         if running { return }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord,
-            mode: .measurement,
-            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]
-        )
-        try session.setActive(true, options: [])
+        switch session.recordPermission {
+        case .denied:
+            throw AsrEngineError.loadFailed("麦克风权限已被拒绝，请在「系统设置 → 隐私与安全性 → 麦克风」开启 Tianshu IME")
+        case .undetermined:
+            let granted = Self.requestRecordPermissionSync(session: session)
+            guard granted else {
+                throw AsrEngineError.loadFailed("尚未授予麦克风权限，请打开 Tianshu IME 主应用开启免跳转语音")
+            }
+        case .granted:
+            break
+        @unknown default:
+            break
+        }
+        try configureAndActivateSession(session)
         #endif
 
-        let inputNode = audioEngine.inputNode
-        let hwFormat = inputNode.outputFormat(forBus: 0)
-        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
-            throw AsrEngineError.loadFailed("麦克风硬件输入不可用或权限未授予")
-        }
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: Double(MigalaVoiceSampleRate),
-            channels: 1,
-            interleaved: true
-        ), let conv = AVAudioConverter(from: hwFormat, to: targetFormat) else {
-            throw AsrEngineError.loadFailed("无法初始化 16kHz 音频重采样器")
-        }
-        self.converter = conv
-        residualLock.withLock { sampleResidual.removeAll(keepingCapacity: true) }
-
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: hwFormat) { [weak self] buffer, _ in
-            guard let self, let converter = self.converter else { return }
-            let ratio = Double(MigalaVoiceSampleRate) / hwFormat.sampleRate
-            let outCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)
-            guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else { return }
-
-            var provided = false
-            var convError: NSError?
-            let status = converter.convert(to: outBuf, error: &convError) { _, outStatus in
-                if provided {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-                provided = true
-                outStatus.pointee = .haveData
-                return buffer
-            }
-            guard status != .error, convError == nil, outBuf.frameLength > 0,
-                  let ch0 = outBuf.int16ChannelData?[0] else {
-                return
-            }
-
-            let count = Int(outBuf.frameLength)
-            let incoming = Array(UnsafeBufferPointer(start: ch0, count: count))
-            var framesToEmit: [[Int16]] = []
-            self.residualLock.withLock {
-                self.sampleResidual.append(contentsOf: incoming)
-                while self.sampleResidual.count >= self.targetFrameSamples {
-                    let chunk = Array(self.sampleResidual.prefix(self.targetFrameSamples))
-                    self.sampleResidual.removeFirst(self.targetFrameSamples)
-                    framesToEmit.append(chunk)
-                }
-            }
-            for chunk in framesToEmit {
-                onFrame(chunk)
-            }
+        stateLock.withLock {
+            sampleResidual.removeAll(keepingCapacity: true)
+            resamplePos = 0.0
+            onFrameCallback = onFrame
         }
 
-        audioEngine.prepare()
-        try audioEngine.start()
+        try rebuildAndStartEngine()
+        registerAudioNotifications()
         running = true
     }
 
     public func stop() {
-        guard running else { return }
+        removeAudioNotifications()
         running = false
-        audioEngine.inputNode.removeTap(onBus: 0)
-        audioEngine.stop()
-        converter = nil
-        residualLock.withLock { sampleResidual.removeAll() }
+        if let engine = audioEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        audioEngine = nil
+        stateLock.withLock {
+            sampleResidual.removeAll()
+            resamplePos = 0.0
+            onFrameCallback = nil
+        }
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         #endif
+    }
+
+    #if os(iOS)
+    private static func requestRecordPermissionSync(session: AVAudioSession) -> Bool {
+        if Thread.isMainThread {
+            return session.recordPermission == .granted
+        }
+        let sema = DispatchSemaphore(value: 0)
+        var allowed = false
+        session.requestRecordPermission { ok in
+            allowed = ok
+            sema.signal()
+        }
+        _ = sema.wait(timeout: .now() + 8.0)
+        return allowed
+    }
+
+    private func configureAndActivateSession(_ session: AVAudioSession) throws {
+        // Avoid `.measurement` mode with `.defaultToSpeaker`/`.allowBluetooth` which throws OSStatus -50 on iPhones!
+        let attempts: [(AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)] = [
+            (.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]),
+            (.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker]),
+            (.record, .default, [.mixWithOthers]),
+            (.record, .default, []),
+        ]
+        var lastError: Error?
+        var configured = false
+        for (cat, mode, opts) in attempts {
+            do {
+                try session.setCategory(cat, mode: mode, options: opts)
+                configured = true
+                break
+            } catch {
+                lastError = error
+            }
+        }
+        if !configured, let lastError {
+            throw AsrEngineError.loadFailed("音频会话配置失败（\(lastError.localizedDescription)）")
+        }
+        try? session.setPreferredSampleRate(Double(MigalaVoiceSampleRate))
+        try? session.setPreferredIOBufferDuration(0.02)
+        do {
+            try session.setActive(true, options: [])
+        } catch {
+            throw AsrEngineError.loadFailed("无法激活麦克风会话（\(error.localizedDescription)）")
+        }
+    }
+    #endif
+
+    private func rebuildAndStartEngine() throws {
+        if let old = audioEngine {
+            old.inputNode.removeTap(onBus: 0)
+            old.stop()
+            audioEngine = nil
+        }
+        // CRITICAL: Instantiate a fresh `AVAudioEngine` AFTER `AVAudioSession.setActive(true)` so `inputNode`
+        // never caches a pre-permission 0 Hz / 0 channel format on real iPhone hardware!
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        var hwFormat = inputNode.outputFormat(forBus: 0)
+        if hwFormat.sampleRate <= 0 || hwFormat.channelCount == 0 {
+            engine.reset()
+            hwFormat = inputNode.inputFormat(forBus: 0)
+        }
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
+            throw AsrEngineError.loadFailed("麦克风硬件输入未就绪（采样率为 0），请检查麦克风权限或关闭占用麦克风的通话")
+        }
+
+        inputNode.removeTap(onBus: 0)
+        // Pass `format: nil` so CoreAudio taps the input bus in its native Float32/Int16 hardware format without mismatch exceptions
+        inputNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
+            self?.consumeHardwareBuffer(buffer)
+        }
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            throw AsrEngineError.loadFailed("启动麦克风音频引擎失败（\(error.localizedDescription)）")
+        }
+        self.audioEngine = engine
+    }
+
+    private func consumeHardwareBuffer(_ buffer: AVAudioPCMBuffer) {
+        let frameLen = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        let srcRate = buffer.format.sampleRate
+        guard frameLen > 0, channels > 0, srcRate > 0 else { return }
+
+        var monoFloats = [Float](repeating: 0, count: frameLen)
+        if let floatCh = buffer.floatChannelData {
+            if buffer.format.isInterleaved {
+                let ptr = floatCh[0]
+                let invCh = 1.0 / Float(channels)
+                for i in 0..<frameLen {
+                    var sum: Float = 0
+                    let base = i * channels
+                    for c in 0..<channels {
+                        sum += ptr[base + c]
+                    }
+                    monoFloats[i] = sum * invCh
+                }
+            } else {
+                let ch0 = floatCh[0]
+                if channels == 1 {
+                    for i in 0..<frameLen { monoFloats[i] = ch0[i] }
+                } else {
+                    let ch1 = floatCh[1]
+                    for i in 0..<frameLen { monoFloats[i] = 0.5 * (ch0[i] + ch1[i]) }
+                }
+            }
+        } else if let int16Ch = buffer.int16ChannelData {
+            let ptr = int16Ch[0]
+            let stride = buffer.format.isInterleaved ? channels : 1
+            for i in 0..<frameLen {
+                monoFloats[i] = Float(ptr[i * stride]) / 32768.0
+            }
+        } else {
+            return
+        }
+
+        let targetRate = Double(MigalaVoiceSampleRate)
+        let step = srcRate / targetRate
+        var framesToEmit: [[Int16]] = []
+        var callback: (@Sendable ([Int16]) -> Void)?
+
+        stateLock.withLock {
+            callback = onFrameCallback
+            if abs(srcRate - targetRate) < 1.0 {
+                for s in monoFloats {
+                    let clamped = max(-1.0, min(1.0, s))
+                    sampleResidual.append(Int16(clamped * 32767.0))
+                }
+            } else if step >= 1.0 {
+                // Downsample (e.g. 48000 Hz / 44100 Hz / 24000 Hz -> 16000 Hz) with boxcar averaging to prevent aliasing
+                var pos = resamplePos
+                let halfSpan = max(1, Int(step.rounded()) / 2)
+                while Int(pos) < frameLen {
+                    let center = Int(pos)
+                    let lo = max(0, center - halfSpan + 1)
+                    let hi = min(frameLen - 1, center + halfSpan)
+                    var acc: Float = 0
+                    var cnt: Int = 0
+                    if lo <= hi {
+                        for k in lo...hi {
+                            acc += monoFloats[k]
+                            cnt += 1
+                        }
+                    }
+                    let avg = cnt > 0 ? (acc / Float(cnt)) : monoFloats[center]
+                    let clamped = max(-1.0, min(1.0, avg))
+                    sampleResidual.append(Int16(clamped * 32767.0))
+                    pos += step
+                }
+                resamplePos = max(0.0, pos - Double(frameLen))
+            } else {
+                // Upsample (e.g. 8000 Hz Bluetooth HFP -> 16000 Hz) via linear interpolation
+                var pos = resamplePos
+                while Int(pos) < frameLen {
+                    let i0 = Int(pos)
+                    let i1 = min(frameLen - 1, i0 + 1)
+                    let frac = Float(pos - Double(i0))
+                    let val = monoFloats[i0] * (1.0 - frac) + monoFloats[i1] * frac
+                    let clamped = max(-1.0, min(1.0, val))
+                    sampleResidual.append(Int16(clamped * 32767.0))
+                    pos += step
+                }
+                resamplePos = max(0.0, pos - Double(frameLen))
+            }
+
+            while sampleResidual.count >= targetFrameSamples {
+                let chunk = Array(sampleResidual.prefix(targetFrameSamples))
+                sampleResidual.removeFirst(targetFrameSamples)
+                framesToEmit.append(chunk)
+            }
+        }
+
+        if let callback {
+            for chunk in framesToEmit {
+                callback(chunk)
+            }
+        }
+    }
+
+    private func registerAudioNotifications() {
+        removeAudioNotifications()
+        #if os(iOS)
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            guard let self, self.running else { return }
+            let typeVal = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if typeVal == AVAudioSession.InterruptionType.ended.rawValue {
+                try? self.configureAndActivateSession(AVAudioSession.sharedInstance())
+                try? self.rebuildAndStartEngine()
+            }
+        }
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self, self.running else { return }
+            if self.audioEngine?.isRunning != true {
+                try? self.configureAndActivateSession(AVAudioSession.sharedInstance())
+                try? self.rebuildAndStartEngine()
+            }
+        }
+        #endif
+    }
+
+    private func removeAudioNotifications() {
+        if let obs = interruptionObserver {
+            NotificationCenter.default.removeObserver(obs)
+            interruptionObserver = nil
+        }
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            configChangeObserver = nil
+        }
     }
 }
 
@@ -328,6 +524,7 @@ public final class JumpFreeVoiceDaemon: @unchecked Sendable {
             _ = targetRun.pushAudioFrame(pcmFrame)
         }
         self.captureSource = source
+        self.container.markVoiceBootstrapReady()
         startHeartbeatTimerOnQueue()
     }
 

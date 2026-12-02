@@ -155,6 +155,14 @@ public final class KeyboardCanvasView: UIView {
         keys.first(where: { $0.control == "toolbar_mic" })?.bounds
     }
 
+    public var settingsButtonFrame: CGRect? {
+        keys.first(where: { $0.control == "tool_settings" })?.bounds
+    }
+
+    public var bootstrapButtonFrame: CGRect? {
+        keys.first(where: { $0.control == "voice_panel_bootstrap" })?.bounds
+    }
+
     public override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
