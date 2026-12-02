@@ -30,7 +30,7 @@ public final class AVAudioEngineCaptureSource: PcmCaptureSource {
         try session.setCategory(
             .playAndRecord,
             mode: .measurement,
-            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
+            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]
         )
         try session.setActive(true, options: [])
         #endif

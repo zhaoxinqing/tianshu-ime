@@ -292,6 +292,7 @@ public final class HostSettingsViewModel: ObservableObject {
 }
 
 public struct MigalaHostRootView: View {
+    @Environment(\.openURL) private var openURL
     @StateObject private var vm = HostSettingsViewModel()
     @State private var sandboxNormal = ""
     @State private var sandboxNumber = ""
@@ -395,7 +396,7 @@ public struct MigalaHostRootView: View {
             }
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
-                    UIApplication.shared.open(url)
+                    openURL(url)
                 }
             } label: {
                 Label("打开 iOS 系统设置启用键盘", systemImage: "gearshape.fill")
