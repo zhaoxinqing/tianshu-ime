@@ -2,6 +2,7 @@ package org.zacard.migalaime.app
 
 import android.view.inputmethod.InputConnection
 import org.zacard.migalaime.spi.Candidate
+import org.zacard.migalaime.spi.ChineseInputMode
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardSettings
@@ -31,11 +32,13 @@ internal class InputSessionCoordinator(
     private var engine: SessionEngine? = null
     private var engineGeneration = -1L
     private var engineSchemeRevision = -1L // worker only
+    private var engineMode: ChineseInputMode? = null // worker only
     private var composition = Composition()
     private var pendingCommit: Long? = null // worker only
     private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
     @Volatile private var desiredSchemeRevision = 0L
+    @Volatile private var desiredMode = ChineseInputMode.T9Shuangpin
     private var closed = false
 
     fun start(bridge: EditorActionBridge, schemeRevision: Long = 0) {
@@ -44,13 +47,24 @@ internal class InputSessionCoordinator(
         desiredSchemeRevision = schemeRevision
         editor?.detach()
         editor = bridge
-        panel = bridge.route.panel
+        panel = if (bridge.route.allowChinese) chinesePanel() else bridge.route.panel
         previousPanels.clear()
-        state = state.copy(composition = Composition(), enterLabel = bridge.route.enterLabel,
-            allowChinese = bridge.route.allowChinese, privateInput = bridge.route.privateInput,
-            schemeHints = state.schemeHints.takeUnless { changedScheme })
+        state = state.copy(
+            composition = Composition(),
+            enterLabel = bridge.route.enterLabel,
+            allowChinese = bridge.route.allowChinese,
+            privateInput = bridge.route.privateInput,
+            schemeHints = state.schemeHints.takeUnless { changedScheme },
+        )
         publish()
-        if (bridge.route.allowChinese) submit { prepareEngine(it); Effect() }
+        if (bridge.route.allowChinese) {
+            val leftContext = bridge.readLeftContext()
+            submit { token ->
+                val native = prepareEngine(token)
+                native.setContext(leftContext)
+                Effect()
+            }
+        }
     }
 
     fun finish() {
@@ -59,12 +73,25 @@ internal class InputSessionCoordinator(
         editor = null
         state = state.copy(composition = Composition())
         publish()
-        resetEngine(token)
+        resetEngine(token, clearContext = true)
     }
 
     fun settings(settings: KeyboardSettings) {
+        val modeChanged = state.settings.chineseMode != settings.chineseMode
+        desiredMode = settings.chineseMode
         state = state.copy(settings = settings)
-        publish()
+        if (modeChanged && Panels.isChinese(panel) && editor?.route?.allowChinese == true) {
+            panel = chinesePanel()
+            invalidateComposition(clearContext = false)
+        } else {
+            if (modeChanged) {
+                submit { token ->
+                    prepareEngine(token)
+                    Effect()
+                }
+            }
+            publish()
+        }
     }
 
     fun userDictionaryChanged() {
@@ -79,25 +106,35 @@ internal class InputSessionCoordinator(
         }
     }
 
-    fun updateSelection(connection: InputConnection?, oldStart: Int, oldEnd: Int, start: Int, end: Int,
-                        composingStart: Int = -1, composingEnd: Int = -1) {
+    fun updateSelection(
+        connection: InputConnection?,
+        oldStart: Int,
+        oldEnd: Int,
+        start: Int,
+        end: Int,
+        composingStart: Int = -1,
+        composingEnd: Int = -1,
+    ) {
         val bridge = editor ?: return
         if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd)) {
-            invalidateComposition()
+            invalidateComposition(clearContext = true)
         }
     }
 
-    private fun invalidateComposition() {
+    private fun invalidateComposition(clearContext: Boolean = false) {
         val token = ++generation
         editor?.discardComposition()
         state = state.copy(composition = Composition())
         publish()
-        resetEngine(token)
+        resetEngine(token, clearContext)
     }
 
-    private fun resetEngine(token: Long) {
+    private fun resetEngine(token: Long, clearContext: Boolean = false) {
         submit {
-            engine?.clear()
+            engine?.let { native ->
+                native.clear()
+                if (clearContext) native.setContext(null)
+            }
             engineGeneration = token
             Effect(composition = Composition())
         }
@@ -110,8 +147,8 @@ internal class InputSessionCoordinator(
 
     fun permitsVoice() = editor?.let { it.isCurrent() && !it.route.privateInput } == true
 
-    fun voiceStatus(status: String, level: Int = 0) {
-        state = state.copy(voiceStatus = status, voiceLevel = level)
+    fun voiceStatus(status: String, level: Int = 0, recording: Boolean = false, error: Boolean = false) {
+        state = state.copy(voiceStatus = status, voiceLevel = level, voiceRecording = recording, voiceError = error)
         publish()
     }
 
@@ -121,7 +158,8 @@ internal class InputSessionCoordinator(
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
                 if (previousPanels.isNotEmpty()) {
-                    panel = previousPanels.removeLast()
+                    val previous = previousPanels.removeLast()
+                    panel = if (Panels.isChinese(previous)) chinesePanel() else previous
                     publish()
                 } else if (panel == Panels.Number && !bridge.route.privateInput) {
                     panel = Panels.English
@@ -136,7 +174,7 @@ internal class InputSessionCoordinator(
                 }
                 val source = panel
                 submit { token ->
-                    if (source != Panels.Chinese || (!composition.active &&
+                    if (!Panels.isChinese(source) || (!composition.active &&
                             (action is KeyboardAction.Text || action is KeyboardAction.Cursor ||
                                 action == KeyboardAction.Backspace || action == KeyboardAction.Enter))) {
                         return@submit Effect(direct = action)
@@ -147,17 +185,20 @@ internal class InputSessionCoordinator(
         }
     }
 
-    private fun switch(destination: String) {
+    private fun chinesePanel() = state.settings.chineseMode.panelId
+
+    private fun switch(requested: String) {
+        val destination = if (Panels.isChinese(requested)) chinesePanel() else requested
         if (destination == panel || destination !in panelIds) return
         val bridge = editor ?: return
-        if (destination == Panels.Chinese && !bridge.route.allowChinese) return
-        if (panel == Panels.Chinese) {
+        if (Panels.isChinese(destination) && !bridge.route.allowChinese) return
+        if (Panels.isChinese(panel)) {
             submit { token ->
                 if (!composition.active) Effect()
                 else ChineseAction(KeyboardAction.Enter, prepareEngine(token)).finishComposition()
             }
         }
-        if (destination == Panels.Chinese || destination == Panels.English) {
+        if (Panels.isChinese(destination) || destination == Panels.English) {
             previousPanels.clear()
         } else {
             previousPanels.addLast(panel)
@@ -176,9 +217,16 @@ internal class InputSessionCoordinator(
             engine?.close()
             engine = null
             engineGeneration = -1L
+            engineMode = null
             engineSchemeRevision = revision
         }
         val value = engine ?: engineFactory().also { engine = it }
+        val mode = desiredMode
+        if (engineMode != mode) {
+            value.setMode(mode)
+            engineMode = mode
+            composition = Composition()
+        }
         if (engineGeneration != token) {
             value.clear()
             composition = Composition()
@@ -193,7 +241,6 @@ internal class InputSessionCoordinator(
         worker.execute {
             if (generation != token) return@execute
             if (pendingCommit != null && pendingCommit != token) {
-                // A focus/selection change invalidates the pending edit and its buffered input.
                 pendingCommit = null
                 queuedOperations.clear()
                 engineGeneration = -1L
@@ -218,8 +265,9 @@ internal class InputSessionCoordinator(
                         publish()
                     }
                     deliver(bridge, effect, token)
+                } else if (effect.candidate) {
+                    settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
-                else if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
             }
         } catch (_: Exception) {
             resetAfterError(token)
@@ -234,8 +282,8 @@ internal class InputSessionCoordinator(
             if (pendingCommit != token) return@execute
             pendingCommit = null
             try {
-                if (effect.checkpoint) engine?.settle(result != EditorActionBridge.CommitResult.Blocked)
-                if (result == EditorActionBridge.CommitResult.Confirmed) {
+                if (effect.checkpoint) engine?.settle(!result.blocked)
+                if (result == EditorActionBridge.CommitResult.Confirmed || result == EditorActionBridge.CommitResult.Dispatched) {
                     if (!effect.checkpoint) engine?.clear()
                     effect.composition?.let { composition = it }
                 } else if (result == EditorActionBridge.CommitResult.Unconfirmed) {
@@ -284,8 +332,7 @@ internal class InputSessionCoordinator(
                 return
             }
             if (effect.candidate) settleCommit(token, effect, result)
-            effect.learning?.takeIf { result == EditorActionBridge.CommitResult.Confirmed }?.let { phrase ->
-                // Acceptance is final for this editor even if focus changes before the disk write.
+            effect.learning?.takeIf { result == EditorActionBridge.CommitResult.Confirmed && bridge.route.allowLearning }?.let { phrase ->
                 worker.execute {
                     try {
                         checkNotNull(engine).learn(phrase)
@@ -352,8 +399,9 @@ internal class InputSessionCoordinator(
         fun apply(): Effect {
             var checkpoint = false
             when (val operation = action) {
+                is KeyboardAction.Pinyin -> native.pinyin(operation.letter)
                 is KeyboardAction.Digit -> {
-                    checkpoint = operation.value == 0 && composition.active && composition.digits.size % 2 == 0
+                    checkpoint = operation.value == 0 && composition.active
                     if (checkpoint) native.checkpoint()
                     native.key(operation.value)
                 }
@@ -373,12 +421,19 @@ internal class InputSessionCoordinator(
                 is KeyboardAction.Block -> native.block(operation.candidate)
                 KeyboardAction.Backspace -> native.backspace()
                 KeyboardAction.Clear -> native.clear()
-                KeyboardAction.Enter, is KeyboardAction.Text -> {
-                    val result = finishComposition()
-                    return if (operation == KeyboardAction.Enter) result else result.copy(direct = operation)
+                is KeyboardAction.Text -> {
+                    // P0-1: Space confirms candidate #1 while composing (idle Space already routed to direct).
+                    if (operation.value == " ") {
+                        return finishComposition()
+                    }
+                    return finishComposition().copy(direct = operation)
+                }
+                KeyboardAction.Enter -> {
+                    return finishComposition()
                 }
                 is KeyboardAction.Cursor -> {
                     native.clear()
+                    native.setContext(null)
                     return Effect(composition = Composition(), direct = operation)
                 }
                 else -> return Effect()
@@ -386,17 +441,31 @@ internal class InputSessionCoordinator(
             val snapshot = native.snapshot()
             val candidate = snapshot.committed != null && (snapshot.action == "Commit" || action is KeyboardAction.Select)
             if (checkpoint && !candidate) native.settle(keep = true)
-            return Effect(snapshot.composition, if (snapshot.action == "DirectPunctuation") "，" else snapshot.committed,
-                learning = snapshot.learning, candidate = candidate, checkpoint = checkpoint && candidate)
+            return Effect(
+                snapshot.composition,
+                if (snapshot.action == "DirectPunctuation") "，" else snapshot.committed,
+                learning = snapshot.learning,
+                candidate = candidate,
+                checkpoint = checkpoint && candidate,
+            )
         }
 
         fun finishComposition(): Effect {
-            val index = composition.candidates.indexOfFirst { it.consumedSyllables == (composition.digits.size + 1) / 2 }
+            val index = composition.candidates
+                .indexOfFirst { it.consumedSyllables == composition.syllableCount }
+                .takeIf { it >= 0 }
+                ?: if (composition.candidates.isNotEmpty()) 0 else -1
             if (index >= 0) {
                 native.checkpoint()
                 native.select(index)
                 val result = native.snapshot()
-                return Effect(result.composition, checkNotNull(result.committed), learning = result.learning, candidate = true, checkpoint = true)
+                return Effect(
+                    result.composition,
+                    checkNotNull(result.committed),
+                    learning = result.learning,
+                    candidate = true,
+                    checkpoint = true,
+                )
             }
             return Effect(Composition(), composition.preedit, candidate = true)
         }
@@ -405,6 +474,6 @@ internal class InputSessionCoordinator(
     }
 
     private companion object {
-        val panelIds = setOf(Panels.Chinese, Panels.English, Panels.Number, Panels.Symbols)
+        val panelIds = setOf(Panels.Chinese, Panels.FullPinyin, Panels.English, Panels.Number, Panels.Symbols)
     }
 }

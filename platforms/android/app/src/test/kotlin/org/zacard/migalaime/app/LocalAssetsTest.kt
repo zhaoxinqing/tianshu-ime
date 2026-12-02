@@ -32,6 +32,28 @@ class LocalAssetsTest {
     private val store = LocalAssetStore(context)
     private val header = "# migala-userdict\t2\n"
 
+    @Test fun legacySchemeMovesZeroFinalsToEightOnReadAndImport() {
+        val original = store.scheme().json
+        val legacy = org.json.JSONObject(original).apply {
+            getJSONObject("finals").apply {
+                put("8", org.json.JSONArray(listOf("un", "iu", "eng")))
+                put("0", org.json.JSONArray(listOf("u", "v", "ei")))
+            }
+        }.toString()
+        val saved = context.filesDir.resolve("custom-scheme.json")
+        saved.writeText(legacy)
+        val upgraded = store.scheme()
+        assertEquals("un iu eng u ü ei", upgraded.hints?.digits?.get(8)?.finals)
+        assertEquals(legacy, saved.readText())
+        store.installScheme(legacy.byteInputStream())
+        assertEquals(upgraded.json, saved.readText())
+        NativeSessionEngine.open(context).use { engine ->
+            engine.key(6)
+            engine.key(8)
+            assertTrue(engine.snapshot().composition.pinyinChoices.any { it.spelling == "nü" })
+        }
+    }
+
     @Test fun schemeUsesCanonicalRustValidationAndChangesActualDecoding() {
         val original = store.scheme()
         val custom = swappedScheme(original.json)

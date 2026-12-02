@@ -41,7 +41,12 @@ class EditorActionBridgeTest {
         for (type in listOf(InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) {
             assertEquals(Panels.English, route(InputType.TYPE_CLASS_TEXT or type).panel)
         }
-        assertEquals(Panels.English, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING).panel)
+        // P0-2: IME_FLAG_NO_PERSONALIZED_LEARNING allows Chinese input while disabling learning.
+        val incognito = route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+        assertEquals(Panels.Chinese, incognito.panel)
+        assertTrue(incognito.allowChinese)
+        assertFalse(incognito.privateInput)
+        assertFalse(incognito.allowLearning)
     }
 
     @Test fun enterLabelsAndActionFollowEditorInfo() {
@@ -93,12 +98,12 @@ class EditorActionBridgeTest {
         assertEquals(5, input.start)
     }
 
-    @Test fun pairedSymbolsPlaceCursorInsideWithOrWithoutExtractedText() {
+    @Test fun pairedSymbolsPlaceCursorInsideWithAbsoluteOrRelativeReadback() {
         for (extracted in listOf(true, false)) {
             val input = RecordingInput("a", 1).apply { extracts = extracted }
             bridge(input).commit("（）", cursorInsidePair = true)
-            assertEquals(if (extracted) "a（）" else "a", input.value)
-            assertEquals(if (extracted) 2 else 1, input.start)
+            assertEquals("a（）", input.value)
+            assertEquals(2, input.start)
         }
     }
 
@@ -109,7 +114,6 @@ class EditorActionBridgeTest {
             route(text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD),
             route(text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD),
             route(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD),
-            route(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING),
         )
         for (route in types) {
             val input = RecordingInput("a😀b", 4).apply { rejectReads = true }

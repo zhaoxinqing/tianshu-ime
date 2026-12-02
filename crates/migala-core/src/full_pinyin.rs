@@ -1,0 +1,364 @@
+use std::{collections::HashMap, sync::LazyLock};
+
+use crate::{syllables, SyllableId};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SyllableEdge {
+    pub(crate) end: usize,
+    pub(crate) id: SyllableId,
+    pub(crate) exact: bool,
+}
+
+pub(crate) fn char_to_t9(ch: char) -> Option<u8> {
+    match ch.to_ascii_lowercase() {
+        'a' | 'b' | 'c' => Some(2),
+        'd' | 'e' | 'f' => Some(3),
+        'g' | 'h' | 'i' => Some(4),
+        'j' | 'k' | 'l' => Some(5),
+        'm' | 'n' | 'o' => Some(6),
+        'p' | 'q' | 'r' | 's' => Some(7),
+        't' | 'u' | 'v' | 'ü' => Some(8),
+        'w' | 'x' | 'y' | 'z' => Some(9),
+        _ => None,
+    }
+}
+
+pub(crate) fn spelling_to_t9(spelling: &str) -> Vec<u8> {
+    spelling.chars().filter_map(char_to_t9).collect()
+}
+
+struct QuanpinTables {
+    t9_codes: Vec<Vec<u8>>,
+    t9_exact: HashMap<Vec<u8>, Vec<SyllableId>>,
+    t9_prefix: HashMap<Vec<u8>, Vec<SyllableId>>,
+    qwerty_prefix: HashMap<String, Vec<SyllableId>>,
+}
+
+fn tables() -> &'static QuanpinTables {
+    static TABLES: LazyLock<QuanpinTables> = LazyLock::new(|| {
+        let mut t9_codes = Vec::with_capacity(syllables().len());
+        let mut t9_exact: HashMap<Vec<u8>, Vec<SyllableId>> = HashMap::new();
+        let mut t9_prefix: HashMap<Vec<u8>, Vec<SyllableId>> = HashMap::new();
+        let mut qwerty_prefix: HashMap<String, Vec<SyllableId>> = HashMap::new();
+
+        for (index, &spelling) in syllables().iter().enumerate() {
+            let id = SyllableId::from_raw(index as u16).expect("valid syllable");
+            let code = spelling_to_t9(spelling);
+            t9_exact.entry(code.clone()).or_default().push(id);
+            for len in 1..=code.len() {
+                t9_prefix.entry(code[..len].to_vec()).or_default().push(id);
+            }
+            t9_codes.push(code);
+
+            // Index ASCII-normalized spellings (both 'ü' and 'v' forms for nü/lü/nüe/lüe).
+            let ascii_v = spelling.replace('ü', "v");
+            let mut variants = vec![ascii_v.as_str()];
+            let ascii_u;
+            if spelling.contains('ü') && spelling.ends_with('e') {
+                ascii_u = spelling.replace('ü', "u");
+                variants.push(ascii_u.as_str());
+            }
+            for variant in variants {
+                for len in 1..=variant.len() {
+                    let list = qwerty_prefix.entry(variant[..len].to_owned()).or_default();
+                    if !list.contains(&id) {
+                        list.push(id);
+                    }
+                }
+            }
+        }
+
+        QuanpinTables {
+            t9_codes,
+            t9_exact,
+            t9_prefix,
+            qwerty_prefix,
+        }
+    });
+    &TABLES
+}
+
+pub(crate) fn t9_code_of(id: SyllableId) -> &'static [u8] {
+    &tables().t9_codes[usize::from(id.raw())]
+}
+
+pub(crate) fn t9_exact(digits: &[u8]) -> &'static [SyllableId] {
+    tables().t9_exact.get(digits).map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn t9_prefix(digits: &[u8]) -> &'static [SyllableId] {
+    tables().t9_prefix.get(digits).map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn qwerty_prefix(prefix: &str) -> &'static [SyllableId] {
+    tables()
+        .qwerty_prefix
+        .get(prefix)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn next_limit(
+    start: usize,
+    total: usize,
+    boundaries: &[usize],
+    locks: &[(usize, usize, SyllableId)],
+) -> usize {
+    let mut limit = total;
+    for &b in boundaries {
+        if b > start && b < limit {
+            limit = b;
+        }
+    }
+    for &(lstart, _, _) in locks {
+        if lstart > start && lstart < limit {
+            limit = lstart;
+        }
+    }
+    limit
+}
+
+fn can_reach(dag: &[Vec<SyllableEdge>], from: usize, to: usize) -> bool {
+    if from >= to {
+        return from == to;
+    }
+    let mut reachable = vec![false; to + 1];
+    reachable[from] = true;
+    for pos in from..to {
+        if !reachable[pos] {
+            continue;
+        }
+        for edge in &dag[pos] {
+            if edge.end <= to {
+                reachable[edge.end] = true;
+            }
+        }
+    }
+    reachable[to]
+}
+
+fn push_unique(edges: &mut Vec<SyllableEdge>, edge: SyllableEdge) {
+    if !edges
+        .iter()
+        .any(|existing| existing.end == edge.end && existing.id == edge.id)
+    {
+        edges.push(edge);
+    }
+}
+
+/// Build variable-length syllable DAG for 9-key T9 full pinyin (`2..=9`, `boundaries` from `1`).
+pub(crate) fn build_t9_quanpin_dag(
+    digits: &[u8],
+    boundaries: &[usize],
+    locks: &[(usize, usize, SyllableId)],
+) -> Vec<Vec<SyllableEdge>> {
+    let n = digits.len();
+    let mut dag = vec![Vec::new(); n];
+    if n == 0 {
+        return dag;
+    }
+
+    let mut covered_by_lock = vec![false; n];
+    for &(start, end, id) in locks {
+        if start < end && end <= n {
+            dag[start].push(SyllableEdge {
+                end,
+                id,
+                exact: true,
+            });
+            for flag in &mut covered_by_lock[start..end] {
+                *flag = true;
+            }
+        }
+    }
+
+    // Pass 1: exact full syllables + trailing prefix at end of input.
+    for start in 0..n {
+        if covered_by_lock[start] {
+            continue;
+        }
+        let limit = next_limit(start, n, boundaries, locks);
+        let max_len = (limit - start).min(6);
+        for len in 1..=max_len {
+            let end = start + len;
+            for &id in t9_exact(&digits[start..end]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end,
+                        id,
+                        exact: true,
+                    },
+                );
+            }
+        }
+        // Allow live prefix completion on the trailing incomplete segment.
+        if limit == n && limit - start <= 6 {
+            for &id in t9_prefix(&digits[start..limit]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end: limit,
+                        id,
+                        exact: false,
+                    },
+                );
+            }
+        }
+    }
+
+    // Pass 2: if no exact/trailing-prefix path reaches the end (e.g. jianpin like 773 -> srf -> 输入法),
+    // enable 1-digit jianpin across uncovered segments (and also for short <=4-digit inputs).
+    let needs_jianpin = !can_reach(&dag, 0, n);
+    if needs_jianpin || n <= 4 {
+        for start in 0..n {
+            if covered_by_lock[start] {
+                continue;
+            }
+            let limit = next_limit(start, n, boundaries, locks);
+            if start < limit {
+                for &id in t9_prefix(&digits[start..start + 1]) {
+                    push_unique(
+                        &mut dag[start],
+                        SyllableEdge {
+                            end: start + 1,
+                            id,
+                            exact: false,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    dag
+}
+
+fn is_initial_letter(b: u8) -> bool {
+    matches!(
+        b,
+        b'b' | b'c'
+            | b'd'
+            | b'f'
+            | b'g'
+            | b'h'
+            | b'j'
+            | b'k'
+            | b'l'
+            | b'm'
+            | b'n'
+            | b'p'
+            | b'q'
+            | b'r'
+            | b's'
+            | b't'
+            | b'w'
+            | b'x'
+            | b'y'
+            | b'z'
+    )
+}
+
+/// Build variable-length syllable DAG for 26-key full pinyin (`a..=z`, `boundaries` from `'`).
+pub(crate) fn build_qwerty_dag(
+    letters: &str,
+    boundaries: &[usize],
+    locks: &[(usize, usize, SyllableId)],
+) -> Vec<Vec<SyllableEdge>> {
+    let bytes = letters.as_bytes();
+    let n = bytes.len();
+    let mut dag = vec![Vec::new(); n];
+    if n == 0 {
+        return dag;
+    }
+
+    let mut covered_by_lock = vec![false; n];
+    for &(start, end, id) in locks {
+        if start < end && end <= n {
+            dag[start].push(SyllableEdge {
+                end,
+                id,
+                exact: true,
+            });
+            for flag in &mut covered_by_lock[start..end] {
+                *flag = true;
+            }
+        }
+    }
+
+    // Pass 1: all exact syllables + trailing incomplete prefix at end of input.
+    for start in 0..n {
+        if covered_by_lock[start] {
+            continue;
+        }
+        let limit = next_limit(start, n, boundaries, locks);
+        let max_len = (limit - start).min(6);
+        for len in 1..=max_len {
+            let end = start + len;
+            if let Some(id) = SyllableId::parse(&letters[start..end]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end,
+                        id,
+                        exact: true,
+                    },
+                );
+            }
+        }
+        // Live prefix completion on the trailing incomplete segment (e.g. "zhongg", "shuruf").
+        if limit == n && limit - start <= 6 {
+            for &id in qwerty_prefix(&letters[start..limit]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end: limit,
+                        id,
+                        exact: false,
+                    },
+                );
+            }
+        }
+    }
+
+    // Pass 2: jianpin (initial-only abbreviation like "srf" -> 输入法, "zg" -> 中国, "shrf" -> 输入法, "wmen" -> 我们).
+    // Activate at any position that has no exact outgoing syllable, or globally if no exact path reaches the end.
+    let global_fallback = !can_reach(&dag, 0, n);
+    for start in 0..n {
+        if covered_by_lock[start] {
+            continue;
+        }
+        let has_exact = dag[start].iter().any(|e| e.exact);
+        if has_exact && !global_fallback {
+            continue;
+        }
+        let limit = next_limit(start, n, boundaries, locks);
+        // 2-letter digraph initials zh / ch / sh
+        if start + 2 <= limit && matches!(&letters[start..start + 2], "zh" | "ch" | "sh") {
+            for &id in qwerty_prefix(&letters[start..start + 2]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end: start + 2,
+                        id,
+                        exact: false,
+                    },
+                );
+            }
+        }
+        // 1-letter initial jianpin
+        if start < limit && is_initial_letter(bytes[start]) {
+            for &id in qwerty_prefix(&letters[start..start + 1]) {
+                push_unique(
+                    &mut dag[start],
+                    SyllableEdge {
+                        end: start + 1,
+                        id,
+                        exact: false,
+                    },
+                );
+            }
+        }
+    }
+
+    dag
+}

@@ -24,6 +24,8 @@ class SherpaEngine : AsrEngineProvider {
     private var hold = FloatArray(0)
     private var held = 0
     private var heardSpeech = false
+    private var energyFrames = 0
+    private var vadScratch = FloatArray(0)
     private var dictation: DictationSegments? = null
 
     override fun load(modelDirectory: File) {
@@ -67,9 +69,18 @@ class SherpaEngine : AsrEngineProvider {
         if (segment == null) return
         if (mode == AsrMode.PushToTalk) {
             val count = minOf(samples.size, hold.size - held)
-            for (i in 0 until count) hold[held + i] = samples[i] / 32768f
+            if (count <= 0) return
+            if (vadScratch.size != count) vadScratch = FloatArray(count)
+            var sumSq = 0.0
+            for (i in 0 until count) {
+                val sample = samples[i] / 32768f
+                hold[held + i] = sample
+                vadScratch[i] = sample
+                sumSq += sample * sample
+            }
+            if (sumSq / count >= PTT_MIN_FRAME_POWER) energyFrames++
             checkNotNull(vad).apply {
-                acceptWaveform(FloatArray(count) { hold[held + it] })
+                acceptWaveform(vadScratch)
                 while (!empty()) { heardSpeech = true; pop() }
             }
             held += count
@@ -84,7 +95,8 @@ class SherpaEngine : AsrEngineProvider {
                 val audio = hold.copyOf(held)
                 val detector = checkNotNull(vad)
                 detector.flush()
-                if (heardSpeech || !detector.empty()) decode(audio) else ""
+                // Fallback to RMS speech energy so short/soft Push-to-Talk utterances ("好的"/"嗯") are never dropped.
+                if (heardSpeech || !detector.empty() || energyFrames >= 2) decode(audio) else ""
             }
         } else {
             dictation?.finish()
@@ -116,9 +128,16 @@ class SherpaEngine : AsrEngineProvider {
         hold = FloatArray(0)
         held = 0
         heardSpeech = false
+        energyFrames = 0
+        vadScratch = FloatArray(0)
         dictation?.clear()
         dictation = null
         vad?.reset()
+    }
+
+    companion object {
+        // ~128 PCM16 RMS threshold for short Push-to-Talk speech fallback.
+        private const val PTT_MIN_FRAME_POWER = 1.6e-5
     }
 
     override fun close() {

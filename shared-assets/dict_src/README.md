@@ -1,6 +1,6 @@
 # Offline starter corpus
 
-The checked-in TSVs build without external data or network access once Cargo dependencies are cached. `chars.tsv` includes the union of the 8,105 Tongyong Guifan Hanzi and 6,763 GB2312 Hanzi, plus rare characters from the pronunciation source. Syllabic nasal interjections outside the scheme inventory are excluded. The `en` spelling for `嗯` is a local compatibility entry. `words.tsv` takes the 40,000 highest-frequency compatible terms from the join of phrase-pinyin-data and jieba, plus local entries from `seed.tsv`. `bigrams.tsv` contains project-authored relative transition counts.
+The checked-in TSVs build without external data or network access once Cargo dependencies are cached. `chars.tsv` includes the union of the 8,105 Tongyong Guifan Hanzi and 6,763 GB2312 Hanzi, plus rare characters from the pronunciation source. Syllabic nasal interjections outside the scheme inventory are excluded. The `en` spelling for `嗯` is a local compatibility entry. `words.tsv` takes the 120,000 highest-frequency compatible terms from the join of phrase-pinyin-data and jieba, plus local entries from `seed.tsv`. `bigrams.tsv` contains project-authored relative transition counts.
 
 Run from the repository root.
 

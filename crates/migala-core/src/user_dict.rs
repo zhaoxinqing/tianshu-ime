@@ -1,7 +1,8 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fmt::Write,
     path::Path,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -53,8 +54,11 @@ pub(crate) fn pinyin_text(ids: impl IntoIterator<Item = SyllableId>) -> String {
     text
 }
 
+pub(crate) type GroupedUserWords = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
+
 pub struct UserDict {
     connection: Connection,
+    version: AtomicU64,
 }
 
 impl UserDict {
@@ -63,6 +67,14 @@ impl UserDict {
     }
     pub fn in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump_version(&self) {
+        self.version.fetch_add(1, Ordering::Release);
     }
 
     fn init(mut connection: Connection) -> Result<Self> {
@@ -82,7 +94,10 @@ impl UserDict {
         }
         tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_words_pinyin ON words(pinyin);")?;
         tx.commit()?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            version: AtomicU64::new(1),
+        })
     }
 
     pub fn learn(&self, word: &str, pinyin: &str, amount: i64) -> Result<()> {
@@ -92,27 +107,34 @@ impl UserDict {
         }
         self.connection.execute("INSERT INTO words(word,pinyin,freq,last_used_at) VALUES(?1,?2,?3,?4)
             ON CONFLICT(word,pinyin) DO UPDATE SET freq=words.freq+min(excluded.freq,9223372036854775807-words.freq),last_used_at=excluded.last_used_at", params![word,pinyin,amount,now()])?;
+        self.bump_version();
         Ok(())
     }
 
     pub fn set_pinned(&self, word: &str, pinyin: &str, pinned: bool) -> Result<()> {
         let (word, pinyin) = normalize(word, pinyin)?;
         self.connection.execute("INSERT INTO words(word,pinyin,pinned) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET pinned=excluded.pinned", params![word,pinyin,pinned])?;
+        self.bump_version();
         Ok(())
     }
 
     pub fn set_blocked(&self, word: &str, pinyin: &str, blocked: bool) -> Result<()> {
         let (word, pinyin) = normalize(word, pinyin)?;
         self.connection.execute("INSERT INTO words(word,pinyin,blocked) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET blocked=excluded.blocked", params![word,pinyin,blocked])?;
+        self.bump_version();
         Ok(())
     }
 
     pub fn remove(&self, word: &str, pinyin: &str) -> Result<bool> {
         let (word, pinyin) = normalize(word, pinyin)?;
-        Ok(self.connection.execute(
+        let removed = self.connection.execute(
             "DELETE FROM words WHERE word=?1 AND pinyin=?2",
             params![word, pinyin],
-        )? != 0)
+        )? != 0;
+        if removed {
+            self.bump_version();
+        }
+        Ok(removed)
     }
 
     pub fn get_state(&self, word: &str, pinyin: &str) -> Result<Option<UserWord>> {
@@ -137,11 +159,19 @@ impl UserDict {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(crate) fn is_empty(&self) -> Result<bool> {
-        let mut query = self
-            .connection
-            .prepare_cached("SELECT NOT EXISTS(SELECT 1 FROM words)")?;
-        Ok(query.query_row([], |row| row.get(0))?)
+    pub(crate) fn load_grouped(&self) -> Result<GroupedUserWords> {
+        let mut grouped: HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>> = HashMap::new();
+        for row in self.all()? {
+            let ids: Vec<_> = row
+                .pinyin
+                .split_whitespace()
+                .filter_map(SyllableId::parse)
+                .collect();
+            if let Some(&first) = ids.first() {
+                grouped.entry(first).or_default().push((row, ids));
+            }
+        }
+        Ok(grouped)
     }
 
     pub fn all(&self) -> Result<Vec<UserWord>> {
@@ -216,6 +246,7 @@ impl UserDict {
             }
         }
         tx.commit()?;
+        self.bump_version();
         Ok(())
     }
 }

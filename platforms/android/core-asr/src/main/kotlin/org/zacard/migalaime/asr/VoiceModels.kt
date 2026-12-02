@@ -116,14 +116,38 @@ class VoiceModels(private val root: File) {
     private fun unpack(source: InputStream, staging: File) {
         val names = mutableSetOf<String>()
         var total = 0L
+        var topFolder: String? = null
+        var sawFlat = false
         val buffer = ByteArray(64 * 1024)
         ZipInputStream(source.buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                val limit = allowed[entry.name]
-                require(!entry.isDirectory && limit != null && names.add(entry.name)) { "Unsupported or duplicate ZIP entry" }
+                val rawName = entry.name.replace('\\', '/')
+                require(!rawName.startsWith("/") && !rawName.split('/').contains("..")) { "Unsafe ZIP entry path" }
+                if (entry.isDirectory || rawName.startsWith("__MACOSX/") || rawName.endsWith("/.DS_Store") || rawName == ".DS_Store") {
+                    zip.closeEntry()
+                    continue
+                }
+                val parts = rawName.split('/').filter { it.isNotEmpty() }
+                val fileName = when (parts.size) {
+                    1 -> {
+                        require(topFolder == null) { "Mixed root and nested ZIP entries" }
+                        sawFlat = true
+                        parts[0]
+                    }
+                    2 -> {
+                        require(!sawFlat) { "Mixed root and nested ZIP entries" }
+                        val folder = parts[0]
+                        if (topFolder == null) topFolder = folder
+                        require(topFolder == folder) { "Multiple top-level folders in model ZIP" }
+                        parts[1]
+                    }
+                    else -> throw IllegalArgumentException("Unsupported nested ZIP entry path")
+                }
+                val limit = allowed[fileName]
+                require(limit != null && names.add(fileName)) { "Unsupported or duplicate ZIP entry" }
                 var size = 0L
-                staging.resolve(entry.name).outputStream().buffered().use { output ->
+                staging.resolve(fileName).outputStream().buffered().use { output ->
                     while (true) {
                         val count = zip.read(buffer)
                         if (count < 0) break

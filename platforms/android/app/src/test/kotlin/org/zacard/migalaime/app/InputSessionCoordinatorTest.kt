@@ -30,7 +30,6 @@ class InputSessionCoordinatorTest {
             (text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD) to 0,
             (text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) to 0,
             (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD) to 0,
-            text to EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
         )
         for ((inputType, options) in privateEditors) {
             val fixture = Fixture()

@@ -15,6 +15,25 @@ def syllable(text):
     return {'nue': 'nüe', 'lue': 'lüe'}.get(value, value)
 
 
+def word_rows(phrases, frequencies, inventory, seed):
+    joined = {}
+    for line in phrases.read_text(encoding='utf-8').splitlines():
+        word, sep, values = line.partition(': ')
+        if not sep or line.startswith('#') or word not in frequencies or not 2 <= len(word) <= 8:
+            continue
+        ids = tuple(syllable(s) for s in values.split())
+        if len(ids) == len(word) and all(s in inventory for s in ids):
+            joined.setdefault(word, ids)
+    words = {(word, ' '.join(joined[word])): frequencies[word]
+             for word in sorted(joined, key=lambda w: (-frequencies[w], w))[:120000]}
+    for line in seed.read_text(encoding='utf-8').splitlines():
+        if line and not line.startswith('#'):
+            word, pinyin, frequency = line.split('\t')
+            key = (word, pinyin)
+            words[key] = max(int(frequency), words.get(key, 0))
+    return ((*key, frequency) for key, frequency in sorted(words.items()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pinyin', type=Path)
@@ -67,22 +86,7 @@ def main():
 
     write('chars.tsv', ((c, s, max(1, frequencies.get(c, 5) // (1 + 3 * i)))
                         for c in sorted(chars) for i, s in enumerate(readings[c])))
-    joined = {}
-    for line in args.phrases.read_text(encoding='utf-8').splitlines():
-        word, sep, values = line.partition(': ')
-        if not sep or line.startswith('#') or word not in frequencies or not 2 <= len(word) <= 8:
-            continue
-        ids = tuple(syllable(s) for s in values.split())
-        if len(ids) == len(word) and all(s in inventory for s in ids):
-            joined.setdefault(word, ids)
-    words = {(word, ' '.join(joined[word])): frequencies[word]
-             for word in sorted(joined, key=lambda w: (-frequencies[w], w))[:40000]}
-    for line in (output / 'seed.tsv').read_text(encoding='utf-8').splitlines():
-        if line and not line.startswith('#'):
-            word, pinyin, frequency = line.split('\t')
-            key = (word, pinyin)
-            words[key] = max(int(frequency), words.get(key, 0))
-    write('words.tsv', ((*key, frequency) for key, frequency in sorted(words.items())))
+    write('words.tsv', word_rows(args.phrases, frequencies, inventory, output / 'seed.tsv'))
     write('coverage.tsv', [('GB2312', ''.join(sorted(gb))), ('8105', ''.join(sorted(tgh)))])
 
 

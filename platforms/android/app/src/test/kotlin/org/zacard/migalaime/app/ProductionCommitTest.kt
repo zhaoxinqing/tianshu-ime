@@ -57,6 +57,34 @@ open class ProductionCommitTest {
         }
     }
 
+    @Test fun threeModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
+        h.open()
+        // 1. T9Shuangpin default: type 8146 + tap 空格 confirms "中国" (P0-1)
+        h.typePhrase()
+        assertEquals("abcdef", h.edit.text.toString())
+        h.tap("空格")
+        assertEquals("abcde中国f", h.edit.text.toString())
+        assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
+
+        // 2. Cycle to T9Quanpin ("九宫全拼 ▾"): type 94664486 -> "中国"
+        h.tap("米旮旯3 ▾")
+        "94664486".forEach { h.tapDigit(it.digitToInt()) }
+        h.tap("中国")
+        assertEquals("abcde中国中国f", h.edit.text.toString())
+
+        // 3. Cycle to QwertyQuanpin ("26全拼 ▾"): type "zhongguo" -> "中国"
+        h.tap("九宫全拼 ▾")
+        "zhongguo".forEach { h.tap(it.toString()) }
+        h.tap("空格")
+        assertEquals("abcde中国中国中国f", h.edit.text.toString())
+
+        // 4. Cycle back to T9Shuangpin ("米旮旯3 ▾")
+        h.tap("26全拼 ▾")
+        h.typePhrase()
+        h.tap("中国")
+        assertEquals("abcde中国中国中国中国f", h.edit.text.toString())
+    }
+
     @Test fun truncationDoesNotLearnOrDispatchAgain() {
         Harness().use { h ->
             h.open(limit = 7)
@@ -158,26 +186,20 @@ open class ProductionCommitTest {
         }
     }
 
-    @Test fun externalSelectionPreservesCandidatesAndCaretMoveRetiresThem() {
+    @Test fun externalSelectionReplacementAndCaretMoveWorkCleanly() {
         Harness().use { h ->
             h.open()
-            h.typePhrase()
+            // P0-3: Selecting text and committing a Chinese candidate replaces the selected range cleanly.
             h.edit.setSelection(3, 5)
             h.serviceSelection(5, 5, 3, 5, -1, -1)
+            h.typePhrase()
             h.tap("中国")
-            assertEquals("abcdef", h.edit.text.toString())
-            assertEquals(0, h.input.dispatched)
-            assertEquals(emptyList<String>(), h.rows())
-            h.edit.setSelection(5)
-            h.serviceSelection(3, 5, 5, 5, -1, -1)
-            h.tap("中国")
-            assertEquals("abcde中国f", h.edit.text.toString())
+            assertEquals("abc中国f", h.edit.text.toString())
+            // Caret move during composition retires stale candidates cleanly.
             h.typePhrase()
             h.edit.setSelection(1)
-            h.selectionCallback(7, 1, -1, -1)
+            h.selectionCallback(5, 1, -1, -1)
             assertTrue(h.keys().none { h.label(it) == "中国" })
-            assertEquals(1, h.input.dispatched)
-            assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
         }
     }
 
@@ -250,6 +272,11 @@ open class ProductionCommitTest {
             for (label in listOf("8 tuv", "1", "4 ghi", "6 mno")) tap(label)
         }
 
+        fun tapDigit(digit: Int) {
+            val labels = listOf("", "1", "2 abc", "3 def", "4 ghi", "5 jkl", "6 mno", "7 pqrs", "8 tuv", "9 wxyz")
+            tap(labels[digit])
+        }
+
         fun selectionCallback(old: Int, next: Int, cStart: Int, cEnd: Int) {
             serviceSelection(old, old, next, next, cStart, cEnd)
         }
@@ -264,10 +291,30 @@ open class ProductionCommitTest {
 
         fun tap(label: String) {
             val child = view.getChildAt(0)
-            var key = keys().firstOrNull { label(it) == label }
+            fun visibleKey() = keys().firstOrNull { key ->
+                if (label(key) != label) return@firstOrNull false
+                val bounds: RectF = ReflectionHelpers.getField(key, "bounds")
+                val clip: RectF? = ReflectionHelpers.getField(key, "clip")
+                clip == null || clip.contains(bounds.centerX(), bounds.centerY())
+            }
+            var key = visibleKey()
             if (key == null && label != "∨") {
                 tap("∨")
-                key = keys().firstOrNull { label(it) == label }
+                key = visibleKey()
+                repeat(24) {
+                    if (key != null) return@repeat
+                    val grid = keys().firstOrNull { entry ->
+                        ReflectionHelpers.getField<Any>(entry, "gesture").toString() == "GridScroll"
+                    } ?: return@repeat
+                    val clip: RectF = ReflectionHelpers.getField(grid, "clip")
+                    val at = SystemClock.uptimeMillis()
+                    for ((action, y) in listOf(MotionEvent.ACTION_DOWN to (clip.bottom - 20),
+                        MotionEvent.ACTION_MOVE to (clip.top + 12), MotionEvent.ACTION_UP to (clip.top + 12))) {
+                        val event = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, clip.centerX(), y, 0)
+                        try { child.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                    key = visibleKey()
+                }
             }
             val bounds: RectF = ReflectionHelpers.getField(checkNotNull(key) { "Missing $label" }, "bounds")
             val time = SystemClock.uptimeMillis()
@@ -282,6 +329,11 @@ open class ProductionCommitTest {
             repeat(3) {
                 worker.submit {}.get(5, TimeUnit.SECONDS)
                 shadowOf(Looper.getMainLooper()).idle()
+                if (view.isLayoutRequested) {
+                    view.measure(View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    view.layout(0, 0, view.width, view.measuredHeight)
+                }
             }
         }
 

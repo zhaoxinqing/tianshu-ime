@@ -154,12 +154,20 @@ pub struct ShuangpinScheme {
     pub scheme_id: String,
     pub display_name: String,
     pub zero_initial_key: u8,
+    final_keys: [bool; 10],
     syllable_to_pair: Vec<DigitPair>,
     pair_to_syllables: [Vec<SyllableId>; 100],
     initial_to_syllables: [Vec<SyllableId>; 10],
 }
 
 impl ShuangpinScheme {
+    pub fn has_finals(&self, key: u8) -> bool {
+        self.final_keys
+            .get(usize::from(key))
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub fn encode(&self, syllable: SyllableId) -> DigitPair {
         self.syllable_to_pair[usize::from(syllable.raw())]
     }
@@ -199,10 +207,15 @@ impl ShuangpinSchemeLoader {
         let zero_initial_key = parse_key(&scheme.zero_initial_key, 2)?;
         let initials = invert(&scheme.initials, &INITIALS, 2, "initial")?;
         let finals = invert(&scheme.finals, &FINALS, 0, "final")?;
+        let mut final_keys = [false; 10];
+        for &key in finals.values() {
+            final_keys[usize::from(key)] = true;
+        }
         let mut result = ShuangpinScheme {
             scheme_id: scheme.scheme_id,
             display_name: scheme.display_name,
             zero_initial_key,
+            final_keys,
             syllable_to_pair: Vec::with_capacity(syllables().len()),
             pair_to_syllables: std::array::from_fn(|_| Vec::new()),
             initial_to_syllables: std::array::from_fn(|_| Vec::new()),

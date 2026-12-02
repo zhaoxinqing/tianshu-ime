@@ -8,7 +8,8 @@ import org.zacard.migalaime.spi.KeyboardFrameTransformer
 import org.zacard.migalaime.spi.KeyboardPanelProvider
 import org.zacard.migalaime.spi.KeyboardPanelView
 import org.zacard.migalaime.spi.KeyboardUiState
-import org.zacard.migalaime.spi.Panels
+import org.zacard.migalaime.ui.KEYBOARD_BODY_DP
+import org.zacard.migalaime.ui.KEYBOARD_HEADER_DP
 import org.zacard.migalaime.ui.keyboardTheme
 import kotlin.math.roundToInt
 
@@ -46,15 +47,21 @@ internal class KeyboardHost(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val chrome = if (panelId == Panels.Chinese) 70 else 0
-        val body = (236 * heightPercent / 100f).coerceAtMost(resources.configuration.screenHeightDp.coerceAtLeast(240) * .52f)
-        val height = resolveSize(((chrome + body) * density).roundToInt(), heightMeasureSpec)
+        // P0-4: Constant header + body height across idle/composing/voice/panels so keys NEVER jump.
+        val body = (KEYBOARD_BODY_DP * heightPercent / 100f)
+            .coerceAtMost(resources.configuration.screenHeightDp.coerceAtLeast(240) * .52f)
+        val height = resolveSize(((KEYBOARD_HEADER_DP + body) * density).roundToInt(), heightMeasureSpec)
         setMeasuredDimension(width, height)
         val available = KeyboardFrame(0f, 0f, width.toFloat(), height.toFloat())
         val transformed = transformer.transform(available, available)
         val left = transformed.left.coerceIn(0f, available.right)
         val top = transformed.top.coerceIn(0f, available.bottom)
-        frame = KeyboardFrame(left, top, transformed.right.coerceIn(left, available.right), transformed.bottom.coerceIn(top, available.bottom))
+        frame = KeyboardFrame(
+            left,
+            top,
+            transformed.right.coerceIn(left, available.right),
+            transformed.bottom.coerceIn(top, available.bottom),
+        )
         view?.measure(
             MeasureSpec.makeMeasureSpec((frame.right - frame.left).roundToInt(), MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec((frame.bottom - frame.top).roundToInt(), MeasureSpec.EXACTLY),

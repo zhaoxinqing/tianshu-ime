@@ -148,7 +148,7 @@ class VoiceSession(
                         run.overflow()
                         break
                     }
-                    if (++frames % 2 == 0) run.level((0 until count).maxOf { abs(buffer[it].toInt()) })
+                    if (frames++ % 2 == 0) run.level((0 until count).maxOf { abs(buffer[it].toInt()) })
                     captured += count
                     val limit = if (run.mode == AsrMode.PushToTalk) MAX_UTTERANCE_SECONDS else 10 * 60
                     if (captured >= limit * VOICE_RATE) run.finish()
@@ -215,6 +215,14 @@ class VoiceSession(
         engine = null
         loaded = null
         old?.close()
+    }
+
+    @Synchronized fun trimMemory() {
+        if (closed || current != null) return
+        val token = generation
+        idle?.cancel(false)
+        idle = null
+        inference.execute { if (generation == token) unload() }
     }
 
     @Synchronized override fun close() {

@@ -1,13 +1,14 @@
 mod decoder;
 pub mod dictionary;
+mod full_pinyin;
 mod scheme;
 mod session;
 mod user_dict;
 
 pub use scheme::{digit, syllables, DigitPair, ShuangpinScheme, ShuangpinSchemeLoader, SyllableId};
 pub use session::{
-    Candidate, CandidateFilter, CandidateKind, EngineInterceptor, InputSession, KeyAction,
-    MigalaEngine, PinyinCandidate, Position, SessionSnapshot,
+    Candidate, CandidateFilter, CandidateKind, ContextualReranker, EngineInterceptor, InputMode,
+    InputSession, KeyAction, MigalaEngine, PinyinCandidate, Position, SessionSnapshot,
 };
 pub use user_dict::{UserDict, UserWord};
 

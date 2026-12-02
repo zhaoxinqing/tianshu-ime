@@ -2,15 +2,16 @@ package org.zacard.migalaime.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -24,6 +25,8 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.zacard.migalaime.spi.ChineseInputMode
+import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
@@ -32,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var enabledStatus: TextView
     private lateinit var selectedStatus: TextView
     private lateinit var chooseInputMethod: Button
+    private lateinit var modeButton: Button
     private lateinit var localAssetStatus: TextView
     private val localAssetButtons = mutableListOf<Button>()
     private val localAssets by lazy { LocalAssetOperations.get(this) }
@@ -40,6 +44,7 @@ class MainActivity : Activity() {
     private val modelOperations by lazy { VoiceModelOperations.get(applicationContext) }
     private val modelObserver: () -> Unit = ::refreshVoiceModel
     private val component by lazy { ComponentName(this, MigalaInputMethodService::class.java) }
+    private var launchedPicker = false
     private val settingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = refreshStatus()
     }
@@ -69,10 +74,26 @@ class MainActivity : Activity() {
         }
         content.addView(chooseInputMethod)
         content.addView(section("3. 输入法测试沙盒"))
-        content.addView(text("用这三个输入框检查九宫格、数字和密码键盘。默认方案可输入 8146，点选“中国”。", 15f))
+        content.addView(text("支持九宫格米旮旯3双拼（8146→中国）、九宫格全拼（94664486→中国）与 26 键全拼（zhongguo→中国）。", 15f))
         content.addView(field("普通文本", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))
         content.addView(field("数字", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, EditorInfo.IME_ACTION_NEXT))
         content.addView(field("密码", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, EditorInfo.IME_ACTION_DONE))
+
+        content.addView(section("中文输入方式"))
+        modeButton = Button(this).apply {
+            text = currentModeLabel()
+            setOnClickListener {
+                val modes = ChineseInputMode.entries
+                val current = keyboardPreferences.settings().chineseMode.ordinal
+                AlertDialog.Builder(this@MainActivity).setTitle("选择中文输入方式")
+                    .setSingleChoiceItems(modes.map { it.displayName }.toTypedArray(), current) { dialog, choice ->
+                        keyboardPreferences.setChineseMode(modes[choice])
+                        text = currentModeLabel()
+                        dialog.dismiss()
+                    }.setNegativeButton("取消", null).show()
+            }
+        }
+        content.addView(modeButton)
 
         content.addView(section("键盘设置"))
         val settings = keyboardPreferences.settings()
@@ -111,11 +132,18 @@ class MainActivity : Activity() {
         content.addView(Button(this).apply {
             text = "导入本地语音模型 ZIP"
             setOnClickListener {
-                if (!modelOperations.busy) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                if (modelOperations.busy) return@setOnClickListener
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                     putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                }, 2)
+                }
+                try {
+                    startActivityForResult(intent, 2)
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this@MainActivity, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
+                }
             }
         })
         content.addView(Button(this).apply {
@@ -124,7 +152,7 @@ class MainActivity : Activity() {
         })
         refreshVoiceModel()
         content.addView(section("隐私"))
-        content.addView(text("米旮旯没有联网权限。键位和学习记录保存在本机，备份由你选择保存位置。只有主动使用离线语音时才申请麦克风权限，密码及禁个性化输入框停用语音和学习。", 15f))
+        content.addView(text("米旮旯没有联网权限。键位和学习记录保存在本机，备份由你选择保存位置。只有主动使用离线语音时才申请麦克风权限，密码框停用中文与语音，禁个性化输入框可正常输入中文且不写入学习记录。", 15f))
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             addView(content)
@@ -137,6 +165,8 @@ class MainActivity : Activity() {
             }
         })
     }
+
+    private fun currentModeLabel() = "当前模式 · ${keyboardPreferences.settings().chineseMode.displayName}"
 
     override fun onStart() {
         super.onStart()
@@ -152,6 +182,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // P1-5: Recover if a previous SAF picker exited abnormally without delivering onActivityResult.
+        if (!launchedPicker) localAssets.clearStalePicker()
+        launchedPicker = false
+        modeButton.text = currentModeLabel()
         refreshStatus()
     }
 
@@ -165,6 +199,7 @@ class MainActivity : Activity() {
     @Deprecated("Uses the platform SAF activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        launchedPicker = false
         val uri = if (resultCode == RESULT_OK) data?.data else null
         if (requestCode == 2) uri?.let(::importVoiceModel)
         else LocalAssetOperations.Action.entries.find { it.request == requestCode }?.let {
@@ -187,8 +222,10 @@ class MainActivity : Activity() {
             action.filename?.let { putExtra(Intent.EXTRA_TITLE, it) }
         }
         try {
+            launchedPicker = true
             startActivityForResult(intent, action.request)
-        } catch (_: android.content.ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
+            launchedPicker = false
             localAssets.completePicker(action, null)
             Toast.makeText(this, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
         }
@@ -210,8 +247,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshVoiceModel() {
-        val active = modelOperations.models.active()?.let { "当前模型 · ${it.family} · ${it.id.take(8)}" }
-            ?: "尚未导入语音模型"
+        val active = modelOperations.models.active()?.let {
+            "当前模型 · ${it.family} · ${it.id.take(8)} (${directorySizeMb(it.directory)} MB)"
+        } ?: "尚未导入语音模型"
         voiceModelStatus.text = when {
             modelOperations.busy -> "正在处理语音模型"
             else -> listOfNotNull(active, modelOperations.outcome?.message).joinToString("\n")
@@ -224,8 +262,13 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.voice_model_required, Toast.LENGTH_SHORT).show()
             return
         }
+        val activeId = modelOperations.models.active()?.id
+        val labels = models.map { model ->
+            val tag = if (model.id == activeId) " [当前]" else ""
+            "${model.family} · ${model.id.take(8)} (${directorySizeMb(model.directory)} MB)$tag"
+        }.toTypedArray()
         AlertDialog.Builder(this).setTitle("选择模型")
-            .setItems(models.map { "${it.family} · ${it.id.take(8)}" }.toTypedArray()) { _, index ->
+            .setItems(labels) { _, index ->
                 val model = models[index]
                 AlertDialog.Builder(this).setTitle(model.family)
                     .setPositiveButton("启用") { _, _ ->
@@ -237,6 +280,9 @@ class MainActivity : Activity() {
                     .setNegativeButton("取消", null).show()
             }.setNegativeButton("取消", null).show()
     }
+
+    private fun directorySizeMb(dir: File): Long =
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } / (1024 * 1024)
 
     private fun refreshStatus() {
         val enabled = inputMethods.enabledInputMethodList.any { ComponentName.unflattenFromString(it.id) == component }

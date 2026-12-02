@@ -1,9 +1,22 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    decoder::decode, dictionary::StaticDictionary, digit, invalid, user_dict::pinyin_text,
+    decoder::{decode, UserCache},
+    dictionary::StaticDictionary,
+    digit,
+    full_pinyin::t9_code_of,
+    invalid,
+    user_dict::pinyin_text,
     DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, MAX_SYLLABLES,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum InputMode {
+    #[default]
+    T9Shuangpin,
+    T9Quanpin,
+    QwertyQuanpin,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Position {
@@ -66,9 +79,11 @@ pub struct PinyinCandidate {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionSnapshot<'a> {
+    pub mode: InputMode,
     pub position: Position,
     pub preedit: String,
     pub digits: &'a [u8],
+    pub syllable_count: usize,
     pub boundaries: &'a [usize],
     pub locks: Vec<(usize, &'static str)>,
     pub candidates: &'a [Candidate],
@@ -94,27 +109,63 @@ pub trait EngineInterceptor: Send + Sync {
     fn intercept(&self, raw_input: &str, session: &InputSession) -> Option<Vec<Candidate>>;
 }
 
+/// Optional contextual / on-device neural LM reranking hook invoked on the top candidates.
+pub trait ContextualReranker: Send + Sync {
+    fn rerank(&self, committed_context: &str, top_candidates: &mut [Candidate]);
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct CommittedSegment {
     pub text: String,
     pub syllables: Vec<SyllableId>,
     pub last_static_id: Option<u32>,
+    pub consumed_units: usize,
 }
 
 #[derive(Default, Clone)]
 pub struct InputSession {
+    pub(crate) mode: InputMode,
     pub(crate) digits: Vec<u8>,
+    pub(crate) letters: String,
     pub(crate) locks: Vec<(usize, SyllableId)>,
+    pub(crate) span_locks: Vec<(usize, usize, SyllableId)>,
     pub(crate) boundaries: Vec<usize>,
     pub(crate) committed_segments: Vec<CommittedSegment>,
 }
 
 impl InputSession {
+    pub fn mode(&self) -> InputMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: InputMode) {
+        if self.mode != mode {
+            self.clear();
+            self.mode = mode;
+        }
+    }
+
     pub fn position(&self) -> Position {
-        match self.digits.len() {
-            0 => Position::Idle,
-            len if len % 2 == 1 => Position::OddPos,
-            _ => Position::EvenPos,
+        match self.mode {
+            InputMode::T9Shuangpin => match self.digits.len() {
+                0 => Position::Idle,
+                len if len % 2 == 1 => Position::OddPos,
+                _ => Position::EvenPos,
+            },
+            InputMode::T9Quanpin => {
+                if self.digits.is_empty() {
+                    Position::Idle
+                } else {
+                    Position::EvenPos
+                }
+            }
+            InputMode::QwertyQuanpin => {
+                if self.letters.is_empty() {
+                    Position::Idle
+                } else {
+                    Position::EvenPos
+                }
+            }
         }
     }
 
@@ -122,56 +173,196 @@ impl InputSession {
         &self.digits
     }
 
-    fn push(&mut self, key: u8) -> KeyAction {
-        let committed: usize = self
-            .committed_segments
+    pub fn letters(&self) -> &str {
+        &self.letters
+    }
+
+    pub(crate) fn total_units(&self) -> usize {
+        match self.mode {
+            InputMode::T9Shuangpin | InputMode::T9Quanpin => self.digits.len(),
+            InputMode::QwertyQuanpin => self.letters.len(),
+        }
+    }
+
+    pub(crate) fn syllable_count(&self, top_candidate: Option<&Candidate>) -> usize {
+        match self.mode {
+            InputMode::T9Shuangpin => self.digits.len().div_ceil(2),
+            InputMode::T9Quanpin | InputMode::QwertyQuanpin => {
+                if self.total_units() == 0 {
+                    0
+                } else {
+                    top_candidate.map_or(1, |c| c.consumed_syllables.max(1))
+                }
+            }
+        }
+    }
+
+    fn committed_syllables(&self) -> usize {
+        self.committed_segments
             .iter()
             .map(|s| s.syllables.len())
-            .sum();
-        if self.digits.len() + committed * 2 >= MAX_SYLLABLES * 2 {
+            .sum()
+    }
+
+    fn push_shuangpin_digit(&mut self, key: u8) -> KeyAction {
+        if self.digits.len() + self.committed_syllables() * 2 >= MAX_SYLLABLES * 2 {
             return KeyAction::NoOp;
         }
         self.digits.push(key);
         KeyAction::Input
     }
 
+    fn push_quanpin_digit(&mut self, key: u8) -> KeyAction {
+        let max_digits = MAX_SYLLABLES.saturating_sub(self.committed_syllables()) * 6;
+        if self.digits.len() >= max_digits {
+            return KeyAction::NoOp;
+        }
+        self.digits.push(key);
+        KeyAction::Input
+    }
+
+    fn push_letter(&mut self, letter: char) -> KeyAction {
+        let max_letters = MAX_SYLLABLES.saturating_sub(self.committed_syllables()) * 6;
+        if self.letters.len() >= max_letters {
+            return KeyAction::NoOp;
+        }
+        self.letters.push(letter);
+        KeyAction::Input
+    }
+
     pub fn input_key(&mut self, key: char) -> KeyAction {
-        match (self.position(), digit(key)) {
-            (Position::Idle, Some(0)) => KeyAction::Space,
-            (Position::Idle, Some(1)) => KeyAction::DirectPunctuation,
-            (Position::EvenPos, Some(0)) => KeyAction::Commit,
-            (Position::EvenPos, Some(1)) => {
-                let boundary = self.digits.len() / 2;
-                if self.boundaries.last() != Some(&boundary) {
-                    self.boundaries.push(boundary);
+        self.input_key_for_scheme(key, false)
+    }
+
+    pub(crate) fn input_key_for_scheme(&mut self, key: char, allow_zero_final: bool) -> KeyAction {
+        match self.mode {
+            InputMode::T9Shuangpin => match (self.position(), digit(key)) {
+                (Position::Idle, Some(0)) => KeyAction::Space,
+                (Position::Idle, Some(1)) => KeyAction::DirectPunctuation,
+                (Position::EvenPos, Some(0)) => KeyAction::Commit,
+                (Position::OddPos, Some(0)) => {
+                    if allow_zero_final {
+                        self.push_shuangpin_digit(0)
+                    } else {
+                        KeyAction::Commit
+                    }
                 }
-                KeyAction::LockDelimiter
-            }
-            (Position::OddPos, Some(key)) | (_, Some(key @ 2..=9)) => self.push(key),
-            _ => KeyAction::NoOp,
+                (Position::EvenPos, Some(1)) => {
+                    let boundary = self.digits.len() / 2;
+                    if self.boundaries.last() != Some(&boundary) {
+                        self.boundaries.push(boundary);
+                    }
+                    KeyAction::LockDelimiter
+                }
+                (Position::OddPos, Some(key @ 1..=9)) | (_, Some(key @ 2..=9)) => {
+                    self.push_shuangpin_digit(key)
+                }
+                _ => KeyAction::NoOp,
+            },
+            InputMode::T9Quanpin => match (self.digits.is_empty(), digit(key)) {
+                (true, Some(0)) => KeyAction::Space,
+                (true, Some(1)) => KeyAction::DirectPunctuation,
+                (false, Some(0)) => KeyAction::Commit,
+                (false, Some(1)) => {
+                    let boundary = self.digits.len();
+                    if self.boundaries.last() != Some(&boundary) {
+                        self.boundaries.push(boundary);
+                    }
+                    KeyAction::LockDelimiter
+                }
+                (_, Some(key @ 2..=9)) => self.push_quanpin_digit(key),
+                _ => KeyAction::NoOp,
+            },
+            InputMode::QwertyQuanpin => match key {
+                ' ' if self.letters.is_empty() => KeyAction::Space,
+                ' ' => KeyAction::Commit,
+                '\'' => {
+                    if self.letters.is_empty() {
+                        KeyAction::NoOp
+                    } else {
+                        let boundary = self.letters.len();
+                        if self.boundaries.last() != Some(&boundary) {
+                            self.boundaries.push(boundary);
+                        }
+                        KeyAction::LockDelimiter
+                    }
+                }
+                ch if ch.is_ascii_alphabetic() => self.push_letter(ch.to_ascii_lowercase()),
+                _ => KeyAction::NoOp,
+            },
         }
     }
 
     pub fn backspace(&mut self) {
-        let slots = self.digits.len() / 2;
-        if self.position() == Position::EvenPos {
-            if self.boundaries.last() == Some(&slots) {
-                self.boundaries.pop();
-                return;
+        match self.mode {
+            InputMode::T9Shuangpin => {
+                let slots = self.digits.len() / 2;
+                if self.position() == Position::EvenPos {
+                    if self.boundaries.last() == Some(&slots) {
+                        self.boundaries.pop();
+                        return;
+                    }
+                    if self
+                        .locks
+                        .last()
+                        .is_some_and(|(slot, _)| *slot + 1 == slots)
+                    {
+                        self.locks.pop();
+                        return;
+                    }
+                }
+                self.digits.pop();
+                self.locks.retain(|(slot, _)| *slot < self.digits.len() / 2);
+                if self.digits.is_empty() {
+                    self.committed_segments.clear();
+                }
             }
-            if self
-                .locks
-                .last()
-                .is_some_and(|(slot, _)| *slot + 1 == slots)
-            {
-                self.locks.pop();
-                return;
+            InputMode::T9Quanpin => {
+                let len = self.digits.len();
+                if self.boundaries.last() == Some(&len) && len > 0 {
+                    self.boundaries.pop();
+                    return;
+                }
+                if self
+                    .span_locks
+                    .last()
+                    .is_some_and(|&(_, end, _)| end == len)
+                    && len > 0
+                {
+                    self.span_locks.pop();
+                    return;
+                }
+                self.digits.pop();
+                let new_len = self.digits.len();
+                self.boundaries.retain(|&b| b > 0 && b <= new_len);
+                self.span_locks.retain(|&(_, end, _)| end <= new_len);
+                if self.digits.is_empty() {
+                    self.committed_segments.clear();
+                }
             }
-        }
-        self.digits.pop();
-        self.locks.retain(|(slot, _)| *slot < self.digits.len() / 2);
-        if self.digits.is_empty() {
-            self.committed_segments.clear();
+            InputMode::QwertyQuanpin => {
+                let len = self.letters.len();
+                if self.boundaries.last() == Some(&len) && len > 0 {
+                    self.boundaries.pop();
+                    return;
+                }
+                if self
+                    .span_locks
+                    .last()
+                    .is_some_and(|&(_, end, _)| end == len)
+                    && len > 0
+                {
+                    self.span_locks.pop();
+                    return;
+                }
+                self.letters.pop();
+                let new_len = self.letters.len();
+                self.boundaries.retain(|&b| b > 0 && b <= new_len);
+                self.span_locks.retain(|&(_, end, _)| end <= new_len);
+                if self.letters.is_empty() {
+                    self.committed_segments.clear();
+                }
+            }
         }
     }
 
@@ -181,17 +372,54 @@ impl InputSession {
         slot: usize,
         syllable: SyllableId,
     ) -> Result<()> {
-        let pair = self
-            .pair(slot)
-            .ok_or_else(|| invalid("no complete syllable at this slot"))?;
-        if !scheme.decode(pair).contains(&syllable) {
-            return Err(invalid("syllable does not match slot code"));
+        match self.mode {
+            InputMode::T9Shuangpin => {
+                let pair = self
+                    .pair(slot)
+                    .ok_or_else(|| invalid("no complete syllable at this slot"))?;
+                if !scheme.decode(pair).contains(&syllable) {
+                    return Err(invalid("syllable does not match slot code"));
+                }
+                match self.locks.binary_search_by_key(&slot, |(index, _)| *index) {
+                    Ok(index) => self.locks[index].1 = syllable,
+                    Err(index) => self.locks.insert(index, (slot, syllable)),
+                }
+                Ok(())
+            }
+            InputMode::T9Quanpin => {
+                let code = t9_code_of(syllable);
+                let end = slot
+                    .checked_add(code.len())
+                    .filter(|&end| end <= self.digits.len())
+                    .ok_or_else(|| invalid("syllable exceeds T9 digit buffer"))?;
+                if self.digits[slot..end] != *code {
+                    return Err(invalid("syllable does not match T9 digits at slot"));
+                }
+                if self.boundaries.iter().any(|&b| b > slot && b < end) {
+                    return Err(invalid("syllable crosses explicit delimiter"));
+                }
+                self.span_locks.retain(|&(start, _, _)| start < slot);
+                self.span_locks.push((slot, end, syllable));
+                Ok(())
+            }
+            InputMode::QwertyQuanpin => {
+                let spelling = syllable.spelling();
+                let char_len = spelling.chars().count();
+                let end = slot
+                    .checked_add(char_len)
+                    .filter(|&end| end <= self.letters.len())
+                    .ok_or_else(|| invalid("syllable exceeds letter buffer"))?;
+                if SyllableId::parse(&self.letters[slot..end]) != Some(syllable) {
+                    return Err(invalid("syllable does not match letters at slot"));
+                }
+                if self.boundaries.iter().any(|&b| b > slot && b < end) {
+                    return Err(invalid("syllable crosses explicit delimiter"));
+                }
+                self.span_locks.retain(|&(start, _, _)| start < slot);
+                self.span_locks.push((slot, end, syllable));
+                Ok(())
+            }
         }
-        match self.locks.binary_search_by_key(&slot, |(index, _)| *index) {
-            Ok(index) => self.locks[index].1 = syllable,
-            Err(index) => self.locks.insert(index, (slot, syllable)),
-        }
-        Ok(())
     }
 
     pub(crate) fn pair(&self, slot: usize) -> Option<DigitPair> {
@@ -202,44 +430,126 @@ impl InputSession {
         DigitPair::new(a, b)
     }
 
-    fn consume(&mut self, count: usize) {
-        self.digits.drain(..(count * 2).min(self.digits.len()));
-        self.locks
-            .retain_mut(|(slot, _)| match slot.checked_sub(count) {
-                Some(index) => {
-                    *slot = index;
-                    true
-                }
-                None => false,
-            });
-        self.boundaries
-            .retain_mut(|slot| match slot.checked_sub(count) {
-                Some(index) if index > 0 => {
-                    *slot = index;
-                    true
-                }
-                _ => false,
-            });
+    fn consume_units(&mut self, units: usize, syllables: usize) {
+        match self.mode {
+            InputMode::T9Shuangpin => {
+                self.digits.drain(..units.min(self.digits.len()));
+                self.locks
+                    .retain_mut(|(slot, _)| match slot.checked_sub(syllables) {
+                        Some(index) => {
+                            *slot = index;
+                            true
+                        }
+                        None => false,
+                    });
+                self.boundaries
+                    .retain_mut(|slot| match slot.checked_sub(syllables) {
+                        Some(index) if index > 0 => {
+                            *slot = index;
+                            true
+                        }
+                        _ => false,
+                    });
+            }
+            InputMode::T9Quanpin => {
+                let cut = units.min(self.digits.len());
+                self.digits.drain(..cut);
+                self.boundaries.retain_mut(|b| match b.checked_sub(cut) {
+                    Some(pos) if pos > 0 => {
+                        *b = pos;
+                        true
+                    }
+                    _ => false,
+                });
+                self.span_locks.retain_mut(|(start, end, _)| {
+                    match (start.checked_sub(cut), end.checked_sub(cut)) {
+                        (Some(s), Some(e)) => {
+                            *start = s;
+                            *end = e;
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+            }
+            InputMode::QwertyQuanpin => {
+                let cut = units.min(self.letters.len());
+                self.letters.drain(..cut);
+                self.boundaries.retain_mut(|b| match b.checked_sub(cut) {
+                    Some(pos) if pos > 0 => {
+                        *b = pos;
+                        true
+                    }
+                    _ => false,
+                });
+                self.span_locks.retain_mut(|(start, end, _)| {
+                    match (start.checked_sub(cut), end.checked_sub(cut)) {
+                        (Some(s), Some(e)) => {
+                            *start = s;
+                            *end = e;
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+            }
+        }
     }
 
     fn clear(&mut self) {
-        *self = Self::default();
+        let mode = self.mode;
+        *self = Self {
+            mode,
+            ..Self::default()
+        };
     }
 
     fn preedit(&self) -> String {
-        let mut text = String::new();
-        for (slot, pair) in self.digits.chunks(2).enumerate() {
-            if self.boundaries.contains(&slot) {
-                text.push('\'');
+        match self.mode {
+            InputMode::T9Shuangpin => {
+                let mut text = String::new();
+                for (slot, pair) in self.digits.chunks(2).enumerate() {
+                    if self.boundaries.contains(&slot) {
+                        text.push('\'');
+                    }
+                    for &digit in pair {
+                        text.push(char::from(b'0' + digit));
+                    }
+                }
+                if self.boundaries.last() == Some(&self.digits.len().div_ceil(2))
+                    && !self.digits.is_empty()
+                {
+                    text.push('\'');
+                }
+                text
             }
-            for &digit in pair {
-                text.push(char::from(b'0' + digit));
+            InputMode::T9Quanpin => {
+                let mut text = String::new();
+                for (index, &digit) in self.digits.iter().enumerate() {
+                    if index > 0 && self.boundaries.contains(&index) {
+                        text.push('\'');
+                    }
+                    text.push(char::from(b'0' + digit));
+                }
+                if self.boundaries.last() == Some(&self.digits.len()) && !self.digits.is_empty() {
+                    text.push('\'');
+                }
+                text
+            }
+            InputMode::QwertyQuanpin => {
+                let mut text = String::new();
+                for (index, ch) in self.letters.chars().enumerate() {
+                    if index > 0 && self.boundaries.contains(&index) {
+                        text.push('\'');
+                    }
+                    text.push(ch);
+                }
+                if self.boundaries.last() == Some(&self.letters.len()) && !self.letters.is_empty() {
+                    text.push('\'');
+                }
+                text
             }
         }
-        if self.boundaries.last() == Some(&self.digits.len().div_ceil(2)) {
-            text.push('\'');
-        }
-        text
     }
 }
 
@@ -248,12 +558,16 @@ struct CompositionCheckpoint {
     candidates: Vec<Candidate>,
     pinyin: Vec<PinyinCandidate>,
     extension_input: Option<String>,
+    last_committed_static_id: Option<u32>,
+    recent_context: String,
 }
 
 pub struct MigalaEngine {
     scheme: ShuangpinScheme,
     dictionary: StaticDictionary,
     user: UserDict,
+    user_cache: UserCache,
+    user_cache_version: u64,
     session: InputSession,
     action: KeyAction,
     committed: Option<String>,
@@ -263,9 +577,12 @@ pub struct MigalaEngine {
     pinyin: Vec<PinyinCandidate>,
     interceptors: Vec<Box<dyn EngineInterceptor>>,
     filters: Vec<Box<dyn CandidateFilter>>,
+    reranker: Option<Box<dyn ContextualReranker>>,
     extension_input: Option<String>,
     checkpoint: Option<CompositionCheckpoint>,
     punctuation: Option<char>,
+    last_committed_static_id: Option<u32>,
+    recent_context: String,
 }
 
 impl MigalaEngine {
@@ -274,6 +591,8 @@ impl MigalaEngine {
             scheme,
             dictionary,
             user,
+            user_cache: UserCache::new(),
+            user_cache_version: 0,
             session: InputSession::default(),
             action: KeyAction::NoOp,
             committed: None,
@@ -283,41 +602,127 @@ impl MigalaEngine {
             pinyin: Vec::new(),
             interceptors: Vec::new(),
             filters: Vec::new(),
+            reranker: None,
             extension_input: None,
             checkpoint: None,
             punctuation: None,
+            last_committed_static_id: None,
+            recent_context: String::new(),
+        }
+    }
+
+    pub fn mode(&self) -> InputMode {
+        self.session.mode()
+    }
+
+    pub fn set_mode(&mut self, mode: InputMode) {
+        if self.session.mode() != mode {
+            self.checkpoint = None;
+            self.clear_composition();
+            self.session.set_mode(mode);
         }
     }
 
     pub fn add_interceptor(&mut self, interceptor: Box<dyn EngineInterceptor>) {
         self.interceptors.push(interceptor);
     }
+
     pub fn add_filter(&mut self, filter: Box<dyn CandidateFilter>) {
         self.filters.push(filter);
         self.filters.sort_by_key(|f| f.priority());
     }
+
+    pub fn set_reranker(&mut self, reranker: Option<Box<dyn ContextualReranker>>) {
+        self.reranker = reranker;
+    }
+
     pub fn set_commit_punctuation(&mut self, punctuation: Option<char>) {
         self.punctuation = punctuation;
     }
+
+    pub fn set_context(&mut self, committed_text: &str) {
+        self.recent_context.clear();
+        let trimmed: String = committed_text
+            .chars()
+            .rev()
+            .take(64)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if trimmed.is_empty() {
+            self.last_committed_static_id = None;
+        } else {
+            self.recent_context = trimmed;
+        }
+    }
+
+    pub fn clear_context(&mut self) {
+        self.recent_context.clear();
+        self.last_committed_static_id = None;
+    }
+
     pub fn user_dict(&self) -> &UserDict {
         &self.user
     }
 
+    fn ensure_user_cache(&mut self) -> Result<()> {
+        let version = self.user.version();
+        if self.user_cache_version != version {
+            self.user_cache = self.user.load_grouped()?;
+            self.user_cache_version = version;
+        }
+        Ok(())
+    }
+
+    fn committed_context(&self) -> String {
+        if self.session.committed_segments.is_empty() {
+            return self.recent_context.clone();
+        }
+        let mut ctx = self.recent_context.clone();
+        for seg in &self.session.committed_segments {
+            ctx.push_str(&seg.text);
+        }
+        ctx
+    }
+
+    fn append_recent_context(&mut self, text: &str) {
+        self.recent_context.push_str(text);
+        let char_count = self.recent_context.chars().count();
+        if char_count > 64 {
+            let skip = char_count - 64;
+            if let Some((byte_idx, _)) = self.recent_context.char_indices().nth(skip) {
+                self.recent_context.drain(..byte_idx);
+            }
+        }
+    }
+
     pub fn snapshot(&self) -> SessionSnapshot<'_> {
+        let locks: Vec<(usize, &'static str)> = match self.session.mode {
+            InputMode::T9Shuangpin => self
+                .session
+                .locks
+                .iter()
+                .map(|&(slot, id)| (slot, id.spelling()))
+                .collect(),
+            InputMode::T9Quanpin | InputMode::QwertyQuanpin => self
+                .session
+                .span_locks
+                .iter()
+                .map(|&(start, _, id)| (start, id.spelling()))
+                .collect(),
+        };
         SessionSnapshot {
+            mode: self.session.mode,
             position: self.session.position(),
             preedit: self
                 .extension_input
                 .clone()
                 .unwrap_or_else(|| self.session.preedit()),
             digits: &self.session.digits,
+            syllable_count: self.session.syllable_count(self.candidates.first()),
             boundaries: &self.session.boundaries,
-            locks: self
-                .session
-                .locks
-                .iter()
-                .map(|&(slot, id)| (slot, id.spelling()))
-                .collect(),
+            locks,
             candidates: &self.candidates,
             pinyin_candidates: &self.pinyin,
             action: self.action,
@@ -336,6 +741,14 @@ impl MigalaEngine {
         self.input_key_with_learning(key, false)
     }
 
+    /// Accept a QWERTY full-pinyin letter (`a..z` or `'`), switching mode to `QwertyQuanpin` if needed.
+    pub fn input_pinyin_letter(&mut self, letter: char) -> Result<KeyAction> {
+        if self.session.mode != InputMode::QwertyQuanpin {
+            self.set_mode(InputMode::QwertyQuanpin);
+        }
+        self.input_key_with_learning(letter, false)
+    }
+
     /// Keep one rollback point for a deferred editor operation.
     pub fn checkpoint_composition(&mut self) -> Result<()> {
         if self.checkpoint.is_some() {
@@ -346,6 +759,8 @@ impl MigalaEngine {
             candidates: self.candidates.clone(),
             pinyin: self.pinyin.clone(),
             extension_input: self.extension_input.clone(),
+            last_committed_static_id: self.last_committed_static_id,
+            recent_context: self.recent_context.clone(),
         });
         Ok(())
     }
@@ -361,6 +776,8 @@ impl MigalaEngine {
             self.candidates = checkpoint.candidates;
             self.pinyin = checkpoint.pinyin;
             self.extension_input = checkpoint.extension_input;
+            self.last_committed_static_id = checkpoint.last_committed_static_id;
+            self.recent_context = checkpoint.recent_context;
             self.reset_event();
         }
         Ok(())
@@ -368,7 +785,11 @@ impl MigalaEngine {
 
     fn input_key_with_learning(&mut self, key: char, learn: bool) -> Result<KeyAction> {
         self.reset_event();
-        if self.extension_input.is_some() || digit(key).is_none() {
+        let handled_natively = match self.session.mode {
+            InputMode::T9Shuangpin | InputMode::T9Quanpin => digit(key).is_some(),
+            InputMode::QwertyQuanpin => key.is_ascii_alphabetic() || matches!(key, '\'' | ' '),
+        };
+        if self.extension_input.is_some() || !handled_natively {
             let mut raw = self
                 .extension_input
                 .clone()
@@ -383,7 +804,10 @@ impl MigalaEngine {
             }
             return Ok(self.action);
         }
-        if key == '1' && self.session.position() == Position::EvenPos {
+        if self.session.mode == InputMode::T9Shuangpin
+            && key == '1'
+            && self.session.position() == Position::EvenPos
+        {
             if let Some(punctuation) = self.punctuation {
                 if let Some(index) = self.full_candidate() {
                     self.select(index, learn)?;
@@ -394,7 +818,8 @@ impl MigalaEngine {
                 }
             }
         }
-        self.action = self.session.input_key(key);
+        let allow_zero_final = self.scheme.has_finals(0);
+        self.action = self.session.input_key_for_scheme(key, allow_zero_final);
         match self.action {
             KeyAction::Commit => {
                 if let Some(index) = self.full_candidate() {
@@ -411,10 +836,14 @@ impl MigalaEngine {
     }
 
     fn full_candidate(&self) -> Option<usize> {
-        let size = self.session.digits.len().div_ceil(2);
+        let total = self.session.total_units();
+        if total == 0 {
+            return None;
+        }
         self.candidates
             .iter()
-            .position(|c| c.segment.syllables.len() == size)
+            .position(|c| c.segment.consumed_units == total)
+            .or_else(|| (!self.candidates.is_empty()).then_some(0))
     }
 
     fn intercept(&mut self, raw: &str) -> bool {
@@ -425,7 +854,7 @@ impl MigalaEngine {
         {
             self.candidates = candidates;
             self.pinyin.clear();
-            self.filter();
+            self.filter_and_rerank();
             true
         } else {
             false
@@ -489,15 +918,17 @@ impl MigalaEngine {
             self.action = KeyAction::Commit;
             return Ok(());
         }
-        let count = candidate.segment.syllables.len();
-        if count == 0 || count > self.session.digits.len().div_ceil(2) {
-            return Err(invalid("candidate has an invalid syllable span"));
+        let consumed_units = candidate.segment.consumed_units;
+        let syllable_count = candidate.segment.syllables.len();
+        let total = self.session.total_units();
+        if syllable_count == 0 || consumed_units == 0 || consumed_units > total {
+            return Err(invalid("candidate has an invalid span"));
         }
         let segment = CommittedSegment {
             text: candidate.text.clone(),
             ..candidate.segment.clone()
         };
-        if count == self.session.digits.len().div_ceil(2) {
+        if consumed_units == total {
             let segments = self
                 .session
                 .committed_segments
@@ -510,10 +941,12 @@ impl MigalaEngine {
             } else {
                 self.deferred_reading = Some(reading);
             }
+            self.last_committed_static_id = segment.last_static_id;
+            self.append_recent_context(&full);
             self.completed = Some(full);
             self.session.clear();
         } else {
-            self.session.consume(count);
+            self.session.consume_units(consumed_units, syllable_count);
             self.session.committed_segments.push(segment.clone());
         }
         self.committed = Some(segment.text);
@@ -526,11 +959,13 @@ impl MigalaEngine {
         self.user.set_pinned(word, pinyin, value)?;
         self.refresh()
     }
+
     pub fn block(&mut self, word: &str, pinyin: &str, value: bool) -> Result<()> {
         self.reset_event();
         self.user.set_blocked(word, pinyin, value)?;
         self.refresh()
     }
+
     pub fn import_tsv(&mut self, text: &str) -> Result<()> {
         self.reset_event();
         self.user.import_tsv(text)?;
@@ -540,6 +975,7 @@ impl MigalaEngine {
     /// Update candidates after another SQLite connection has committed a user-dictionary edit.
     pub fn refresh_user_dictionary(&mut self) -> Result<()> {
         self.reset_event();
+        self.user.bump_version();
         self.refresh()
     }
 
@@ -550,17 +986,31 @@ impl MigalaEngine {
             }
             self.extension_input = None;
         }
-        (self.candidates, self.pinyin) =
-            decode(&self.session, &self.scheme, &self.dictionary, &self.user)?;
-        self.filter();
+        self.ensure_user_cache()?;
+        (self.candidates, self.pinyin) = decode(
+            &self.session,
+            &self.scheme,
+            &self.dictionary,
+            &self.user_cache,
+            self.last_committed_static_id,
+        )?;
+        self.filter_and_rerank();
         Ok(())
     }
 
-    fn filter(&mut self) {
+    fn filter_and_rerank(&mut self) {
         for filter in &self.filters {
             filter.filter(&mut self.candidates);
         }
+        if let Some(reranker) = &self.reranker {
+            let ctx = self.committed_context();
+            let top = self.candidates.len().min(12);
+            if top > 0 {
+                reranker.rerank(&ctx, &mut self.candidates[..top]);
+            }
+        }
     }
+
     fn reset_event(&mut self) {
         self.action = KeyAction::NoOp;
         self.committed = None;

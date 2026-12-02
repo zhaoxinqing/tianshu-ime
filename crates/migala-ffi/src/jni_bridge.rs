@@ -117,6 +117,49 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_keyDeferredNat
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setModeNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    mode: jint,
+) -> jint {
+    migala_engine_set_mode(id as u64, mode)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setContextNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    context: JString,
+) -> jint {
+    status(guarded(|| {
+        with_engine(id as u64, |engine| {
+            if context.is_null() {
+                engine.clear_context();
+            } else {
+                engine.set_context(&java_text(&mut env, &context)?);
+            }
+            Ok(())
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_pinyinNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    scalar: jint,
+) -> jint {
+    status(with_engine(id as u64, |engine| {
+        let key = char::from_u32(scalar as u32).ok_or_else(|| invalid("invalid Unicode scalar"))?;
+        engine.input_pinyin_letter(key)?;
+        Ok(())
+    }))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_checkpointNative(
     _: JNIEnv,
     _: JObject,

@@ -1,9 +1,11 @@
 package org.zacard.migalaime.app
 
 import android.content.Context
+import android.os.Build
 import org.json.JSONObject
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
+import org.zacard.migalaime.spi.ChineseInputMode
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.PinyinChoice
@@ -24,6 +26,9 @@ internal data class ConfirmedPhrase(val text: String, val reading: String)
 
 internal interface SessionEngine : Closeable {
     val schemeHints: SchemeKeyHints? get() = null
+    fun setMode(mode: ChineseInputMode) = Unit
+    fun setContext(context: String?) = Unit
+    fun pinyin(letter: Char) = Unit
     fun key(digit: Int)
     fun checkpoint()
     fun settle(keep: Boolean)
@@ -42,6 +47,9 @@ internal class NativeSessionEngine(
     private val native: MigalaNative,
     override val schemeHints: SchemeKeyHints? = null,
 ) : SessionEngine {
+    override fun setMode(mode: ChineseInputMode) = native.setMode(mode.nativeCode)
+    override fun setContext(context: String?) = native.setContext(context)
+    override fun pinyin(letter: Char) = native.pinyin(letter)
     override fun key(digit: Int) = native.keyDeferred('0'.code + digit)
     override fun checkpoint() = native.checkpointComposition()
     override fun settle(keep: Boolean) = native.settleComposition(keep)
@@ -58,7 +66,20 @@ internal class NativeSessionEngine(
 
     companion object {
         fun open(context: Context): SessionEngine {
+            val dictionary = ensureExtractedDictionary(context)
+            val scheme = LocalAssetStore(context).scheme()
+            val user = context.filesDir.resolve(LocalAssetStore.UserDictionaryFile)
+            return NativeSessionEngine(MigalaNative.open(dictionary.absolutePath, user.absolutePath, scheme.json), scheme.hints)
+        }
+
+        private fun ensureExtractedDictionary(context: Context): File {
             val dictionary = context.filesDir.resolve("sys_dict.bin")
+            val stampFile = context.filesDir.resolve("sys_dict.bin.stamp")
+            val expectedStamp = dictionaryStamp(context)
+            if (expectedStamp != null && dictionary.isFile && dictionary.length() > 0 &&
+                runCatching { stampFile.readText(Charsets.UTF_8) }.getOrNull() == expectedStamp) {
+                return dictionary
+            }
             val staged = File.createTempFile("dictionary-", ".tmp", context.filesDir)
             try {
                 context.assets.open("sys_dict.bin").use { input ->
@@ -68,13 +89,21 @@ internal class NativeSessionEngine(
                     }
                 }
                 Files.move(staged.toPath(), dictionary.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                if (expectedStamp != null) {
+                    runCatching { stampFile.writeText(expectedStamp, Charsets.UTF_8) }
+                }
             } finally {
                 staged.delete()
             }
-            val scheme = LocalAssetStore(context).scheme()
-            val user = context.filesDir.resolve(LocalAssetStore.UserDictionaryFile)
-            return NativeSessionEngine(MigalaNative.open(dictionary.absolutePath, user.absolutePath, scheme.json), scheme.hints)
+            return dictionary
         }
+
+        private fun dictionaryStamp(context: Context): String? = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            val length = context.assets.openFd("sys_dict.bin").use { it.length }
+            "$version:${info.lastUpdateTime}:$length"
+        }.getOrNull()
 
         internal fun parseSnapshot(json: String): EngineSnapshot {
             val snapshot = JSONObject(json)
@@ -101,6 +130,7 @@ internal class NativeSessionEngine(
                         val item = pinyin.getJSONObject(it)
                         PinyinChoice(item.getInt("slot"), item.getString("spelling"))
                     },
+                    syllableCount = snapshot.optInt("syllable_count", (digits.length() + 1) / 2),
                 ),
                 committed = if (snapshot.isNull("committed_text")) null else snapshot.getString("committed_text"),
                 action = snapshot.getString("action"),

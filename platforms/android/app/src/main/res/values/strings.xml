@@ -11,9 +11,11 @@
     <string name="editor_context_changed">编辑位置或正文已变化，请确认光标后重新输入编码</string>
     <string name="voice_permission_granted">麦克风已授权，返回输入框后再点语音键</string>
     <string name="voice_permission_denied">麦克风未授权，可在系统应用设置中开启</string>
+    <string name="voice_active">正在录音</string>
+    <string name="voice_permission_needed">请授权麦克风后重新点语音键</string>
     <string name="voice_preparing">语音准备中</string>
-    <string name="voice_listening">连续听写 · 点麦克风结束</string>
-    <string name="voice_holding">松开上屏 · 左滑取消</string>
+    <string name="voice_listening">正在录音 · 点麦克风结束</string>
+    <string name="voice_holding">正在录音 · 松开上屏 / 左滑取消</string>
     <string name="voice_processing">正在识别</string>
     <string name="voice_failed">无法录音或识别，请检查麦克风权限与模型</string>
     <string name="voice_overflow">识别速度跟不上录音，本次已停止</string>

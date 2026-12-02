@@ -189,7 +189,7 @@ class EditorLearningIntegrationTest {
         assertFalse(f.state.composition.active)
     }
 
-    @Test fun externalSelectionKeepsTheExactAppRangeAndCommittedText() = Fixture().use { f ->
+    @Test fun externalSelectionRetiresStaleCompositionAndFreshCommitReplacesSelection() = Fixture().use { f ->
         f.start(RecordingInput("ab😀cd", 2))
         f.type("8146")
         f.input.setSelection(1, 5)
@@ -198,11 +198,12 @@ class EditorLearningIntegrationTest {
         assertEquals("ab😀cd", f.input.value)
         assertEquals(1, f.input.start)
         assertEquals(5, f.input.end)
-        assertTrue(f.state.composition.active)
+        assertFalse(f.state.composition.active)
+        // Fresh typing and commit replaces the active selection cleanly (P0-3).
+        f.type("8146")
         f.select("中国")
         f.flush()
-        assertEquals("ab😀cd", f.input.value)
-        assertTrue(f.rows().isEmpty())
+        assertEquals("a中国d", f.input.value)
     }
 
     @Test fun cursorSlideCancelsCandidatesOrRawEncodingAndMovesAcrossCommittedText() {

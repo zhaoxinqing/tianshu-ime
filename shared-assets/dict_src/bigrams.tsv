@@ -1,18 +1,1597 @@
 # Previous word, previous pinyin, next word, next pinyin, relative count
-你好	ni hao	世界	shi jie	85
-你好	ni hao	中国	zhong guo	15
+一一	yi yi	对应	dui ying	43
+一个	yi ge	劲儿	jin er	143
+一举	yi ju	一动	yi dong	190
+一举	yi ju	成名	cheng ming	204
+一如	yi ru	既往	ji wang	209
+一定	yi ding	要	yao	85
+一家	yi jia	老小	lao xiao	56
+一应	yi ying	俱全	ju quan	100
+一成	yi cheng	不变	bu bian	374
+一日	yi ri	三餐	san can	59
+一本	yi ben	正经	zheng jing	224
+一步	yi bu	到位	dao wei	42
+一气	yi qi	之下	zhi xia	56
+一点	yi dian	一滴	yi di	78
+一点	yi dian	一点	yi dian	133
+一片	yi pian	汪洋	wang yang	39
+一生	yi sheng	一世	yi shi	149
+一目	yi mu	了然	liao ran	165
+一线	yi xian	生机	sheng ji	47
+一统	yi tong	天下	tian xia	76
+一般	yi ban	来讲	lai jiang	85
+一般	yi ban	而言	er yan	37
+一般	yi ban	见识	jian shi	128
+一览	yi lan	无余	wu yu	45
+一起	yi qi	加油	jia you	80
+一起	yi qi	去	qu	80
+一起	yi qi	吃饭	chi fan	85
+一起	yi qi	玩	wan	75
+一路	yi lu	顺风	shun feng	90
+一门	yi men	心思	xin si	97
+万事	wan shi	大吉	da ji	48
+万众	wan zhong	一心	yi xin	51
+万分	wan fen	之一	zhi yi	65
+万般	wan ban	无奈	wu nai	70
+万里	wan li	长城	chang cheng	121
+三五	san wu	成群	cheng qun	189
+三国	san guo	演义	yan yi	194
+三天	san tian	两头	liang tou	79
+三峡	san xia	大坝	da ba	272
+三江	san jiang	平原	ping yuan	64
+三维	san wei	空间	kong jian	42
+三角	san jiao	函数	han shu	54
+三面	san mian	红旗	hong qi	47
+上	shang	班	ban	90
+上午	shang wu	好	hao	80
+上层	shang ceng	建筑	jian zhu	242
+上山	shang shan	下乡	xia xiang	119
+上海	shang hai	北京	bei jing	55
+上海	shang hai	大学	da xue	65
+下	xia	班	ban	90
+下午	xia wu	好	hao	85
+下回	xia hui	分解	fen jie	309
+下定	xia ding	决心	jue xin	201
+下落	xia luo	不明	bu ming	91
+不	bu	一样	yi yang	85
+不	bu	会	hui	90
+不	bu	好	hao	85
+不	bu	是	shi	95
+不	bu	用	yong	85
+不	bu	知道	zhi dao	95
+不	bu	能	neng	90
+不	bu	行	xing	85
+不	bu	要	yao	90
+不	bu	错	cuo	90
+不一	bu yi	会儿	hui er	229
+不仅	bu jin	如此	ru ci	742
+不减	bu jian	当年	dang nian	38
+不变	bu bian	资本	zi ben	809
+不可	bu ke	一世	yi shi	282
+不可	bu ke	估量	gu liang	70
+不可	bu ke	分割	fen ge	157
+不可	bu ke	动摇	dong yao	35
+不可	bu ke	收拾	shou shi	143
+不可	bu ke	逆转	ni zhuan	109
+不可	bu ke	逾越	yu yue	70
+不可	bu ke	避免	bi mian	650
+不可	bu ke	限量	xian liang	44
+不同	bu tong	寻常	xun chang	141
+不堪	bu kan	回首	hui shou	42
+不堪	bu kan	设想	she xiang	184
+不失	bu shi	时机	shi ji	139
+不好	bu hao	意思	yi si	829
+不好意思	bu hao yi si	打扰	da rao	70
+不得	bu de	人心	ren xin	49
+不得	bu de	要领	yao ling	55
+不成	bu cheng	文法	wen fa	39
+不敢	bu gan	造次	zao ci	37
+不法	bu fa	分子	fen zi	112
+不甘	bu gan	示弱	shi ruo	46
+不用	bu yong	客气	ke qi	85
+不用	bu yong	谢	xie	90
+不由	bu you	自主	zi zhu	561
+不畏	bu wei	强暴	qiang bao	39
+不知	bu zhi	不觉	bu jue	662
+不知	bu zhi	去向	qu xiang	287
+不知	bu zhi	好歹	hao dai	82
+不知	bu zhi	死活	si huo	37
+不管	bu guan	不顾	bu gu	37
+不管	bu guan	怎样	zen yang	299
+不能	bu neng	自己	zi ji	68
+不能	bu neng	自已	zi yi	39
+不能	bu neng	自拔	zi ba	77
+不过	bu guo	如此	ru ci	52
+不顾	bu gu	一切	yi qie	239
+专制	zhuan zhi	主义	zhu yi	116
+专家	zhuan jia	系统	xi tong	71
+专横	zhuan heng	跋扈	ba hu	152
+专科	zhuan ke	学校	xue xiao	647
+世代	shi dai	交替	jiao ti	63
+世代	shi dai	相传	xiang chuan	340
+世界	shi jie	各地	ge di	652
+世界	shi jie	大战	da zhan	236
+世界	shi jie	纪录	ji lu	190
+世界	shi jie	银行	yin hang	188
+东京	dong jing	大学	da xue	52
+东北	dong bei	大学	da xue	831
+东南	dong nan	大学	da xue	106
+东南	dong nan	西北	xi bei	126
+东吴	dong wu	大学	da xue	39
+东山	dong shan	再起	zai qi	90
+东海	dong hai	舰队	jian dui	133
+东西	dong xi	南北	nan bei	96
+东西	dong xi	湖区	hu qu	259
+两手	liang shou	空空	kong kong	77
+两栖	liang qi	动物	dong wu	43
+个人	ge ren	主义	zhu yi	86
+个人	ge ren	崇拜	chong bai	216
+个人	ge ren	电脑	dian nao	92
+个体	ge ti	经济	jing ji	99
+中产	zhong chan	阶级	jie ji	574
+中共	zhong gong	中央	zhong yang	3917
+中华	zhong hua	民国	min guo	826
+中华	zhong hua	民族	min zu	2640
 中国	zhong guo	人民	ren min	75
 中国	zhong guo	北京	bei jing	25
+中国	zhong guo	文联	wen lian	68
+中国	zhong guo	日报	ri bao	177
+中国	zhong guo	电信	dian xin	179
+中国	zhong guo	移动	yi dong	65
+中国	zhong guo	联通	lian tong	236
+中国	zhong guo	银行	yin hang	70
+中外	zhong wai	合资	he zi	114
+中央	zhong yang	党校	dang xiao	110
+中央	zhong yang	军委	jun wei	748
+中央	zhong yang	政府	zheng fu	448
+中央	zhong yang	红军	hong jun	183
+中央	zhong yang	银行	yin hang	178
+中央	zhong yang	集权	ji quan	463
+中山	zhong shan	公园	gong yuan	1184
+中山	zhong shan	大学	da xue	192
+中枢	zhong shu	神经	shen jing	301
+中等	zhong deng	教育	jiao yu	85
+丰富	feng fu	多彩	duo cai	355
+临阵	lin zhen	脱逃	tuo tao	45
+为什么	wei shen me	不	bu	75
+为什么	wei shen me	会	hui	70
+为什么	wei shen me	要	yao	75
+主治	zhu zhi	医师	yi shi	40
+主要	zhu yao	矛盾	mao dun	162
+主观	zhu guan	主义	zhu yi	176
+举世	ju shi	无双	wu shuang	41
+举世	ju shi	瞩目	zhu mu	112
+举世	ju shi	闻名	wen ming	280
+义务	yi wu	教育	jiao yu	726
+乐观	le guan	主义	zhu yi	66
+乘胜	cheng sheng	追击	zhui ji	69
+也	ye	不错	bu cuo	80
+也	ye	可以	ke yi	90
+也	ye	是	shi	90
+也	ye	有	you	85
+乡土	xiang tu	气息	qi xi	307
+乡镇	xiang zhen	企业	qi ye	918
+买	mai	东西	dong xi	85
+事关	shi guan	重大	zhong da	85
+二十	er shi	一条	yi tiao	344
+二次	er ci	大战	da zhan	73
+互联	hu lian	网络	wang luo	133
+五四	wu si	运动	yun dong	1030
+五彩	wu cai	缤纷	bin fen	97
+五星	wu xing	红旗	hong qi	570
+亚太	ya tai	地区	di qu	642
+交响	jiao xiang	乐团	yue tuan	310
+交换	jiao huan	价值	jia zhi	201
+交通	jiao tong	工具	gong ju	234
+交通	jiao tong	银行	yin hang	125
+产业	chan ye	工人	gong ren	169
+产业	chan ye	资本	zi ben	330
+产业	chan ye	革命	ge ming	43
+京广	jing guang	铁路	tie lu	593
+亲朋	qin peng	好友	hao you	123
+亲眼	qin yan	目睹	mu du	199
+人事	ren shi	不知	bu zhi	49
+人事	ren shi	部门	bu men	102
+人头	ren tou	攒动	cuan dong	54
+人寿	ren shou	保险	bao xian	81
+人工	ren gong	呼吸	hu xi	69
+人工	ren gong	智能	zhi neng	151
+人工	ren gong	流产	liu chan	66
+人情	ren qing	世故	shi gu	41
+人文	ren wen	主义	zhu yi	117
+人文	ren wen	科学	ke xue	124
+人民	ren min	代表	dai biao	106
+人民	ren min	公社	gong she	1813
+人民	ren min	团体	tuan ti	575
+人民	ren min	战争	zhan zheng	192
+人民	ren min	政府	zheng fu	15227
+人民	ren min	日报	ri bao	1087
+人民	ren min	法院	fa yuan	6465
+人民	ren min	警察	jing cha	49
+人民	ren min	银行	yin hang	53
+人烟	ren yan	稀少	xi shao	74
+人身	ren shen	自由	zi you	71
+人造	ren zao	卫星	wei xing	163
+人造	ren zao	纤维	xian wei	42
+人道	ren dao	主义	zhu yi	351
+人际	ren ji	关系	guan xi	473
+什么	shen me	东西	dong xi	75
+什么	shen me	地方	di fang	70
+什么	shen me	意思	yi si	90
+什么	shen me	时候	shi hou	95
+什么	shen me	问题	wen ti	80
+仁义	ren yi	道德	dao de	58
+今天	jin tian	上午	shang wu	70
+今天	jin tian	下午	xia wu	75
 今天	jin tian	天气	tian qi	80
 今天	jin tian	工作	gong zuo	20
-天气	tian qi	很好	hen hao	75
-天气	tian qi	变化	bian hua	25
-欢迎	huan ying	使用	shi yong	90
-欢迎	huan ying	我们	wo men	10
+今天	jin tian	早上	zao shang	70
+今天	jin tian	晚上	wan shang	75
+今生	jin sheng	今世	jin shi	58
+从今	cong jin	以后	yi hou	130
+他	ta	在	zai	80
+他	ta	已经	yi jing	70
+他	ta	是	shi	90
+他	ta	说	shuo	85
+他们	ta men	已经	yi jing	60
+他们	ta men	说	shuo	65
+付诸	fu zhu	实施	shi shi	118
+代数	dai shu	方程	fang cheng	90
+代码	dai ma	提交	ti jiao	75
+令人	ling ren	振奋	zhen fen	36
+令人	ling ren	满意	man yi	122
+令人	ling ren	瞩目	zhu mu	58
+以防	yi fang	万一	wan yi	37
+以防	yi fang	不测	bu ce	35
+价值	jia zhi	规律	gui lü	162
+价值	jia zhi	连城	lian cheng	85
+休养	xiu yang	生息	sheng xi	82
+伤痕	shang hen	累累	lei lei	45
+伦敦	lun dun	大学	da xue	107
+但是	dan shi	我	wo	75
+低级	di ji	趣味	qu wei	35
+体育	ti yu	运动	yun dong	220
+体验	ti yan	很好	hen hao	80
+佛门	fo men	弟子	di zi	41
+作息	zuo xi	时间	shi jian	52
+作恶	zuo e	多端	duo duan	103
+你	ni	今天	jin tian	65
+你	ni	可以	ke yi	80
+你	ni	在	zai	85
+你	ni	好	hao	90
+你	ni	想	xiang	75
+你	ni	明天	ming tian	60
+你	ni	是	shi	85
+你	ni	有	you	75
+你	ni	现在	xian zai	70
+你	ni	看	kan	75
+你	ni	知道	zhi dao	75
+你	ni	要	yao	75
+你	ni	觉得	jue de	80
+你	ni	说	shuo	80
+你们	ni men	可以	ke yi	60
+你们	ni men	好	hao	80
+你好	ni hao	世界	shi jie	85
+你好	ni hao	中国	zhong guo	15
 使用	shi yong	输入法	shu ru fa	80
 使用	shi yong	键盘	jian pan	20
+例行	li xing	公事	gong shi	58
+保守	bao shou	主义	zhu yi	71
+保护	bao hu	主义	zhu yi	96
+保护	bao hu	关税	guan shui	41
+保持	bao chi	联系	lian xi	85
+保险	bao xian	公司	gong si	147
+信号	xin hao	处理	chu li	87
+信心	xin xin	百倍	bai bei	144
+信息	xin xi	技术	ji shu	397
+信息	xin xi	管理	guan li	79
+信息	xin xi	系统	xi tong	224
+修正	xiu zheng	主义	zhu yi	266
+做	zuo	饭	fan	85
+儿童	er tong	文学	wen xue	130
+先天	xian tian	不足	bu zu	41
+光合	guang he	作用	zuo yong	278
+光学	guang xue	玻璃	bo li	36
+光彩	guang cai	夺目	duo mu	293
+光明	guang ming	日报	ri bao	86
+光明	guang ming	正大	zheng da	115
+光电	guang dian	效应	xiao ying	75
+光纤	guang xian	通信	tong xin	38
+光谱	guang pu	分析	fen xi	65
+光辉	guang hui	灿烂	can lan	39
+克敌	ke di	制胜	zhi sheng	91
+党政	dang zheng	机关	ji guan	160
+全军	quan jun	覆没	fu mo	287
+全军	quan jun	覆灭	fu mie	38
+全副	quan fu	武装	wu zhuang	230
+全国	quan guo	人大	ren da	5551
+全权	quan quan	代表	dai biao	597
+公事	gong shi	公办	gong ban	44
+公共	gong gong	场所	chang suo	117
+公共	gong gong	汽车	qi che	56
+公子	gong zi	哥儿	ge er	43
+公用	gong yong	事业	shi ye	82
+公私	gong si	兼顾	jian gu	40
+共产	gong chan	主义	zhu yi	1027
+共产	gong chan	党员	dang yuan	961
+共产	gong chan	国际	guo ji	1052
+共同	gong tong	市场	shi chang	45
+共同	gong tong	纲领	gang ling	263
+共同	gong tong	语言	yu yan	57
+共和	gong he	党人	dang ren	37
+关中	guan zhong	平原	ping yuan	101
+关门	guan men	主义	zhu yi	39
+兴旺	xing wang	发达	fa da	70
+兴致	xing zhi	勃勃	bo bo	213
+养家	yang jia	糊口	hu kou	42
+内政	nei zheng	部长	bu zhang	56
+冒险	mao xian	主义	zhu yi	224
+写	xie	代码	dai ma	85
+写实	xie shi	主义	zhu yi	58
+军事	jun shi	基地	ji di	160
+军事	jun shi	法庭	fa ting	88
+军事	jun shi	科学	ke xue	77
+军事	jun shi	管制	guan zhi	37
+农民	nong min	协会	xie hui	37
+农民	nong min	战争	zhan zheng	130
+农民	nong min	起义	qi yi	291
+农田	nong tian	水利	shui li	352
+冰糖	bing tang	葫芦	hu lu	45
+冲积	chong ji	平原	ping yuan	562
+冷眼	leng yan	旁观	pang guan	41
+几何	ji he	图形	tu xing	52
+凹凸	ao tu	不平	bu ping	49
+出	chu	差	cha	85
+出乎	chu hu	意料	yi liao	204
+出土	chu tu	文物	wen wu	89
+出奇	chu qi	制胜	zhi sheng	323
+出租	chu zu	汽车	qi che	105
+出门	chu men	在外	zai wai	42
+刁钻	diao zuan	古怪	gu guai	51
+分子	fen zi	结构	jie gou	124
+分工	fen gong	合作	he zuo	42
+分期	fen qi	付款	fu kuan	99
+分析	fen xi	化学	hua xue	52
+切实	qie shi	可行	ke xing	108
+刑事	xing shi	犯罪	fan zui	63
+刑事	xing shi	警察	jing cha	35
+列宁	lie ning	主义	zhu yi	47
+初等	chu deng	教育	jiao yu	307
+前途	qian tu	无量	wu liang	37
+剑桥	jian qiao	大学	da xue	207
+剥削	bo xue	阶级	jie ji	168
+剩余	sheng yu	产品	chan pin	302
+剩余	sheng yu	价值	jia zhi	2306
+剩余	sheng yu	劳动	lao dong	463
+力争	li zheng	上游	shang you	37
+办公	ban gong	会议	hui yi	41
+功利	gong li	主义	zhu yi	52
+功名	gong ming	富贵	fu gui	39
+功能	gong neng	正常	zheng chang	75
+加班	jia ban	加点	jia dian	102
+动脉	dong mai	硬化	ying hua	93
+动荡	dong dang	不安	bu an	51
+劳动	lao dong	对象	dui xiang	53
+劳动	lao dong	强度	qiang du	133
+劳动	lao dong	改造	gai zao	60
+劳动	lao dong	模范	mo fan	163
+劳动	lao dong	资料	zi liao	250
+勃勃	bo bo	生机	sheng ji	52
+勤俭	qin jian	节约	jie yue	36
+化学	hua xue	元素	yuan su	257
+化学	hua xue	分析	fen xi	47
+化学	hua xue	反应	fan ying	345
+化学	hua xue	变化	bian hua	71
+化学	hua xue	工业	gong ye	346
+化学	hua xue	性质	xing zhi	194
+化学	hua xue	武器	wu qi	139
+化学	hua xue	纤维	xian wei	85
+北京	bei jing	大学	da xue	2053
+北京	bei jing	时间	shi jian	80
+北京	bei jing	猿人	yuan ren	69
+北伐	bei fa	战争	zhan zheng	279
+北大	bei da	西洋	xi yang	165
+北斗	bei dou	七星	qi xing	56
+北洋	bei yang	军阀	jun fa	724
+北洋	bei yang	政府	zheng fu	578
+北洋	bei yang	水师	shui shi	105
+北海	bei hai	舰队	jian dui	84
+医疗	yi liao	保险	bao xian	200
+十万	shi wan	火急	huo ji	79
+十八	shi ba	罗汉	luo han	38
+十分	shi fen	之一	zhi yi	149
+十字	shi zi	街口	jie kou	40
+十字	shi zi	街头	jie tou	70
+十字	shi zi	路口	lu kou	170
+十月	shi yue	革命	ge ming	409
+千古	qian gu	罪人	zui ren	35
+千金	qian jin	小姐	xiao jie	41
+升官	sheng guan	发财	fa cai	81
+华北	hua bei	平原	ping yuan	173
+卑鄙	bei bi	无耻	wu chi	85
+南京	nan jing	大学	da xue	112
+南北	nan bei	对话	dui hua	39
+南开	nan kai	大学	da xue	217
+南昌	nan chang	起义	qi yi	303
+南沙	nan sha	群岛	qun dao	91
+南海	nan hai	舰队	jian dui	100
+博大	bo da	精深	jing shen	107
+印度	yin du	支那	zhi na	136
+印象	yin xiang	主义	zhu yi	150
+压缩	ya suo	空气	kong qi	35
+原始	yuan shi	公社	gong she	75
+原始	yuan shi	社会	she hui	250
+原始	yuan shi	积累	ji lei	75
+原来	yuan lai	如此	ru ci	276
+原生	yuan sheng	动物	dong wu	108
+厦门	xia men	大学	da xue	85
+参差	cen ci	不齐	bu qi	101
+参政	can zheng	议政	yi zheng	72
+双拼	shuang pin	方案	fang an	80
+反复	fan fu	无常	wu chang	36
+发	fa	消息	xiao xi	85
+发扬	fa yang	光大	guang da	104
+发财	fa cai	致富	zhi fu	83
+发达	fa da	国家	guo jia	1356
+变化	bian hua	多端	duo duan	86
+变化	bian hua	无穷	wu qiong	36
+变态	bian tai	反应	fan ying	106
+口头	kou tou	文学	wen xue	42
+古今	gu jin	中外	zhong wai	108
+古典	gu dian	主义	zhu yi	139
+古典	gu dian	文学	wen xue	140
+可以	ke yi	了	le	85
+可以	ke yi	吗	ma	90
+可以	ke yi	用	yong	70
+可以	ke yi	直接	zhi jie	70
+可以	ke yi	看	kan	65
+可口	ke kou	可乐	ke le	139
+可能	ke neng	会	hui	85
+台湾	tai wan	大学	da xue	57
+台湾	tai wan	海峡	hai xia	193
+吃	chi	午饭	wu fan	80
+吃	chi	早餐	zao can	80
+吃	chi	晚饭	wan fan	85
+吃	chi	饭	fan	95
+各个	ge ge	击破	ji po	185
+各自	ge zi	为政	wei zheng	40
+合作	he zuo	医疗	yi liao	74
+合成	he cheng	橡胶	xiang jiao	87
+合成	he cheng	纤维	xian wei	114
+吉祥	ji xiang	如意	ru yi	41
+同心	tong xin	协力	xie li	86
+同济	tong ji	大学	da xue	174
+名列	ming lie	前茅	qian mao	398
+名目	ming mu	繁多	fan duo	86
+名胜	ming sheng	古迹	gu ji	1360
+后患	hou huan	无穷	wu qiong	56
+君主	jun zhu	专制	zhuan zhi	138
+君主	jun zhu	立宪	li xian	120
+听	ting	音乐	yin yue	80
+启蒙	qi meng	运动	yun dong	122
+呐喊	na han	助威	zhu wei	43
+周末	zhou mo	愉快	yu kuai	90
+呼吸	hu xi	系统	xi tong	89
+命令	ming ling	主义	zhu yi	37
+和平	he ping	主义	zhu yi	44
+和平	he ping	共处	gong chu	262
+和平	he ping	谈判	tan pan	43
+和睦	he mu	相处	xiang chu	43
+和蔼	he ai	可亲	ke qin	54
+咬牙	yao ya	切齿	qie chi	479
+哈佛	ha fo	大学	da xue	252
+哈哈	ha ha	大笑	da xiao	1577
+响彻	xiang che	云霄	yun xiao	138
+哺乳	bu ru	动物	dong wu	369
+商业	shang ye	银行	yin hang	354
+商品	shang pin	流通	liu tong	199
+商品	shang pin	生产	sheng chan	233
+商品	shang pin	经济	jing ji	494
+啧啧	ze ze	称奇	cheng qi	48
+喃喃	nan nan	自语	zi yu	119
+喜气	xi qi	洋洋	yang yang	117
+喝	he	咖啡	ka fei	85
+喝	he	水	shui	90
+喝	he	茶	cha	80
+嚣张	xiao zhang	气焰	qi yan	286
+四书	si shu	五经	wu jing	63
+四大	si da	发明	fa ming	47
+四大	si da	家族	jia zu	38
+四川	si chuan	大学	da xue	105
+四川	si chuan	盆地	pen di	169
+四面	si mian	八方	ba fang	653
+回	hui	家	jia	95
+回味	hui wei	无穷	wu qiong	288
+因为	yin wei	我	wo	75
+因果	yin guo	报应	bao ying	44
+团结	tuan jie	一心	yi xin	147
+困难	kun nan	重重	chong chong	57
+固体	gu ti	燃料	ran liao	38
+固定	gu ding	资产	zi chan	1148
+国事	guo shi	访问	fang wen	125
+国共	guo gong	合作	he zuo	559
+国务	guo wu	委员	wei yuan	1495
+国家	guo jia	机关	ji guan	2356
+国民	guo min	收入	shou ru	253
+国民	guo min	政府	zheng fu	1359
+国民	guo min	经济	jing ji	4137
+国营	guo ying	企业	qi ye	172
+国防	guo fang	部长	bu zhang	825
+国际	guo ji	主义	zhu yi	92
+国际	guo ji	联盟	lian meng	64
+国际	guo ji	象棋	xiang qi	128
+国难	guo nan	当头	dang tou	36
+图谋	tu mou	不轨	bu gui	44
+圆锥	yuan zhui	曲线	qu xian	48
+土地	tu di	改革	gai ge	291
+土地	tu di	革命	ge ming	530
+土木	tu mu	工程	gong cheng	145
+地下	di xia	铁道	tie dao	73
+地主	di zhu	阶级	jie ji	249
+地球	di qiu	化学	hua xue	276
+坚持	jian chi	不懈	bu xie	176
+垂头	chui tou	丧气	sang qi	147
+垄断	long duan	资本	zi ben	107
+埋头	mai tou	苦干	ku gan	117
+城市	cheng shi	贫民	pin min	51
+基本	ji ben	建设	jian she	274
+基本	ji ben	矛盾	mao dun	60
+基本	ji ben	粒子	li zi	48
+基督	ji du	教徒	jiao tu	128
+基础	ji chu	教育	jiao yu	175
+基础	ji chu	设施	she shi	107
+声势	sheng shi	浩大	hao da	347
+声名	sheng ming	狼藉	lang ji	45
+复合	fu he	材料	cai liao	187
+复旦	fu dan	大学	da xue	393
+外交	wai jiao	大臣	da chen	120
+外交	wai jiao	部长	bu zhang	588
+多姿	duo zi	多彩	duo cai	82
+多种	duo zhong	多样	duo yang	335
+大专	da zhuan	院校	yuan xiao	236
+大义	da yi	凛然	lin ran	49
+大公	da gong	无私	wu si	39
+大兴	da xing	土木	tu mu	215
+大功	da gong	告成	gao cheng	135
+大发	da fa	雷霆	lei ting	79
+大喊	da han	大叫	da jiao	116
+大大	da da	小小	xiao xiao	479
+大家	da jia	一起	yi qi	60
+大家	da jia	可以	ke yi	55
+大家	da jia	好	hao	95
+大年	da nian	初一	chu yi	93
+大庆	da qing	油田	you tian	37
+大政	da zheng	方针	fang zhen	56
+大敌	da di	当前	dang qian	84
+大江	da jiang	南北	nan bei	144
+大肠	da chang	杆菌	gan jun	81
+大脑	da nao	皮层	pi ceng	170
+大街	da jie	小巷	xiao xiang	443
+大难	da nan	临头	lin tou	57
+大风	da feng	大浪	da lang	76
+天下	tian xia	大乱	da luan	129
+天下	tian xia	太平	tai ping	92
+天下	tian xia	无双	wu shuang	95
+天下	tian xia	无敌	wu di	107
+天下	tian xia	第一	di yi	620
+天主	tian zhu	教会	jiao hui	136
+天主	tian zhu	教徒	jiao tu	95
+天人	tian ren	合一	he yi	39
+天文	tian wen	数字	shu zi	35
+天气	tian qi	变化	bian hua	25
+天气	tian qi	很好	hen hao	75
+天津	tian jin	大学	da xue	56
+天涯	tian ya	海角	hai jiao	122
+太平	tai ping	天国	tian guo	428
+太平	tai ping	盛世	sheng shi	56
+太阳	tai yang	电池	dian chi	37
+太阳	tai yang	黑子	hei zi	44
+头晕	tou yun	目眩	mu xuan	78
+头晕	tou yun	眼花	yan hua	91
+头面	tou mian	人物	ren wu	43
+奔走	ben zou	呼号	hu hao	35
+奴隶	nu li	制度	zhi du	100
+奴隶	nu li	社会	she hui	127
+她	ta	是	shi	85
+好吃	hao chi	好喝	hao he	37
+好好	hao hao	先生	xian sheng	49
+如意	ru yi	算盘	suan pan	60
+如果	ru guo	可以	ke yi	80
+如果	ru guo	有	you	85
+如果	ru guo	需要	xu yao	80
+如此	ru ci	这般	zhe ban	103
+妖魔	yao mo	鬼怪	gui guai	52
+始终	shi zhong	如一	ru yi	43
+委以	wei yi	重任	zhong ren	44
+威震	wei zhen	天下	tian xia	49
+威风	wei feng	凛凛	lin lin	403
+婆婆	po po	妈妈	ma ma	88
+子孙	zi sun	后代	hou dai	91
+存在	cun zai	主义	zhu yi	73
+孙子	sun zi	兵法	bing fa	195
+季风	ji feng	气候	qi hou	946
+孤军	gu jun	奋战	fen zhan	59
+学	xue	习	xi	85
+学识	xue shi	渊博	yuan bo	53
+宇宙	yu zhou	射线	she xian	41
+宇宙	yu zhou	空间	kong jian	110
+宇宙	yu zhou	飞船	fei chuan	111
+守恒	shou heng	定律	ding lü	138
+安全	an quan	措施	cuo shi	39
+安全	an quan	系数	xi shu	50
+安定	an ding	团结	tuan jie	106
+安然	an ran	无恙	wu yang	94
+完好	wan hao	无损	wu sun	64
+宗派	zong pai	主义	zhu yi	98
+官僚	guan liao	主义	zhu yi	206
+官僚	guan liao	资本	zi ben	152
+定性	ding xing	分析	fen xi	38
+定时	ding shi	炸弹	zha dan	46
+定量	ding liang	分析	fen xi	100
+实物	shi wu	地租	di zu	43
+实用	shi yong	主义	zhu yi	99
+实证	shi zheng	主义	zhu yi	113
+客户	ke hu	服务	fu wu	87
+家庭	jia ting	副业	fu ye	38
+家用	jia yong	电器	dian qi	150
+宽宏	kuan hong	大量	da liang	60
+富丽	fu li	堂皇	tang huang	206
+寡头	gua tou	政治	zheng zhi	78
+对外	dui wai	贸易	mao yi	656
+封建	feng jian	主义	zhu yi	291
+封建	feng jian	割据	ge ju	50
+封建	feng jian	社会	she hui	962
+小事	xiao shi	一桩	yi zhuang	35
+小农	xiao nong	经济	jing ji	61
+小巧	xiao qiao	玲珑	ling long	55
+小心	xiao xin	谨慎	jin shen	136
+小道	xiao dao	消息	xiao xi	38
+少数	shao shu	民族	min zu	3371
+就	jiu	可以	ke yi	90
+就	jiu	在	zai	85
+就	jiu	是	shi	95
+就	jiu	行	xing	85
+尽心	jin xin	尽力	jin li	65
+尽心	jin xin	竭力	jie li	106
+尽忠	jin zhong	报国	bao guo	54
+山东	shan dong	半岛	ban dao	138
+山东	shan dong	大学	da xue	61
+巡回	xun hui	演出	yan chu	78
+巡航	xun hang	导弹	dao dan	648
+工	gong	作	zuo	85
+工业	gong ye	革命	ge ming	175
+工人	gong ren	运动	yun dong	485
+工人	gong ren	阶级	jie ji	1189
+工作	gong zuo	人员	ren yuan	2306
+工作	gong zuo	顺利	shun li	90
+工农	gong nong	红军	hong jun	85
+工农	gong nong	联盟	lian meng	136
+工商	gong shang	业者	ye zhe	102
+工艺	gong yi	美术	mei shu	168
+左右	zuo you	为难	wei nan	77
+差额	cha e	选举	xuan ju	777
+已经	yi jing	发送	fa song	75
+已经	yi jing	完成	wan cheng	85
+已经	yi jing	开始	kai shi	75
+已经	yi jing	收到	shou dao	80
+已经	yi jing	解决	jie jue	80
+巴黎	ba li	公社	gong she	92
+市场	shi chang	准入	zhun ru	60
+市场	shi chang	经济	jing ji	1846
+师范	shi fan	大学	da xue	438
+师范	shi fan	学校	xue xiao	231
+师范	shi fan	学院	xue yuan	1191
+希奇	xi qi	古怪	gu guai	85
+希望	xi wang	工程	gong cheng	57
+帝国	di guo	主义	zhu yi	5674
+帝王	di wang	将相	jiang xiang	38
+常规	chang gui	武器	wu qi	92
+帽子	mao zi	戏法	xi fa	42
+干净	gan jing	利落	li luo	82
+平均	ping jun	主义	zhu yi	128
+平均	ping jun	利润	li run	110
+平平	ping ping	常常	chang chang	45
+平方	ping fang	公里	gong li	3503
+平方	ping fang	千米	qian mi	7232
+平津	ping jin	战役	zhan yi	79
+平白	ping bai	无故	wu gu	53
+平等	ping deng	互利	hu li	104
+年老	nian lao	体弱	ti ruo	37
+年轻	nian qing	气盛	qi sheng	35
+并肩	bing jian	作战	zuo zhan	50
+广播	guang bo	体操	ti cao	39
+广电	guang dian	总局	zong ju	124
+庐山	lu shan	会议	hui yi	96
+库克	ku ke	群岛	qun dao	40
+应用	ying yong	科学	ke xue	42
+应用	ying yong	软件	ruan jian	124
+应该	ying gai	可以	ke yi	80
+建筑	jian zhu	面积	mian ji	88
+开	kai	会	hui	90
+开发	kai fa	人员	ren yuan	36
+开始	kai shi	工作	gong zuo	75
+开怀	kai huai	大笑	da xiao	36
+开花	kai hua	结果	jie guo	41
+弹道	dan dao	导弹	dao dan	872
+当家	dang jia	作主	zuo zhu	394
+形同	xing tong	虚设	xu she	68
+形式	xing shi	主义	zhu yi	148
+形式	xing shi	逻辑	luo ji	38
+彩色	cai se	电视	dian shi	45
+很	hen	不错	bu cuo	85
+很	hen	多	duo	90
+很	hen	大	da	85
+很	hen	好	hao	95
+很	hen	开心	kai xin	85
+很	hen	快	kuai	85
+很	hen	方便	fang bian	85
+很	hen	贵	gui	75
+很	hen	重要	zhong yao	85
+很	hen	高	gao	80
+得意	de yi	洋洋	yang yang	158
+循环	xun huan	往复	wang fu	42
+循环	xun huan	系统	xi tong	78
+微分	wei fen	方程	fang cheng	356
+微观	wei guan	世界	shi jie	38
+微量	wei liang	元素	yuan su	205
+心中	xin zhong	有数	you shu	157
+心事	xin shi	重重	chong chong	90
+心力	xin li	衰竭	shuai jie	102
+心服	xin fu	口服	kou fu	66
+心神	xin shen	不定	bu ding	99
+心里	xin li	有数	you shu	53
+必要	bi yao	劳动	lao dong	177
+必要	bi yao	条件	tiao jian	276
+忐忑	tan te	不安	bu an	134
+忠心	zhong xin	耿耿	geng geng	190
+怎么	zen me	办	ban	90
+怎么	zen me	回事	hui shi	80
+怎么	zen me	样	yang	95
+怎么	zen me	用	yong	75
+怎么	zen me	说	shuo	70
+怒气	nu qi	冲天	chong tian	36
+思潮	si chao	起伏	qi fu	80
+恐怖	kong bu	主义	zhu yi	221
+恰恰	qia qia	相反	xiang fan	249
+恶性	e xing	循环	xun huan	134
+恶性	e xing	肿瘤	zhong liu	227
+悬崖	xuan ya	勒马	le ma	46
+悬崖	xuan ya	峭壁	qiao bi	75
+悲痛	bei tong	欲绝	yu jue	46
+情急	qing ji	之下	zhi xia	161
+惊喜	jing xi	交集	jiao ji	131
+惊惶	jing huang	失措	shi cuo	46
+惊慌	jing huang	失措	shi cuo	182
+惊魂	jing hun	未定	wei ding	87
+惨淡	can dan	经营	jing ying	35
+惰性	duo xing	气体	qi ti	54
+惴惴	zhui zhui	不安	bu an	101
+惶恐	huang kong	不安	bu an	40
+意味	yi wei	深长	shen chang	157
+意料	yi liao	之中	zhi zhong	92
+意料	yi liao	之外	zhi wai	336
+意识	yi shi	形态	xing tai	497
+感性	gan xing	认识	ren shi	48
+感慨	gan kai	万千	wan qian	64
+感激	gan ji	不尽	bu jin	84
+感觉	gan jue	器官	qi guan	60
+感谢	gan xie	大家	da jia	75
+感谢	gan xie	支持	zhi chi	80
+愤愤	fen fen	不平	bu ping	101
+慈禧	ci xi	太后	tai hou	226
+慷慨	kang kai	激昂	ji ang	287
+成都	cheng du	平原	ping yuan	68
+我	wo	今天	jin tian	70
+我	wo	会	hui	70
+我	wo	先	xian	60
+我	wo	去	qu	75
+我	wo	发	fa	65
+我	wo	喜欢	xi huan	85
+我	wo	在	zai	85
+我	wo	已经	yi jing	75
+我	wo	想	xiang	85
+我	wo	明天	ming tian	65
+我	wo	是	shi	95
+我	wo	有	you	80
+我	wo	来	lai	70
+我	wo	爱	ai	80
+我	wo	现在	xian zai	75
+我	wo	用	yong	65
+我	wo	看	kan	65
+我	wo	知道	zhi dao	85
+我	wo	给	gei	70
+我	wo	能	neng	65
+我	wo	要	yao	80
+我	wo	觉得	jue de	90
+我	wo	马上	ma shang	65
+我们	wo men	一起	yi qi	90
+我们	wo men	今天	jin tian	60
+我们	wo men	可以	ke yi	85
 我们	wo men	学习	xue xi	60
 我们	wo men	工作	gong zuo	40
-我	wo	爱	ai	80
-爱	ai	你	ni	60
+我们	wo men	已经	yi jing	60
+我们	wo men	明天	ming tian	55
+我们	wo men	正在	zheng zai	55
+我们	wo men	现在	xian zai	65
+我们	wo men	需要	xu yao	70
+戒备	jie bei	森严	sen yan	194
+战略	zhan lüe	物资	wu zi	42
+截然	jie ran	不同	bu tong	516
+所以	suo yi	我	wo	75
+所向	suo xiang	无敌	wu di	59
+手下	shou xia	留情	liu qing	75
+手机	shou ji	号码	hao ma	90
+打	da	电话	dian hua	90
+打击	da ji	乐器	yue qi	54
+打成	da cheng	一片	yi pian	49
+技术	ji shu	人员	ren yuan	111
+技术	ji shu	学校	xue xiao	44
+抗日	kang ri	战争	zhan zheng	2153
+报告	bao gao	文学	wen xue	113
+抱头	bao tou	痛哭	tong ku	47
+抽样	chou yang	调查	diao cha	85
+拉丁	la ding	字母	zi mu	162
+拉丁	la ding	美洲	mei zhou	436
+拳头	quan tou	产品	chan pin	44
+拼音	pin yin	文字	wen zi	64
+拿手	na shou	好戏	hao xi	52
+按捺	an na	不住	bu zhu	274
+挑拨	tiao bo	离间	li jian	57
+挥洒	hui sa	自如	zi ru	40
+捉摸	zhuo mo	不定	bu ding	49
+排斥	pai chi	异己	yi ji	48
+排除	pai chu	异己	yi ji	35
+接连	jie lian	不断	bu duan	352
+控制	kong zhi	系统	xi tong	600
+搜索	sou suo	引擎	yin qing	204
+摇头	yao tou	叹息	tan xi	35
+撒手	sa shou	不管	bu guan	48
+操作	cao zuo	系统	xi tong	757
+收到	shou dao	了	le	90
+改良	gai liang	主义	zhu yi	101
+放荡	fang dang	不羁	bu ji	52
+政教	zheng jiao	合一	he yi	56
+政治	zheng zhi	委员	wei yuan	646
+政治	zheng zhi	权利	quan li	874
+敌我	di wo	矛盾	mao dun	42
+救命	jiu ming	稻草	dao cao	42
+教条	jiao tiao	主义	zhu yi	188
+教职	jiao zhi	员工	yuan gong	46
+敦煌	dun huang	石窟	shi ku	40
+数据	shu ju	处理	chu li	117
+数据	shu ju	结构	jie gou	57
+数据	shu ju	通信	tong xin	44
+敲诈	qiao zha	勒索	le suo	57
+整整	zheng zheng	齐齐	qi qi	175
+整风	zheng feng	运动	yun dong	294
+整齐	zheng qi	划一	hua yi	40
+文人	wen ren	学士	xue shi	41
+文字	wen zi	改革	gai ge	38
+文学	wen xue	语言	yu yan	38
+文武	wen wu	百官	bai guan	747
+文艺	wen yi	复兴	fu xing	404
+新华	xin hua	书店	shu dian	58
+新年	xin nian	快乐	kuai le	95
+新疆	xin jiang	大学	da xue	35
+新闻	xin wen	公报	gong bao	43
+新闻	xin wen	记者	ji zhe	102
+方案	fang an	设计	she ji	80
+旅游	lü you	胜地	sheng di	237
+旗帜	qi zhi	鲜明	xian ming	98
+无人	wu ren	不知	bu zhi	45
+无从	wu cong	下手	xia shou	41
+无关	wu guan	紧要	jin yao	141
+无可	wu ke	争议	zheng yi	37
+无可	wu ke	奈何	nai he	672
+无可	wu ke	挑剔	tiao ti	47
+无可	wu ke	挽回	wan hui	62
+无可	wu ke	比拟	bi ni	41
+无可	wu ke	非议	fei yi	45
+无名	wu ming	小卒	xiao zu	63
+无处	wu chu	不在	bu zai	95
+无性	wu xing	生殖	sheng zhi	77
+无机	wu ji	化学	hua xue	61
+无穷	wu qiong	无尽	wu jin	62
+无线	wu xian	电台	dian tai	36
+无线	wu xian	电波	dian bo	92
+无缘	wu yuan	无故	wu gu	145
+无论	wu lun	如何	ru he	1395
+无边	wu bian	无际	wu ji	107
+既得	ji de	利益	li yi	67
+早上	zao shang	好	hao	95
+昆仑	kun lun	山脉	shan mai	74
+明天	ming tian	上午	shang wu	75
+明天	ming tian	下午	xia wu	75
+明天	ming tian	早上	zao shang	70
+明天	ming tian	晚上	wan shang	70
+明天	ming tian	见	jian	90
+明文	ming wen	规定	gui ding	126
+明明	ming ming	白白	bai bai	244
+明治	ming zhi	维新	wei xin	115
+明白	ming bai	了	le	90
+星星	xing xing	点点	dian dian	47
+星火	xing huo	计划	ji hua	779
+春风	chun feng	得意	de yi	39
+昨天	zuo tian	晚上	wan shang	80
+是非	shi fei	曲直	qu zhi	76
+晚上	wan shang	好	hao	95
+晴天	qing tian	霹雳	pi li	65
+暮色	mu se	苍茫	cang mang	35
+暴露	bao lu	无遗	wu yi	87
+暴风	bao feng	骤雨	zhou yu	74
+最后	zui hou	通牒	tong die	303
+最高	zui gao	法院	fa yuan	150
+有声	you sheng	有色	you se	114
+有性	you xing	生殖	sheng zhi	149
+有意	you yi	无意	wu yi	137
+有所	you suo	不同	bu tong	533
+有所	you suo	作为	zuo wei	273
+有效	you xiao	射程	she cheng	114
+有机	you ji	化学	hua xue	133
+有机	you ji	合成	he cheng	92
+有生	you sheng	以来	yi lai	70
+有生	you sheng	力量	li liang	150
+有线	you xian	电视	dian shi	124
+有色	you se	金属	jin shu	508
+有限	you xian	公司	gong si	6278
+朝夕	zhao xi	相处	xiang chu	74
+朝气	zhao qi	蓬勃	peng bo	55
+朝鲜	chao xian	半岛	ban dao	277
+朝鲜	chao xian	战争	zhan zheng	280
+木本	mu ben	植物	zhi wu	42
+未来	wei lai	主义	zhu yi	42
+本来	ben lai	面目	mian mu	143
+机会	ji hui	主义	zhu yi	207
+机械	ji xie	运动	yun dong	47
+杀人	sha ren	放火	fang huo	125
+杀人	sha ren	灭口	mie kou	77
+杀毒	sha du	软件	ruan jian	76
+材料	cai liao	科学	ke xue	92
+条件	tiao jian	反射	fan she	119
+条条	tiao tiao	框框	kuang kuang	37
+来势	lai shi	汹汹	xiong xiong	40
+来历	lai li	不明	bu ming	41
+极乐	ji le	世界	shi jie	38
+构造	gou zao	运动	yun dong	152
+果然	guo ran	如此	ru ci	41
+标点	biao dian	符号	fu hao	35
+核糖	he tang	核酸	he suan	65
+植树	zhi shu	造林	zao lin	45
+植物	zhi wu	群落	qun luo	39
+楔形	xie xing	文字	wen zi	82
+楚楚	chu chu	动人	dong ren	39
+楚楚	chu chu	可怜	ke lian	46
+横行	heng xing	霸道	ba dao	55
+欢声	huan sheng	笑语	xiao yu	49
+欢欣	huan xin	鼓舞	gu wu	79
+欢迎	huan ying	使用	shi yong	90
+欢迎	huan ying	我们	wo men	10
+欧亚	ou ya	大陆	da lu	433
+欧洲	ou zhou	联盟	lian meng	48
+歌舞	ge wu	升平	sheng ping	40
+正在	zheng zai	处理	chu li	85
+正在	zheng zai	开发	kai fa	75
+正在	zheng zai	测试	ce shi	75
+正在	zheng zai	进行	jin xing	80
+正大	zheng da	光明	guang ming	68
+正月	zheng yue	初一	chu yi	46
+正负	zheng fu	电子	dian zi	45
+此时	ci shi	此刻	ci ke	206
+武侠	wu xia	小说	xiao shuo	135
+武昌	wu chang	起义	qi yi	499
+武汉	wu han	大学	da xue	691
+武装	wu zhuang	力量	li liang	1830
+武装	wu zhuang	部队	bu dui	323
+武警	wu jing	部队	bu dui	332
+殖民	zhi min	主义	zhu yi	307
+毫不	hao bu	客气	ke qi	67
+毫不	hao bu	犹豫	you yu	304
+毫不	hao bu	留情	liu qing	73
+毫不	hao bu	费力	fei li	91
+毫不	hao bu	迟疑	chi yi	51
+毫无	hao wu	疑问	yi wen	481
+毫无	hao wu	顾忌	gu ji	56
+民主	min zhu	主义	zhu yi	652
+民主	min zhu	人士	ren shi	309
+民主	min zhu	党派	dang pai	582
+民主	min zhu	改革	gai ge	117
+民主	min zhu	革命	ge ming	519
+民事	min shi	权利	quan li	39
+民意	min yi	测验	ce yan	72
+民族	min zu	主义	zhu yi	575
+民族	min zu	英雄	ying xiong	98
+民族	min zu	运动	yun dong	35
+民权	min quan	主义	zhu yi	40
+民生	min sheng	主义	zhu yi	63
+民间	min jian	文学	wen xue	198
+民间	min jian	艺术	yi shu	108
+气势	qi shi	汹汹	xiong xiong	119
+气急	qi ji	败坏	bai huai	191
+气焰	qi yan	嚣张	xiao zhang	53
+气象	qi xiang	卫星	wei xing	69
+水上	shui shang	飞机	fei ji	48
+水利	shui li	工程	gong cheng	264
+水力	shui li	发电	fa dian	80
+水深	shui shen	火热	huo re	76
+汇编	hui bian	语言	yu yan	87
+汉语	han yu	拼音	pin yin	72
+汪洋	wang yang	大海	da hai	87
+汹涌	xiong yong	澎湃	peng pai	161
+没关系	mei guan xi	不用	bu yong	60
+没有	mei you	关系	guan xi	85
+没有	mei you	办法	ban fa	80
+没有	mei you	收到	shou dao	65
+没有	mei you	时间	shi jian	80
+没有	mei you	问题	wen ti	95
+河北	he bei	梆子	bang zi	40
+河西	he xi	走廊	zou lang	240
+油料	you liao	作物	zuo wu	75
+沿海	yan hai	地区	di qu	94
+泛滥	fan lan	成灾	cheng zai	43
+波恩	bo en	大学	da xue	35
+波涛	bo tao	汹涌	xiong yong	61
+波澜	bo lan	壮阔	zhuang kuo	93
+注意	zhu yi	安全	an quan	90
+注意	zhu yi	身体	shen ti	85
+洋洋	yang yang	得意	de yi	62
+洋洋	yang yang	自得	zi de	41
+洪水	hong shui	猛兽	meng shou	35
+洲际	zhou ji	导弹	dao dan	48
+流体	liu ti	力学	li xue	232
+流动	liu dong	资金	zi jin	108
+流行	liu xing	歌曲	ge qu	60
+测试	ce shi	结果	jie guo	80
+测试	ce shi	通过	tong guo	85
+浑身	hun shen	解数	xie shu	38
+浙江	zhe jiang	大学	da xue	157
+浦东	pu dong	新区	xin qu	36
+浪漫	lang man	主义	zhu yi	397
+浮游	fu you	生物	sheng wu	142
+浴血	yu xue	奋战	fen zhan	78
+海关	hai guan	总署	zong shu	37
+海洋	hai yang	生物	sheng wu	157
+海湾	hai wan	战争	zhan zheng	239
+消化	xiao hua	系统	xi tong	108
+消息	xiao xi	灵通	ling tong	50
+消费	xiao fei	资料	zi liao	190
+淋巴	lin ba	细胞	xi bao	170
+淮海	huai hai	战役	zhan yi	133
+深入	shen ru	人心	ren xin	127
+深思	shen si	熟虑	shu lü	128
+清华	qing hua	大学	da xue	922
+港澳	gang ao	地区	di qu	96
+湖南	hu nan	大学	da xue	47
+源源	yuan yuan	不断	bu duan	222
+满怀	man huai	信心	xin xin	83
+满面	man mian	春风	chun feng	54
+漆黑	qi hei	一团	yi tuan	67
+澎湖	peng hu	列岛	lie dao	63
+激动	ji dong	人心	ren xin	113
+火力	huo li	发电	fa dian	58
+火炬	huo ju	计划	ji hua	1030
+灯火	deng huo	辉煌	hui huang	38
+灰心	hui xin	丧气	sang qi	36
+炯炯	jiong jiong	有神	you shen	76
+热带	re dai	雨林	yu lin	335
+热情	re qing	洋溢	yang yi	51
+热血	re xue	沸腾	fei teng	226
+焦虑	jiao lü	不安	bu an	43
+燕京	yan jing	大学	da xue	277
+爬行	pa xing	动物	dong wu	111
 爱	ai	中国	zhong guo	40
+爱	ai	你	ni	60
+爱国	ai guo	主义	zhu yi	513
+牛津	niu jin	大学	da xue	185
+牟取	mou qu	暴利	bao li	46
+物理	wu li	化学	hua xue	212
+物理	wu li	性质	xing zhi	142
+物质	wu zhi	文明	wen ming	192
+特别	te bie	喜欢	xi huan	75
+特别	te bie	好	hao	80
+特异	te yi	功能	gong neng	45
+特殊	te shu	教育	jiao yu	302
+特种	te zhong	部队	bu dui	477
+犯上	fan shang	作乱	zuo luan	84
+犯罪	fan zui	分子	fen zi	213
+狂妄	kuang wang	自大	zi da	42
+狂风	kuang feng	暴雨	bao yu	75
+独生	du sheng	子女	zi nü	175
+独立	du li	自主	zi zhu	617
+狼狈	lang bei	不堪	bu kan	96
+玉皇	yu huang	大帝	da di	87
+环境	huan jing	保护	bao hu	369
+环境	huan jing	影响	ying xiang	50
+环境	huan jing	污染	wu ran	150
+环境	huan jing	温度	wen du	49
+现在	xian zai	就	jiu	75
+现在	xian zai	已经	yi jing	70
+现在	xian zai	开始	kai shi	85
+现实	xian shi	主义	zhu yi	559
+现身	xian shen	说法	shuo fa	53
+玻璃	bo li	纤维	xian wei	71
+理工	li gong	大学	da xue	112
+理性	li xing	主义	zhu yi	64
+理性	li xing	认识	ren shi	51
+理想	li xiang	主义	zhu yi	63
+琉球	liu qiu	群岛	qun dao	47
+生产	sheng chan	关系	guan xi	393
+生产	sheng chan	工具	gong ju	98
+生产	sheng chan	总值	zong zhi	1937
+生产	sheng chan	方式	fang shi	778
+生产	sheng chan	能力	neng li	672
+生产	sheng chan	资料	zi liao	1486
+生产	sheng chan	过剩	guo sheng	84
+生动	sheng dong	活泼	huo po	94
+生命	sheng ming	科学	ke xue	91
+生意	sheng yi	兴隆	xing long	36
+生日	sheng ri	快乐	kuai le	95
+生机	sheng ji	勃勃	bo bo	101
+生死	sheng si	关头	guan tou	99
+生死	sheng si	存亡	cun wang	325
+生殖	sheng zhi	细胞	xi bao	87
+生气	sheng qi	勃勃	bo bo	118
+生活	sheng huo	资料	zi liao	275
+生物	sheng wu	制品	zhi pin	56
+生物	sheng wu	武器	wu qi	78
+生长	sheng zhang	激素	ji su	109
+用户	yong hu	词库	ci ku	85
+田径	tian jing	运动	yun dong	60
+由此	you ci	可见	ke jian	373
+由此	you ci	看来	kan lai	83
+甲午	jia wu	战争	zhan zheng	287
+甲壳	jia qiao	动物	dong wu	77
+电动	dian dong	力学	li xue	102
+电子	dian zi	商务	shang wu	451
+电子	dian zi	器件	qi jian	116
+电子	dian zi	邮件	you jian	301
+电影	dian ying	剧本	ju ben	70
+电流	dian liu	强度	qiang du	35
+电磁	dian ci	感应	gan ying	94
+电话	dian hua	会议	hui yi	73
+男女	nan nü	平等	ping deng	47
+男女	nan nü	老少	lao shao	130
+男女	nan nü	老幼	lao you	75
+疏忽	shu hu	大意	da yi	163
+疲惫	pi bei	不堪	bu kan	105
+痛哭	tong ku	流涕	liu ti	67
+痴心	chi xin	妄想	wang xiang	62
+白发	bai fa	苍苍	cang cang	49
+白色	bai se	恐怖	kong bu	206
+白雪	bai xue	公主	gong zhu	38
+白马	bai ma	王子	wang zi	35
+百万	bai wan	富翁	fu weng	65
+百事	bai shi	可乐	ke le	53
+百科	bai ke	全书	quan shu	221
+百花	bai hua	齐放	qi fang	149
+百货	bai huo	公司	gong si	62
+百货	bai huo	商店	shang dian	52
+盛况	sheng kuang	空前	kong qian	36
+目光	mu guang	炯炯	jiong jiong	52
+直接	zhi jie	使用	shi yong	80
+直系	zhi xi	亲属	qin shu	38
+直角	zhi jiao	坐标	zuo biao	45
+相互	xiang hu	作用	zuo yong	860
+相亲	xiang qin	相爱	xiang ai	37
+相对	xiang dui	湿度	shi du	71
+相对	xiang dui	而言	er yan	78
+相比	xiang bi	之下	zhi xia	311
+看	kan	一下	yi xia	90
+看	kan	电影	dian ying	85
+看家	kan jia	本领	ben ling	48
+真心	zhen xin	诚意	cheng yi	44
+真的	zhen de	吗	ma	90
+真的	zhen de	很	hen	75
+真相	zhen xiang	大白	da bai	51
+知名	zhi ming	人士	ren shi	147
+知识	zhi shi	产权	chan quan	716
+知识	zhi shi	分子	fen zi	1946
+知识	zhi shi	经济	jing ji	58
+知识	zhi shi	青年	qing nian	112
+知道	zhi dao	了	le	90
+短篇	duan pian	小说	xiao shuo	399
+破烂	po lan	不堪	bu kan	47
+破除	po chu	迷信	mi xin	42
+社会	she hui	主义	zhu yi	13995
+社会	she hui	保险	bao xian	131
+社会	she hui	保障	bao zhang	262
+社会	she hui	关系	guan xi	201
+社会	she hui	制度	zhi du	358
+社会	she hui	工作	gong zuo	50
+社会	she hui	效益	xiao yi	145
+社会	she hui	活动	huo dong	90
+社会	she hui	科学	ke xue	522
+神秘	shen mi	主义	zhu yi	92
+神经	shen jing	中枢	zhong shu	51
+神经	shen jing	外科	wai ke	70
+神经	shen jing	系统	xi tong	407
+神经	shen jing	纤维	xian wei	99
+神经	shen jing	细胞	xi bao	122
+神经	shen jing	衰弱	shuai ruo	80
+神色	shen se	自若	zi ruo	39
+神通	shen tong	广大	guang da	174
+神采	shen cai	飞扬	fei yang	82
+神魂	shen hun	颠倒	dian dao	73
+禁欲	jin yu	主义	zhu yi	38
+离线	li xian	语音	yu yin	85
+秋收	qiu shou	起义	qi yi	103
+种子	zhong zi	选手	xuan shou	37
+种族	zhong zu	主义	zhu yi	101
+种族	zhong zu	歧视	qi shi	92
+科学	ke xue	技术	ji shu	2324
+科学	ke xue	研究	yan jiu	49
+科技	ke ji	人员	ren yuan	60
+科教	ke jiao	兴国	xing guo	82
+积极	ji ji	分子	fen zi	51
+称心	chen xin	如意	ru yi	43
+稀土	xi tu	元素	yuan su	58
+稀奇	xi qi	古怪	gu guai	52
+稀有	xi you	气体	qi ti	44
+稀有	xi you	金属	jin shu	91
+程序	cheng xu	控制	kong zhi	36
+稳步	wen bu	前进	qian jin	41
+空中	kong zhong	客车	ke che	42
+空军	kong jun	一号	yi hao	58
+空地	kong di	导弹	dao dan	80
+空空	kong kong	导弹	dao dan	237
+突击	tu ji	队员	dui yuan	48
+突然	tu ran	袭击	xi ji	187
+竭尽	jie jin	全力	quan li	164
+笑容	xiao rong	满面	man mian	49
+第一	di yi	产业	chan ye	527
+第一	di yi	国际	guo ji	61
+第三	di san	世界	shi jie	244
+第三	di san	产业	chan ye	424
+第三	di san	国际	guo ji	92
+第二	di er	产业	chan ye	538
+第二	di er	国际	guo ji	103
+笼络	long luo	人心	ren xin	36
+等价	deng jia	交换	jiao huan	46
+简明	jian ming	扼要	e yao	85
+粗心	cu xin	大意	da yi	60
+粮食	liang shi	作物	zuo wu	584
+精力	jing li	充沛	chong pei	37
+精明	jing ming	能干	neng gan	54
+精神	jing shen	文明	wen ming	1118
+精神	jing shen	饱满	bao man	44
+系统	xi tong	工程	gong cheng	224
+系统	xi tong	设置	she zhi	85
+紧急	jin ji	状态	zhuang tai	608
+紧要	jin yao	关头	guan tou	243
+繁荣	fan rong	富强	fu qiang	94
+繁荣	fan rong	昌盛	chang sheng	55
+红衣	hong yi	主教	zhu jiao	49
+纤维	xian wei	蛋白	dan bai	36
+约束	yue shu	条件	tiao jian	37
+纳米	na mi	比亚	bi ya	134
+纵横	zong heng	交错	jiao cuo	135
+纵横	zong heng	驰骋	chi cheng	35
+线性	xian xing	系统	xi tong	44
+线性	xian xing	规划	gui hua	56
+组成	zu cheng	部分	bu fen	2299
+组织	zu zhi	生活	sheng huo	59
+细菌	xi jun	武器	wu qi	46
+终身	zhong shen	大事	da shi	81
+经济	jing ji	体制	ti zhi	519
+经济	jing ji	作物	zuo wu	784
+经济	jing ji	危机	wei ji	130
+经济	jing ji	基础	ji chu	330
+经济	jing ji	效益	xiao yi	1109
+经济	jing ji	特区	te qu	1815
+经验	jing yan	主义	zhu yi	58
+结构	jie gou	主义	zhu yi	43
+绚丽	xuan li	多彩	duo cai	57
+统一	tong yi	战线	zhan xian	1062
+统治	tong zhi	阶级	jie ji	614
+统筹	tong chou	兼顾	jian gu	63
+继续	ji xu	努力	nu li	85
+综合	zong he	国力	guo li	239
+综合	zong he	治理	zhi li	589
+编译	bian yi	程序	cheng xu	37
+网络	wang luo	安全	an quan	107
+网络	wang luo	游戏	you xi	343
+罗马	luo ma	帝国	di guo	640
+罪孽	zui nie	深重	shen zhong	45
+美国	mei guo	国会	guo hui	411
+美国	mei guo	在线	zai xian	47
+群众	qun zhong	组织	zu zhi	41
+群众	qun zhong	运动	yun dong	225
+老成	lao cheng	持重	chi zhong	40
+耳目	er mu	一新	yi xin	110
+职业	zhi ye	道德	dao de	162
+联合	lian he	公报	gong bao	71
+联合	lian he	政府	zheng fu	469
+联合	lian he	王国	wang guo	58
+联想	lian xiang	集团	ji tuan	98
+联系	lian xi	方式	fang shi	85
+联邦	lian bang	德国	de guo	246
+联邦	lian bang	政府	zheng fu	144
+聪明	cong ming	伶俐	ling li	113
+聪明	cong ming	才智	cai zhi	196
+聪明	cong ming	智慧	zhi hui	37
+股份	gu fen	公司	gong si	455
+胆大	dan da	妄为	wang wei	66
+脊椎	ji zhui	动物	dong wu	491
+脊索	ji suo	动物	dong wu	42
+脑力	nao li	劳动	lao dong	64
+脚踏	jiao ta	实地	shi di	119
+脱贫	tuo pin	致富	zhi fu	135
+膨胀	peng zhang	系数	xi shu	36
+自动	zi dong	步枪	bu qiang	262
+自古	zi gu	以来	yi lai	392
+自学	zi xue	成才	cheng cai	37
+自强	zi qiang	不息	bu xi	70
+自我	zi wo	批评	pi ping	214
+自我	zi wo	牺牲	xi sheng	35
+自治	zi zhi	机关	ji guan	1060
+自然	zi ran	主义	zhu yi	113
+自然	zi ran	灾害	zai hai	306
+自然	zi ran	科学	ke xue	692
+自然	zi ran	经济	jing ji	116
+自然	zi ran	规律	gui lü	92
+自然	zi ran	语言	yu yan	46
+自然	zi ran	资源	zi yuan	1277
+自然	zi ran	选择	xuan ze	94
+自由	zi you	主义	zhu yi	333
+自由	zi you	体操	ti cao	40
+自由	zi you	市场	shi chang	107
+自由	zi you	电子	dian zi	70
+自由	zi you	自在	zi zai	281
+自给	zi ji	自足	zi zu	267
+自行	zi xing	火炮	huo pao	129
+自负	zi fu	盈亏	ying kui	61
+航天	hang tian	飞机	fei ji	272
+航空	hang kong	公司	gong si	96
+良性	liang xing	肿瘤	zhong liu	43
+艰苦	jian ku	创业	chuang ye	106
+艰苦	jian ku	卓绝	zhuo jue	75
+艰苦	jian ku	奋斗	fen dou	408
+艰难	jian nan	困苦	kun ku	70
+艰难	jian nan	险阻	xian zu	53
+花旗	hua qi	银行	yin hang	65
+花枝	hua zhi	招展	zhao zhan	57
+苔藓	tai xian	植物	zhi wu	45
+苟且	gou qie	偷生	tou sheng	39
+苦心	ku xin	经营	jing ying	65
+英雄	ying xiong	主义	zhu yi	46
+英雄	ying xiong	好汉	hao han	289
+英雄	ying xiong	豪杰	hao jie	197
+苹果	ping guo	公司	gong si	79
+茫然	mang ran	不解	bu jie	41
+草本	cao ben	植物	zhi wu	139
+萎靡	wei mi	不振	bu zhen	38
+落花	luo hua	流水	liu shui	159
+葡萄	pu tao	球菌	qiu jun	106
+蒙古	meng gu	人种	ren zhong	156
+藤本	teng ben	植物	zhi wu	37
+虚无	xu wu	主义	zhu yi	35
+虚无	xu wu	缥缈	piao miao	43
+虽然	sui ran	但是	dan shi	65
+蛊惑	gu huo	人心	ren xin	49
+蛮横	man heng	无理	wu li	144
+融会	rong hui	贯通	guan tong	78
+血红	xue hong	蛋白	dan bai	222
+血肉	xue rou	模糊	mo hu	103
+血肉	xue rou	横飞	heng fei	166
+血肉	xue rou	相连	xiang lian	48
+行政	xing zheng	公署	gong shu	1062
+行政	xing zheng	区划	qu hua	5093
+行政	xing zheng	区域	qu yu	1658
+行政	xing zheng	处分	chu fen	46
+行政	xing zheng	部门	bu men	311
+衣冠	yi guan	楚楚	chu chu	159
+表面	biao mian	文章	wen zhang	38
+被子	bei zi	植物	zhi wu	164
+西安	xi an	事变	shi bian	210
+西沙	xi sha	群岛	qun dao	151
+观赏	guan shang	植物	zhi wu	86
+规章	gui zhang	制度	zhi du	281
+视频	shi pin	会议	hui yi	41
+解放	jie fang	战争	zhan zheng	966
+解放	jie fang	日报	ri bao	50
+解析	jie xi	几何	ji he	58
+言谈	yan tan	举止	ju zhi	65
+计划	ji hua	生育	sheng yu	1446
+计划	ji hua	经济	jing ji	330
+计时	ji shi	工资	gong zi	37
+计算	ji suan	中心	zhong xin	36
+议事	yi shi	日程	ri cheng	109
+议论	yi lun	纷纷	fen fen	124
+诚心	cheng xin	诚意	cheng yi	57
+诡计	gui ji	多端	duo duan	89
+语音	yu yin	识别	shi bie	90
+语音	yu yin	输入	shu ru	85
+诱敌	you di	深入	shen ru	57
+请	qing	查看	cha kan	80
+请	qing	确认	que ren	80
+请	qing	问	wen	90
+诸如	zhu ru	此类	ci lei	95
+诸子	zhu zi	百家	bai jia	70
+谢谢	xie xie	你	ni	95
+谢谢	xie xie	大家	da jia	80
+谦虚	qian xu	谨慎	jin shen	60
+豁然	huo ran	开朗	kai lang	73
+象形	xiang xing	文字	wen zi	81
+财政	cai zheng	部长	bu zhang	119
+货币	huo bi	地租	di zu	109
+贪污	tan wu	腐化	fu hua	47
+贫富	pin fu	悬殊	xuan shu	46
+资产	zi chan	阶级	jie ji	3764
+资本	zi ben	主义	zhu yi	5188
+赞叹	zan tan	不已	bu yi	45
+赫赫	he he	有名	you ming	96
+超级	chao ji	大国	da guo	161
+超级	chao ji	市场	shi chang	48
+超额	chao e	利润	li run	220
+越南	yue nan	战争	zhan zheng	69
+跨国	kua guo	公司	gong si	438
+路易	lu yi	十六	shi liu	39
+身价	shen jia	百倍	bai bei	138
+身体	shen ti	健康	jian kang	95
+身家	shen jia	性命	xing ming	92
+身心	shen xin	健康	jian kang	116
+躬身	gong shen	行礼	xing li	154
+转眼	zhuan yan	之间	zhi jian	116
+转瞬	zhuan shun	之间	zhi jian	41
+软件	ruan jian	系统	xi tong	73
+软弱	ruan ruo	无力	wu li	48
+轰动	hong dong	一时	yi shi	61
+轰隆	hong long	轰隆	hong long	36
+轻重	qing zhong	缓急	huan ji	52
+输入	shu ru	法	fa	90
+辛苦	xin ku	了	le	95
+辩证	bian zheng	逻辑	luo ji	57
+辽东	liao dong	半岛	ban dao	147
+达赖	da lai	喇嘛	la ma	123
+迂回	yu hui	曲折	qu zhe	49
+迄今	qi jin	为止	wei zhi	311
+运动	yun dong	健将	jian jiang	38
+运载	yun zai	火箭	huo jian	266
+还	hai	不错	bu cuo	80
+还	hai	可以	ke yi	85
+还	hai	是	shi	90
+还	hai	有	you	95
+还	hai	没有	mei you	90
+这	zhe	个	ge	95
+这	zhe	些	xie	80
+这	zhe	是	shi	95
+这	zhe	样	yang	90
+这	zhe	里	li	85
+这样	zhe yang	一来	yi lai	518
+进退	jin tui	两难	liang nan	80
+远近	yuan jin	闻名	wen ming	50
+连续	lian xu	不断	bu duan	112
+连绵	lian mian	不断	bu duan	99
+连锁	lian suo	反应	fan ying	67
+迷惑	mi huo	不解	bu jie	53
+退伍	tui wu	军人	jun ren	74
+逍遥	xiao yao	自在	zi zai	51
+通信	tong xin	卫星	wei xing	154
+通用	tong yong	电气	dian qi	72
+通货	tong huo	膨胀	peng zhang	498
+通风	tong feng	报信	bao xin	56
+造型	zao xing	艺术	yi shu	72
+逻辑	luo ji	思维	si wei	91
+遍地	bian di	开花	kai hua	35
+遗传	yi chuan	物质	wu zhi	124
+遥遥	yao yao	领先	ling xian	55
+遵义	zun yi	会议	hui yi	174
+那	na	个	ge	95
+那	na	么	me	85
+那	na	是	shi	85
+那	na	样	yang	80
+那	na	里	li	80
+邮政	you zheng	编码	bian ma	599
+部长	bu zhang	会议	hui yi	155
+都	dou	可以	ke yi	90
+都	dou	很好	hen hao	80
+都	dou	是	shi	90
+都	dou	有	you	85
+酣畅	han chang	淋漓	lin li	44
+重庆	chong qing	大学	da xue	44
+重蹈	chong dao	覆辙	fu zhe	43
+野心	ye xin	勃勃	bo bo	119
+量子	liang zi	力学	li xue	244
+金字	jin zi	招牌	zhao pai	37
+金融	jin rong	市场	shi chang	192
+金融	jin rong	时报	shi bao	51
+金门	jin men	大桥	da qiao	38
+钦差	qin chai	大臣	da chen	156
+铁面	tie mian	无私	wu si	39
+铺张	pu zhang	浪费	lang fei	48
+锐意	rui yi	进取	jin qu	42
+键盘	jian pan	布局	bu ju	80
+镇定	zhen ding	自若	zi ruo	48
+长久	chang jiu	以来	yi lai	67
+长期	chang qi	以来	yi lai	761
+长江	chang jiang	三峡	san xia	583
+长江	chang jiang	流域	liu yu	1098
+长篇	chang pian	小说	xiao shuo	820
+长途	chang tu	汽车	qi che	99
+长途	chang tu	电话	dian hua	113
+长途	chang tu	跋涉	ba she	80
+闭目	bi mu	养神	yang shen	89
+问题	wen ti	解决	jie jue	80
+闯荡	chuang dang	江湖	jiang hu	40
+间接	jian jie	选举	xuan ju	790
+防御	fang yu	工事	gong shi	103
+防毒	fang du	面具	mian ju	148
+阴谋	yin mou	诡计	gui ji	107
+阶级	jie ji	斗争	dou zheng	947
+随处	sui chu	可见	ke jian	153
+随时	sui shi	随地	sui di	103
+随机	sui ji	应变	ying bian	154
+隐形	yin xing	眼镜	yan jing	138
+难以	nan yi	忍受	ren shou	98
+难以	nan yi	置信	zhi xin	169
+雄伟	xiong wei	壮观	zhuang guan	36
+雄心	xiong xin	勃勃	bo bo	102
+雄心	xiong xin	壮志	zhuang zhi	62
+集体	ji ti	主义	zhu yi	91
+集体	ji ti	经济	jing ji	189
+集成	ji cheng	电路	dian lu	520
+雇佣	gu yong	劳动	lao dong	140
+雍容	yong rong	华贵	hua gui	43
+需要	xu yao	修改	xiu gai	75
+需要	xu yao	时间	shi jian	75
+需要	xu yao	注意	zhu yi	85
+需要	xu yao	确认	que ren	80
+震撼	zhen han	人心	ren xin	53
+霸权	ba quan	主义	zhu yi	175
+青天	qing tian	白日	bai ri	70
+青藏	qing zang	公路	gong lu	40
+青藏	qing zang	铁路	tie lu	111
+青藏	qing zang	高原	gao yuan	411
+静脉	jing mai	注射	zhu she	36
+非常	fei chang	喜欢	xi huan	80
+非常	fei chang	好	hao	90
+非常	fei chang	感谢	gan xie	95
+非常	fei chang	方便	fang bian	80
+非常	fei chang	重要	zhong yao	85
+革命	ge ming	战争	zhan zheng	315
+音乐	yin yue	学院	xue yuan	463
+项目	xiang mu	管理	guan li	71
+项目	xiang mu	进度	jin du	80
+顾全	gu quan	大局	da ju	76
+领导	ling dao	班子	ban zi	519
+颠沛	dian pei	流离	liu li	45
+风云	feng yun	人物	ren wu	74
+风云	feng yun	变幻	bian huan	83
+风土	feng tu	人情	ren qing	112
+风度	feng du	翩翩	pian pian	48
+风靡	feng mi	一时	yi shi	35
+飞扬	fei yang	跋扈	ba hu	38
+食物	shi wu	中毒	zhong du	161
+饮食	yin shi	起居	qi ju	41
+饶有	rao you	兴趣	xing qu	44
+首都	shou du	机场	ji chang	107
+香港	xiang gang	大学	da xue	95
+马上	ma shang	就	jiu	80
+马列	ma lie	主义	zhu yi	360
+马来	ma lai	半岛	ban dao	116
+马来	ma lai	西亚	xi ya	820
+驰名	chi ming	中外	zhong wai	617
+高山	gao shan	流水	liu shui	40
+高楼	gao lou	大厦	da sha	82
+高等	gao deng	学校	xue xiao	837
+高等	gao deng	教育	jiao yu	1341
+高级	gao ji	中学	zhong xue	1300
+高速	gao su	公路	gong lu	2939
+鲜艳	xian yan	夺目	duo mu	36
+鲜血	xian xue	淋漓	lin li	136
+鸦片	ya pian	战争	zhan zheng	555
+黄土	huang tu	高原	gao yuan	266
+黄埔	huang pu	军校	jun xiao	215
+黄巢	huang chao	起义	qi yi	47
+黄巾	huang jin	起义	qi yi	53
+黄帝	huang di	内经	nei jing	74
+黄河	huang he	流域	liu yu	248
+黄石	huang shi	港区	gang qu	257
+黄道	huang dao	吉日	ji ri	45
+黄金	huang jin	时代	shi dai	103
+黄金	huang jin	海岸	hai an	58
+黑白	hei bai	分明	fen ming	45
+默默	mo mo	无言	wu yan	64
+黯然	an ran	失色	shi se	46
+齐心	qi xin	协力	xie li	96
+齐心	qi xin	合力	he li	75
+龙山	long shan	文化	wen hua	179

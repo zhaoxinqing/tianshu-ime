@@ -124,7 +124,7 @@ fn all_syllables_mnemonic_and_overrides() {
         ("jin guo xiong xiong gui", "5646969646"),
         ("xun jiu meng", "985868"),
         ("qian hua shuai xiao yao", "7949899997"),
-        ("yu ku bei", "905020"),
+        ("yu ku bei", "985828"),
     ];
     for (pinyin, expected) in mnemonic {
         let digits: String = ids(pinyin)
@@ -138,14 +138,14 @@ fn all_syllables_mnemonic_and_overrides() {
         ("xiong", [9, 6]),
         ("guang", [4, 4]),
         ("xiang", [9, 2]),
-        ("jv", [5, 0]),
+        ("jv", [5, 8]),
         ("nue", [6, 3]),
         ("lve", [5, 3]),
         ("yi", [9, 4]),
-        ("wu", [9, 0]),
-        ("yv", [9, 0]),
-        ("nü", [6, 0]),
-        ("lü", [5, 0]),
+        ("wu", [9, 8]),
+        ("yv", [9, 8]),
+        ("nü", [6, 8]),
+        ("lü", [5, 8]),
         ("qun", [7, 8]),
         (" XÜE ", [9, 3]),
     ] {
@@ -158,7 +158,7 @@ fn all_syllables_mnemonic_and_overrides() {
         ("ang", 5),
         ("ao", 7),
         ("e", 3),
-        ("ei", 0),
+        ("ei", 8),
         ("en", 3),
         ("eng", 8),
         ("er", 3),
@@ -284,7 +284,7 @@ fn odd_prediction_dynamic_pinyin_and_backspace() {
     input(&mut e, "965");
     assert_eq!(e.snapshot().candidates[0].text, "雄鹿");
     e.clear();
-    input(&mut e, "6050");
+    input(&mut e, "6858");
     let filter = e.snapshot().pinyin_candidates;
     assert_eq!((filter[0].slot, filter[0].spelling), (0, "nü"));
     assert!(e.lock_syllable(77, "nü").is_err());
@@ -511,4 +511,180 @@ fn starter_dictionary_ten_syllable_latency() {
         samples[12], p95
     );
     assert!(p95 < Duration::from_millis(2), "p95 {p95:?}");
+}
+
+#[test]
+fn t9_quanpin_sentences_jianpin_locking_and_partial_commit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    let dict = unsafe { StaticDictionary::open(path).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    e.set_mode(InputMode::T9Quanpin);
+
+    // "zhongguo" -> 94664486
+    input(&mut e, "94664486");
+    let snap = e.snapshot();
+    assert_eq!(snap.mode, InputMode::T9Quanpin);
+    assert_eq!(snap.candidates[0].text, "中国");
+    assert_eq!(snap.pinyin_candidates[0].spelling, "zhong");
+    assert_eq!(snap.pinyin_candidates[0].slot, 0);
+
+    // Lock first variable-length syllable "zhong" (5 digits), filter advances to offset 5 ("486" -> guo/huo)
+    e.lock_syllable(0, "zhong").unwrap();
+    let after_lock = e.snapshot();
+    assert!(after_lock
+        .pinyin_candidates
+        .iter()
+        .any(|p| p.slot == 5 && p.spelling == "guo"));
+    assert_eq!(after_lock.candidates[0].text, "中国");
+
+    // Backspace removes the lock or last digit cleanly
+    e.clear();
+    // "shurufa" -> 7487832
+    input(&mut e, "7487832");
+    assert_eq!(e.snapshot().candidates[0].text, "输入法");
+
+    // T9 Jianpin: "25" (bj -> 北京) and "762" (rmb -> 人民币)
+    e.clear();
+    input(&mut e, "25");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "北京"));
+    e.clear();
+    input(&mut e, "762");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "人民币"));
+
+    // Progressive partial commit: "jintiantianqi" -> 5468426842674
+    e.clear();
+    input(&mut e, "5468426842674");
+    assert!(e.snapshot().candidates[0].text.contains("今天"));
+    let prefix_idx = e
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|c| c.text == "今天")
+        .expect("今天 prefix candidate");
+    e.select_candidate(prefix_idx).unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("今天"));
+    assert_eq!(e.snapshot().preedit, "842674");
+    assert_eq!(e.snapshot().candidates[0].text, "天气");
+    e.select_candidate(0).unwrap();
+    assert_eq!(e.snapshot().completed_phrase, Some("今天天气"));
+}
+
+#[test]
+fn qwerty_quanpin_dag_ambiguity_jianpin_and_partial_commit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    let dict = unsafe { StaticDictionary::open(path).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    e.set_mode(InputMode::QwertyQuanpin);
+
+    // Ambiguous segmentation: "fangan" -> 方案 (fang'an) beats 反感 (fan'gan)
+    input(&mut e, "fangan");
+    assert_eq!(e.snapshot().candidates[0].text, "方案");
+
+    // Ambiguous "xian" contains both single-syllable and "xi'an" (西安)
+    e.clear();
+    input(&mut e, "xian");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "西安"));
+    // Explicit delimiter "xi'an" forces 西安 to top
+    e.clear();
+    input(&mut e, "xi'an");
+    assert_eq!(e.snapshot().candidates[0].text, "西安");
+
+    // Full word and jianpin: "shurufa" & "srf" -> 输入法, "zg" -> 中国
+    e.clear();
+    input(&mut e, "shurufa");
+    assert_eq!(e.snapshot().candidates[0].text, "输入法");
+
+    e.clear();
+    input(&mut e, "srf");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "输入法"));
+
+    e.clear();
+    input(&mut e, "zg");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "中国"));
+
+    // Spacebar confirms top candidate while composing; when idle outputs space
+    e.clear();
+    input(&mut e, "zhongguo");
+    assert_eq!(e.input_key(' ').unwrap(), KeyAction::Commit);
+    assert_eq!(e.snapshot().committed_text, Some("中国"));
+    assert_eq!(e.input_key(' ').unwrap(), KeyAction::Space);
+
+    // Progressive partial commit in QWERTY full pinyin
+    e.clear();
+    input(&mut e, "jintiantianqi");
+    let idx = e
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|c| c.text == "今天")
+        .expect("今天 prefix");
+    e.select_candidate(idx).unwrap();
+    assert_eq!(e.snapshot().preedit, "tianqi");
+    assert_eq!(e.snapshot().candidates[0].text, "天气");
+    e.select_candidate(0).unwrap();
+    assert_eq!(e.snapshot().completed_phrase, Some("今天天气"));
+}
+
+#[test]
+fn odd_pos_zero_guard_and_tail_word_calibration_and_context_reranker() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calibrated.bin");
+    let total = 60_000_000.0_f64;
+    let entry = |word: &str, py: &str, count: f64| DictEntry {
+        word: word.into(),
+        syllables: ids(py),
+        frequency: quantize_log_probability(count / total),
+    };
+    let entries = vec![
+        entry("我", "wo", 200_000.0),
+        entry("去", "qu", 60_000.0),
+        entry("蜗曲", "wo qu", 3.0), // obscure freq=3 tail word
+        entry("你好", "ni hao", 10_000.0),
+        entry("世界", "shi jie", 3_000.0),
+        entry("视觉", "shi jue", 3_500.0),
+    ];
+    let bigrams = vec![(3, 4, quantize_log_probability(0.9))]; // 你好 -> 世界
+    write_dict(&path, &entries, &bigrams).unwrap();
+    let dict = unsafe { StaticDictionary::open(&path).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+
+    // P0-1: Under migala3.json (no finals on '0'), pressing '0' on OddPos commits top prefix
+    // instead of pushing a dead '0' final digit.
+    e.input_key('9').unwrap();
+    assert_eq!(e.snapshot().position, Position::OddPos);
+    assert_eq!(e.input_key('0').unwrap(), KeyAction::Commit);
+    assert!(e.snapshot().digits.is_empty());
+
+    // P1-3: Two common chars ("我"+"去", 200k & 60k) beat an obscure freq=3 tail word ("蜗曲").
+    e.clear();
+    input(&mut e, "9678"); // wo(96) + qu(78)
+    assert_eq!(e.snapshot().candidates[0].text, "我去");
+
+    // Cross-commit bigram context: commit "你好", then type "shi jie / shi jue" -> "世界" boosted over "视觉".
+    e.clear();
+    e.set_mode(InputMode::QwertyQuanpin);
+    input(&mut e, "nihao");
+    e.select_candidate(0).unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("你好"));
+    e.set_mode(InputMode::T9Shuangpin);
+    input(&mut e, "8454"); // shi(84) + jie(54)
+    assert_eq!(e.snapshot().candidates[0].text, "世界");
+
+    // ContextualReranker hook receives committed context and can reorder top candidates.
+    struct PromoteSecond;
+    impl ContextualReranker for PromoteSecond {
+        fn rerank(&self, committed_context: &str, top_candidates: &mut [Candidate]) {
+            if committed_context.ends_with("你好") && top_candidates.len() >= 2 {
+                top_candidates.swap(0, 1);
+            }
+        }
+    }
+    e.set_reranker(Some(Box::new(PromoteSecond)));
+    e.clear();
+    e.set_context("你好");
+    input(&mut e, "9678");
+    assert_eq!(e.snapshot().candidates[0].text, "蜗曲");
 }

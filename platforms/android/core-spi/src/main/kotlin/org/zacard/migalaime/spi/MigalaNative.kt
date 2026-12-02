@@ -29,8 +29,11 @@ class MigalaNative private constructor() : Closeable {
         }
     }
 
+    fun setMode(mode: Int) = checked(setModeNative(id(), mode))
+    fun setContext(context: String?) = checked(setContextNative(id(), context))
     fun key(codePoint: Int) = checked(keyNative(id(), codePoint))
     fun keyDeferred(codePoint: Int) = checked(keyDeferredNative(id(), codePoint))
+    fun pinyin(letter: Char) = checked(pinyinNative(id(), letter.code))
     fun checkpointComposition() = checked(checkpointNative(id()))
     fun settleComposition(keep: Boolean) = checked(settleNative(id(), keep))
     fun backspace() = checked(backspaceNative(id()))
@@ -56,8 +59,11 @@ class MigalaNative private constructor() : Closeable {
 
     private external fun openNative(dict: String, user: String, scheme: String?): Long
     private external fun destroyNative(id: Long)
+    private external fun setModeNative(id: Long, mode: Int): Int
+    private external fun setContextNative(id: Long, context: String?): Int
     private external fun keyNative(id: Long, scalar: Int): Int
     private external fun keyDeferredNative(id: Long, scalar: Int): Int
+    private external fun pinyinNative(id: Long, scalar: Int): Int
     private external fun checkpointNative(id: Long): Int
     private external fun settleNative(id: Long, keep: Boolean): Int
     private external fun backspaceNative(id: Long): Int

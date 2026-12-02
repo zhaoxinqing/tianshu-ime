@@ -70,7 +70,7 @@ class KeyboardViewTest {
     }
 
     @Test fun cursorSlideProducesStepsInBothDirectionsAndSuppressesSpace() {
-        for ((panel, label) in listOf(Panels.Chinese to "0 / ␣", Panels.English to "␣")) {
+        for ((panel, label) in listOf(Panels.Chinese to "空格", Panels.English to "␣")) {
             actions.clear()
             val view = keyboard(panel)
             val start = view.bounds(label).finger(0)
@@ -219,15 +219,86 @@ class KeyboardViewTest {
         }
     }
 
+    @Test fun chineseHeaderStaysFixedAndFourSideRowsFollowInput() {
+        val view = keyboard()
+        val idleTop = view.bounds("1").top
+        assertTrue(idleTop > 0f)
+        // Idle toolbar exposes settings, quick mode pill, voice, and dismiss.
+        assertTrue(view.keys.any { it.action == KeyboardAction.TogglePinyin })
+        assertTrue(view.keys.any { it.action == KeyboardAction.OpenSettings })
+        assertTrue(view.keys.any { it.action == KeyboardAction.DismissKeyboard })
+        val idleSide = view.keys.filter { it.gesture == Gesture.SideScroll }
+        assertEquals(listOf("，", "。", "？", "！"), idleSide.map { it.label })
+        val choices = listOf("guo", "hui", "huo", "kui", "kuo").map { PinyinChoice(0, it) }
+        val state = KeyboardUiState(Composition("46", listOf(4, 6), pinyinChoices = choices))
+        view.render(state)
+        // P0-4: Header height stays identical when composing so key hitboxes never jump.
+        assertEquals(idleTop, view.bounds("1").top)
+        assertEquals(choices.take(4).map { it.spelling }, view.keys.filter { it.gesture == Gesture.SideScroll }.map { it.label })
+        view.tap("kui")
+        assertEquals(listOf(KeyboardAction.Lock(choices[3])), actions)
+        view.render(KeyboardUiState())
+        assertEquals(idleTop, view.bounds("1").top)
+    }
+
+    @Test fun tapKeySurvivesMinorThumbJitterWithoutDroppingKeystroke() {
+        val view = keyboard()
+        val key = view.bounds("8 tuv")
+        val down = key.finger(0)
+        view.touch(MotionEvent.ACTION_DOWN, down)
+        // Jitter well past scaledTouchSlop while still inside the key bounds.
+        view.touch(MotionEvent.ACTION_MOVE, Finger(0, down.x + 12f, down.y + 10f))
+        view.touch(MotionEvent.ACTION_UP, Finger(0, down.x + 12f, down.y + 10f))
+        assertEquals(listOf(KeyboardAction.Digit(8)), actions)
+    }
+
+    @Test fun customSchemePreservesT9PrimaryLabelsAndDeduplicatesFinals() {
+        val view = keyboard()
+        val rows = List(10) { digit ->
+            when (digit) {
+                2 -> org.zacard.migalaime.spi.SchemeKeyHints.Row("零 b c", "a iang ai")
+                3 -> org.zacard.migalaime.spi.SchemeKeyHints.Row("d f ch", "e üe er en")
+                8 -> org.zacard.migalaime.spi.SchemeKeyHints.Row("t zh sh", "un iu eng u ü ei")
+                else -> org.zacard.migalaime.spi.SchemeKeyHints.Row("", "")
+            }
+        }
+        view.render(KeyboardUiState(schemeHints = org.zacard.migalaime.spi.SchemeKeyHints(rows)))
+        assertEquals("零 iang ai", view.keys.single { it.label == "2 abc" }.hint)
+        assertEquals("üe er en", view.keys.single { it.label == "3 def" }.hint)
+        assertEquals("ch", view.keys.single { it.label == "3 def" }.cornerHint)
+        val eight = view.keys.single { it.label == "8 tuv" }
+        assertEquals("zh sh", eight.cornerHint)
+        assertEquals("un iu eng ü ei", eight.hint)
+    }
+
+    @Test fun incompleteSyllableShowsInitialsAndItsDigit() {
+        val view = keyboard()
+        view.render(KeyboardUiState(composition = Composition(preedit = "8", digits = listOf(8))))
+        assertEquals("t/zh/sh", view.pendingInitialLabel)
+        assertEquals(listOf("8", "t", "zh", "sh"), view.keys.filter { it.gesture == Gesture.SideScroll }.map { it.label })
+        view.tap("zh")
+        assertTrue(actions.isEmpty())
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun hintToggleChangesBothLabelsAndPaintedOutput() {
         val view = keyboard()
         val withHints = render(view)
-        assertEquals("零 a iang ai", view.keys.single { it.label == "2 abc" }.hint)
+        assertEquals("零 iang ai", view.keys.single { it.label == "2 abc" }.hint)
+        assertEquals("ch", view.keys.single { it.label == "3 def" }.cornerHint)
+        assertEquals("r", view.keys.single { it.label == "4 ghi" }.cornerHint)
+        val eight = view.keys.single { it.label == "8 tuv" }
+        assertEquals("zh sh", eight.cornerHint)
+        assertEquals("un iu eng ü ei", eight.hint)
+        assertEquals("ao uan", view.keys.single { it.label == "7 pqrs" }.hint)
+        val space = view.keys.single { it.label == "空格" }
+        assertEquals("", space.hint)
+        assertEquals(KeyboardAction.Text(" "), space.action)
         view.render(KeyboardUiState(settings = KeyboardSettings(showKeyHints = false)))
         val withoutHints = render(view)
         assertEquals("", view.keys.single { it.label == "2" }.hint)
+        assertEquals("", view.keys.single { it.label == "8" }.cornerHint)
         assertFalse(withHints.sameAs(withoutHints))
     }
 

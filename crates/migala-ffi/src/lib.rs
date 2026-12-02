@@ -11,7 +11,8 @@ use std::{
 };
 
 use migala_core::{
-    dictionary::StaticDictionary, Error, MigalaEngine, Result, ShuangpinSchemeLoader, UserDict,
+    dictionary::StaticDictionary, Error, InputMode, MigalaEngine, Result, ShuangpinSchemeLoader,
+    UserDict,
 };
 
 #[cfg(feature = "jni-bridge")]
@@ -129,6 +130,42 @@ pub extern "C" fn migala_engine_destroy(id: u64) {
         destroy(id);
         Ok(())
     });
+}
+
+fn parse_mode(mode: i32) -> Result<InputMode> {
+    match mode {
+        0 => Ok(InputMode::T9Shuangpin),
+        1 => Ok(InputMode::T9Quanpin),
+        2 => Ok(InputMode::QwertyQuanpin),
+        _ => Err(invalid("unknown input mode")),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_set_mode(id: u64, mode: i32) -> i32 {
+    status(guarded(|| {
+        let mode = parse_mode(mode)?;
+        with_engine(id, |engine| {
+            engine.set_mode(mode);
+            Ok(())
+        })
+    }))
+}
+
+/// # Safety
+/// Non-null `context` must be valid NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_set_context(id: u64, context: *const c_char) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            if context.is_null() {
+                engine.clear_context();
+            } else {
+                engine.set_context(unsafe { text(context)? });
+            }
+            Ok(())
+        })
+    }))
 }
 
 #[no_mangle]

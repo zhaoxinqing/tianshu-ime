@@ -34,6 +34,10 @@ interface InputScheme {
 
 fun interface CandidateFilter { fun filter(candidates: List<String>): List<String> }
 
+fun interface ContextualReranker {
+    fun rerank(committedContext: String, candidates: List<Candidate>): List<Candidate>
+}
+
 enum class AsrMode { Dictation, PushToTalk }
 
 interface AsrEngineProvider : Closeable {

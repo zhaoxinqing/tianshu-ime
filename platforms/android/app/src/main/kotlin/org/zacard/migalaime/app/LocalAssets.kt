@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import org.json.JSONArray
 import org.json.JSONObject
 import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.SchemeKeyHints
@@ -88,6 +89,12 @@ internal class LocalAssetStore(private val context: Context) {
         val parsed = JSONObject(json)
         val initials = parsed.getJSONObject("initials")
         val finals = parsed.getJSONObject("finals")
+        val legacyFinals = finals.remove("0") as? JSONArray
+        val effectiveJson = if (legacyFinals != null) {
+            val eighth = finals.optJSONArray("8") ?: JSONArray().also { finals.put("8", it) }
+            for (index in 0 until legacyFinals.length()) eighth.put(legacyFinals.getString(index))
+            (parsed.toString(2) + "\n").also { require(MigalaNative.validateScheme(it)) }
+        } else json
         val zero = parsed.getString("zeroInitialKey")
         fun row(table: JSONObject, key: String): List<String> = table.optJSONArray(key)?.let { values ->
             List(values.length()) { values.getString(it) }
@@ -95,9 +102,16 @@ internal class LocalAssetStore(private val context: Context) {
         val hints = List(10) { digit ->
             val key = digit.toString()
             val leading = row(initials, key).let { if (key == zero) listOf("零") + it else it }
-            SchemeKeyHints.Row(leading.joinToString(" "), row(finals, key).joinToString(" ") { it.replace('v', 'ü') })
+            val finalsDisplay = row(finals, key).map {
+                when (it) {
+                    "v" -> "ü"
+                    "ve", "ue" -> "üe"
+                    else -> it
+                }
+            }.distinct()
+            SchemeKeyHints.Row(leading.joinToString(" "), finalsDisplay.joinToString(" "))
         }
-        return Scheme(json, parsed.getString("displayName"), SchemeKeyHints(hints))
+        return Scheme(effectiveJson, parsed.getString("displayName"), SchemeKeyHints(hints))
     }
 
     private fun readText(source: InputStream, limit: Int): String {
@@ -169,6 +183,10 @@ internal class LocalAssetOperations private constructor(private val context: Con
         if (pendingPicker != null && pendingPicker != action) return false
         pendingPicker = null
         return uri == null || run(action, uri)
+    }
+
+    fun clearStalePicker() {
+        pendingPicker = null
     }
 
     private fun run(action: Action, uri: Uri) = when (action) {

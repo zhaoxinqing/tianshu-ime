@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0"
     }
     if (releaseSigningFile.isPresent) {
         val signingFile = File(releaseSigningFile.get())
@@ -205,7 +205,8 @@ val bundleImeAssets by tasks.registering(BundleImeAssets::class) {
 }
 
 val buildRustJni by tasks.registering(BuildRustJni::class) {
-    sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"))
+    sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
+        workspace.file("shared-assets/schemes/migala3.json"))
     val version = android.ndkVersion
     ndkVersionFile.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("ndk/$version/source.properties") })
     cargoTarget.set(layout.buildDirectory.dir("rust-target"))
@@ -229,7 +230,8 @@ tasks.named("check") { dependsOn(verifyZeroNetworkPermissions, testNetworkPermis
 
 val hostJni = layout.buildDirectory.dir("host-jni")
 val buildHostJni by tasks.registering(Exec::class) {
-    inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"))
+    inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
+        workspace.file("shared-assets/schemes/migala3.json"))
     outputs.dir(hostJni)
     workingDir(workspace.asFile)
     val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")

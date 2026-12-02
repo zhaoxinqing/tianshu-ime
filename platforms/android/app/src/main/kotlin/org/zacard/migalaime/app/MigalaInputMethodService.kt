@@ -1,6 +1,7 @@
 package org.zacard.migalaime.app
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
@@ -31,6 +32,8 @@ class MigalaInputMethodService : InputMethodService() {
     private var voiceRun: VoiceSession.Run? = null
     private var voiceMode: AsrMode? = null
     private var stoppingVoice = false
+    private var voiceHasAudio = false
+    private var voiceNoticeVisible = false
     private var attemptedVoiceDown = false
     private var voiceGeneration = 0L
     private var englishSubtype = false
@@ -87,9 +90,11 @@ class MigalaInputMethodService : InputMethodService() {
         val route = EditorRoute.from(info)
         stopVoice()
         engineErrorShown = false
-        host?.resetPanel()
-        coordinator.start(EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd),
-            localAssets.schemeRevision)
+        // P0-4: Keep existing KeyboardView alive across editor switches (only reset on config/theme change).
+        coordinator.start(
+            EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd),
+            localAssets.schemeRevision,
+        )
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
     }
 
@@ -99,7 +104,14 @@ class MigalaInputMethodService : InputMethodService() {
         coordinator.finish()
     }
 
-    override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         coordinator.updateSelection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
     }
@@ -127,14 +139,51 @@ class MigalaInputMethodService : InputMethodService() {
         coordinator.refresh()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            voiceSession.trimMemory()
+        }
+    }
+
+    @Deprecated("Platform low-memory callback")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        voiceSession.trimMemory()
+    }
+
     override fun onEvaluateFullscreenMode() = false
 
     private fun handleKeyboardAction(action: KeyboardAction) {
         when (action) {
+            KeyboardAction.OpenSettings -> {
+                if (voiceRun != null && !stoppingVoice) stopVoice()
+                try {
+                    startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: RuntimeException) {
+                    Unit
+                }
+            }
+            KeyboardAction.DismissKeyboard -> {
+                stopVoice()
+                requestHideSelf(0)
+            }
+            KeyboardAction.TogglePinyin -> {
+                if (voiceRun != null && !stoppingVoice) stopVoice()
+                val next = preferences.settings().chineseMode.next()
+                preferences.setChineseMode(next)
+                coordinator.settings(preferences.settings())
+            }
+            is KeyboardAction.SetMode -> {
+                if (voiceRun != null && !stoppingVoice) stopVoice()
+                preferences.setChineseMode(action.mode)
+                coordinator.settings(preferences.settings())
+            }
             KeyboardAction.VoiceDown, KeyboardAction.VoiceHold, KeyboardAction.VoiceRelease,
             KeyboardAction.VoiceCancel, KeyboardAction.Voice -> handleVoice(action)
             else -> {
-                if (voiceRun != null) stopVoice()
+                // P1-4: Never discard an in-flight recognition ("正在识别") when the user taps another key.
+                if (voiceNoticeVisible || (voiceRun != null && !stoppingVoice)) stopVoice()
                 coordinator.accept(action)
             }
         }
@@ -144,27 +193,29 @@ class MigalaInputMethodService : InputMethodService() {
         if (!coordinator.permitsVoice()) return
         when (action) {
             KeyboardAction.VoiceDown -> {
-                if (stoppingVoice) stopVoice()
+                if (stoppingVoice) return
                 attemptedVoiceDown = true
                 if (voiceRun == null) beginVoice()
             }
             KeyboardAction.Voice -> {
                 val attempted = attemptedVoiceDown
                 attemptedVoiceDown = false
+                if (stoppingVoice) return
                 if (voiceMode == AsrMode.Dictation) {
-                    if (!stoppingVoice) finishVoice()
+                    finishVoice()
                 } else {
                     if (voiceRun == null && !attempted) beginVoice()
                     chooseVoice(AsrMode.Dictation)
                 }
             }
             KeyboardAction.VoiceHold -> {
+                if (stoppingVoice) return
                 if (voiceMode == AsrMode.Dictation) finishVoice()
                 else chooseVoice(AsrMode.PushToTalk)
             }
             KeyboardAction.VoiceRelease -> {
                 attemptedVoiceDown = false
-                if (voiceMode == AsrMode.PushToTalk) finishVoice()
+                if (voiceMode == AsrMode.PushToTalk && !stoppingVoice) finishVoice()
             }
             KeyboardAction.VoiceCancel -> stopVoice()
             else -> Unit
@@ -178,6 +229,7 @@ class MigalaInputMethodService : InputMethodService() {
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            voiceNotice(R.string.voice_permission_needed)
             try {
                 startActivity(Intent(this, VoicePermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (_: RuntimeException) {
@@ -196,7 +248,8 @@ class MigalaInputMethodService : InputMethodService() {
         }, level = { level ->
             main.post {
                 if (voiceGeneration == token && !stoppingVoice && coordinator.permitsVoice()) {
-                    coordinator.voiceStatus(getString(voiceStatus()), level)
+                    voiceHasAudio = true
+                    coordinator.voiceStatus(getString(voiceStatus()), level, recording = true)
                 }
             }
         }, ended = { result ->
@@ -213,21 +266,23 @@ class MigalaInputMethodService : InputMethodService() {
     }
 
     private fun punctuate(text: String): String {
-        if (text.lastOrNull() in "。？！.!?…".toList()) return text
-        return text + if (text.any { it in '\u3400'..'\u9fff' }) "。" else ". "
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return text
+        if (trimmed.last() in "。？！.!?…，”’）】》:;：；".toList()) return trimmed
+        return trimmed + if (trimmed.any { it in '\u3400'..'\u9fff' }) "。" else ". "
     }
 
-    private fun voiceStatus() = when (voiceMode) {
+    private fun voiceStatus() = if (!voiceHasAudio) R.string.voice_preparing else when (voiceMode) {
         AsrMode.Dictation -> R.string.voice_listening
         AsrMode.PushToTalk -> R.string.voice_holding
-        null -> R.string.voice_preparing
+        null -> R.string.voice_active
     }
 
     private fun chooseVoice(mode: AsrMode) {
         val run = voiceRun ?: return
         voiceMode = mode
         run.choose(mode)
-        coordinator.voiceStatus(getString(voiceStatus()))
+        coordinator.voiceStatus(getString(voiceStatus()), recording = voiceHasAudio)
     }
 
     private fun finishVoice() {
@@ -237,7 +292,17 @@ class MigalaInputMethodService : InputMethodService() {
         coordinator.voiceStatus(getString(R.string.voice_processing))
     }
 
-    private fun voiceNotice(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun voiceNotice(message: Int) {
+        val token = ++voiceGeneration
+        voiceNoticeVisible = true
+        coordinator.voiceStatus(getString(message), error = true)
+        main.postDelayed({
+            if (voiceGeneration == token && voiceRun == null) {
+                voiceNoticeVisible = false
+                coordinator.voiceStatus("")
+            }
+        }, 4000)
+    }
 
     private fun stopVoice() {
         voiceGeneration++
@@ -245,6 +310,8 @@ class MigalaInputMethodService : InputMethodService() {
         voiceRun = null
         voiceMode = null
         stoppingVoice = false
+        voiceHasAudio = false
+        voiceNoticeVisible = false
         attemptedVoiceDown = false
         coordinator.voiceStatus("")
     }

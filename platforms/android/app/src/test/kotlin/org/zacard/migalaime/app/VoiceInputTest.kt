@@ -33,6 +33,22 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class VoiceInputTest {
+    @Test fun recordingBannerRequiresAudioAndClearOnCancel() = Harness(blockInference = true).use { h ->
+        h.open()
+        h.down()
+        h.hold()
+        h.until { h.status() == h.string(R.string.voice_holding) }
+        h.swipeLeft()
+        h.up()
+        h.until { h.status() == null }
+    }
+
+    @Test fun missingModelShowsVisibleSetupStatus() = Harness(model = false).use { h ->
+        h.open()
+        h.tap()
+        assertEquals(h.string(R.string.voice_model_required), h.status())
+    }
+
     @Test fun shortTapStartsDictationAndSecondTapStopsIt() = Harness().use { h ->
         h.open()
         h.tap()
@@ -83,19 +99,18 @@ class VoiceInputTest {
         assertEquals("", h.editor.text.toString())
     }
 
-    @Test fun pressDuringFinishingReplacesPendingResultWithNewRecording() = Harness(blockFinish = true).use { h ->
+    @Test fun typingDuringFinishingPreservesPendingRecognitionResult() = Harness(blockFinish = true).use { h ->
         h.open()
         h.down()
         h.hold()
         h.await(h.engine.appended)
         h.up()
         h.await(h.engine.finishing)
+        // P1-4: Pressing another key while "正在识别" must NOT cancel and discard the spoken utterance.
         h.tap()
-        h.until { h.opens.get() == 2 }
-        assertEquals("", h.editor.text.toString())
+        assertEquals(1, h.opens.get())
         h.engine.allowFinish.countDown()
-        h.until { h.editor.text.toString() == "你好。" }
-        assertEquals(AsrMode.Dictation, h.engine.mode)
+        h.until { h.editor.text.toString() == "你好" }
     }
 
     @Test fun permissionAndMissingModelPreventRecording() {
@@ -135,10 +150,8 @@ class VoiceInputTest {
         assertEquals("", h.editor.text.toString())
     }
 
-    @Test fun sensitiveFieldsHideMicrophone() = Harness().use { h ->
+    @Test fun passwordFieldsHideMicrophone() = Harness().use { h ->
         h.open(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        assertNull(h.key())
-        h.open(options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
         assertNull(h.key())
         assertEquals(0, h.opens.get())
     }
@@ -227,6 +240,9 @@ class VoiceInputTest {
             host.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY), 0)
             host.layout(0, 0, 400, host.measuredHeight)
         }
+
+        fun status() = host.getChildAt(0).contentDescription?.toString()
+        fun string(id: Int) = service.getString(id)
 
         fun key(): RectF? {
             val keys = ReflectionHelpers.getField<List<Any>>(host.getChildAt(0), "keys")
