@@ -26,11 +26,15 @@ def word_rows(phrases, frequencies, inventory, seed):
             joined.setdefault(word, ids)
     words = {(word, ' '.join(joined[word])): frequencies[word]
              for word in sorted(joined, key=lambda w: (-frequencies[w], w))[:120000]}
-    for line in seed.read_text(encoding='utf-8').splitlines():
-        if line and not line.startswith('#'):
-            word, pinyin, frequency = line.split('\t')
-            key = (word, pinyin)
-            words[key] = max(int(frequency), words.get(key, 0))
+    for overlay_name in ('seed.tsv', 'modern_daily.tsv'):
+        overlay = seed.parent / overlay_name
+        if not overlay.is_file():
+            continue
+        for line in overlay.read_text(encoding='utf-8').splitlines():
+            if line and not line.startswith('#'):
+                word, pinyin, frequency = line.split('\t')
+                key = (word, pinyin)
+                words[key] = max(int(frequency), words.get(key, 0))
     return ((*key, frequency) for key, frequency in sorted(words.items()))
 
 

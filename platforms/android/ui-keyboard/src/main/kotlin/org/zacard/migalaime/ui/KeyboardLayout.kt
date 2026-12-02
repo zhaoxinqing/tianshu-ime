@@ -20,10 +20,11 @@ internal data class Key(
     val accent: Boolean = false,
     val plain: Boolean = false,
     val mutedText: Boolean = false,
+    val aiHighlight: Boolean = false,
     val clip: RectF? = null,
 )
 
-const val KEYBOARD_HEADER_DP = 48
+const val KEYBOARD_HEADER_DP = 52
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 18
 
@@ -109,19 +110,56 @@ internal class KeyboardLayout(private val dp: Float) {
             )
             return
         }
-        val items = buildList<Pair<Key, Float>> {
-            add(Key("⚙", RectF(), KeyboardAction.OpenSettings, plain = true) to 1.0f)
-            if (state.allowChinese) {
-                add(Key("${state.settings.chineseMode.shortLabel} ▾", RectF(), KeyboardAction.TogglePinyin, plain = true, accent = true) to 2.2f)
-            } else {
-                add(Key("米旮旯", RectF(), null, plain = true, mutedText = true) to 2.2f)
-            }
-            if (!state.privateInput) {
-                add(Key("🎤", RectF(), KeyboardAction.Voice, plain = true) to 1.1f)
-            }
-            add(Key("⌄", RectF(), KeyboardAction.DismissKeyboard, plain = true) to 1.0f)
+        val padX = 6 * dp
+        val iconW = 42 * dp
+        val top = 4 * dp
+        val bottom = headerHeight - 4 * dp
+
+        // Left: Settings icon button
+        val settingsLeft = padX
+        val settingsRight = settingsLeft + iconW
+        keys += Key("⚙", RectF(settingsLeft, top, settingsRight, bottom), KeyboardAction.OpenSettings, plain = true)
+
+        // Right cluster: Dismiss button + Voice button
+        var rightCursor = width - padX
+        val dismissLeft = rightCursor - iconW
+        keys += Key("⌄", RectF(dismissLeft, top, rightCursor, bottom), KeyboardAction.DismissKeyboard, plain = true)
+        rightCursor = dismissLeft - 2 * dp
+        if (!state.privateInput) {
+            val voiceLeft = rightCursor - iconW
+            keys += Key("🎤", RectF(voiceLeft, top, rightCursor, bottom), KeyboardAction.Voice, plain = true)
+            rightCursor = voiceLeft - 4 * dp
         }
-        weightedRow(items, width, 4 * dp, headerHeight - 4 * dp)
+
+        // Left-center: Mode switcher pill (or brand title in non-Chinese fields)
+        val availableCenter = (rightCursor - (settingsRight + 6 * dp)).coerceAtLeast(48 * dp)
+        val modeLeft = settingsRight + 6 * dp
+        val modeWidth = (if (state.allowChinese) 96 * dp else 84 * dp).coerceAtMost(availableCenter)
+        val modeRight = modeLeft + modeWidth
+        if (state.allowChinese) {
+            keys += Key(
+                "${state.settings.chineseMode.shortLabel} ▾",
+                RectF(modeLeft, top, modeRight, bottom),
+                KeyboardAction.TogglePinyin,
+                plain = true,
+                accent = true,
+            )
+            // Compact AI active status pill right beside mode switcher when local neural LM is ready
+            if (state.aiModelActive && rightCursor - (modeRight + 6 * dp) >= 52 * dp) {
+                val aiLeft = modeRight + 6 * dp
+                val aiRight = (aiLeft + 54 * dp).coerceAtMost(rightCursor)
+                keys += Key(
+                    "✦ AI",
+                    RectF(aiLeft, top, aiRight, bottom),
+                    KeyboardAction.OpenSettings,
+                    control = "ai_badge",
+                    plain = true,
+                    aiHighlight = true,
+                )
+            }
+        } else {
+            keys += Key("米旮旯", RectF(modeLeft, top, modeRight, bottom), null, plain = true, mutedText = true)
+        }
     }
 
     private fun buildChineseHeader(
@@ -140,13 +178,17 @@ internal class KeyboardLayout(private val dp: Float) {
         val candidates = state.composition.candidates
         val candidateTop = if (state.composition.active) preeditHeight else 0f
         if (candidates.isNotEmpty()) {
-            val edge = (width - 42 * dp).coerceAtLeast(0f)
+            val edge = (width - 44 * dp).coerceAtLeast(0f)
             val strip = RectF(0f, candidateTop, edge, headerHeight)
-            val widths = candidates.map { candidateWidth(it.text).coerceIn(44 * dp, maxOf(44 * dp, edge)) }
+            val widths = candidates.mapIndexed { idx, cand ->
+                val extra = if (idx == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
+                (candidateWidth(cand.text) + extra).coerceIn(46 * dp, maxOf(46 * dp, edge))
+            }
             stripLimit = (widths.sum() - edge).coerceAtLeast(0f)
             var left = -stripOffset.coerceIn(0f, stripLimit)
             candidates.forEachIndexed { index, candidate ->
                 val right = left + widths[index]
+                val promoted = index == 0 && state.aiPromotedText == candidate.text
                 if (right > 0 && left < edge) {
                     keys += Key(
                         candidate.text,
@@ -155,6 +197,7 @@ internal class KeyboardLayout(private val dp: Float) {
                         gesture = Gesture.StripScroll,
                         accent = index == 0 || candidate.pinned,
                         plain = true,
+                        aiHighlight = promoted,
                         clip = strip,
                     )
                 }
@@ -175,6 +218,7 @@ internal class KeyboardLayout(private val dp: Float) {
             gridLimit = ((candidates.size + columns - 1) / columns * cellHeight - viewport.height()).coerceAtLeast(0f)
             candidates.forEachIndexed { index, candidate ->
                 val y = headerHeight + index / columns * cellHeight - gridOffset.coerceIn(0f, gridLimit)
+                val promoted = index == 0 && state.aiPromotedText == candidate.text
                 if (y + cellHeight > headerHeight && y < height) {
                     val left = index % columns * cellWidth
                     keys += Key(
@@ -184,6 +228,7 @@ internal class KeyboardLayout(private val dp: Float) {
                         gesture = Gesture.GridScroll,
                         accent = index == 0 || candidate.pinned,
                         plain = true,
+                        aiHighlight = promoted,
                         clip = viewport,
                     )
                 }

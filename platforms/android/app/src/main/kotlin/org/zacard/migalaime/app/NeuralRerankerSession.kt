@@ -8,7 +8,9 @@ import java.io.Closeable
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.pow
 
 /**
  * Stage-2 asynchronous INT8 neural text reranker session.
@@ -24,6 +26,23 @@ internal class NeuralRerankerSession(
     private val lambda: Float = 1.6f,
 ) : Closeable, ContextualReranker {
 
+    data class LiveStats(
+        val totalRuns: Int,
+        val totalPromotions: Int,
+        val lastLatencyMs: Float,
+        val lastTopCandidate: String,
+        val lastPromoted: Boolean,
+    )
+
+    data class DiagnosticResult(
+        val latencyMs: Float,
+        val hospitalWinner: String,
+        val hospitalMargin: Float,
+        val meetingWinner: String,
+        val meetingMargin: Float,
+        val passed: Boolean,
+    )
+
     private val worker = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "Migala neural reranker") }.apply {
         removeOnCancelPolicy = true
     }
@@ -33,13 +52,15 @@ internal class NeuralRerankerSession(
     private var loadedModelId: String? = null // worker only
     private var idleTask: ScheduledFuture<*>? = null // worker only
 
+    fun isModelReady(): Boolean = activeModel() != null
+
     /** Synchronous [ContextualReranker] implementation (used by tests or direct callers). */
     override fun rerank(committedContext: String, candidates: List<Candidate>): List<Candidate> {
         val slice = competingSlice(candidates) ?: return candidates
         val active = activeModel() ?: return candidates
         val scores = scoreOnCurrentThread(active, committedContext, candidates.subList(slice.first, slice.second))
             ?: return candidates
-        return applyScores(candidates, slice.first, slice.second, scores)
+        return applyScores(candidates, slice.first, slice.second, scores, lambda)
     }
 
     /**
@@ -49,7 +70,7 @@ internal class NeuralRerankerSession(
     fun rerankAsync(
         committedContext: String,
         candidates: List<Candidate>,
-        onReranked: (Long, List<Candidate>) -> Unit,
+        onReranked: (Long, List<Candidate>, Boolean) -> Unit,
     ): Long? {
         if (closed) return null
         val slice = competingSlice(candidates) ?: return null
@@ -63,11 +84,15 @@ internal class NeuralRerankerSession(
                 val nativeHandle = ensureLoaded(model) ?: return@execute
                 if (closed || latestRequest.get() != requestId) return@execute
                 val sub = candidates.subList(slice.first, slice.second)
+                val t0 = System.nanoTime()
                 val scores = runScores(nativeHandle, committedContext, sub) ?: return@execute
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
                 if (closed || latestRequest.get() != requestId) return@execute
-                val reranked = applyScores(candidates, slice.first, slice.second, scores)
-                if (reranked != candidates) {
-                    onReranked(requestId, reranked)
+                val reranked = applyScores(candidates, slice.first, slice.second, scores, lambda)
+                val promoted = reranked.firstOrNull()?.text != candidates.firstOrNull()?.text
+                recordStats(elapsedMs, reranked.firstOrNull()?.text.orEmpty(), promoted)
+                if (reranked != candidates || promoted) {
+                    onReranked(requestId, reranked, promoted)
                 }
             } catch (_: Exception) {
                 unload()
@@ -154,6 +179,53 @@ internal class NeuralRerankerSession(
 
     companion object {
         private const val MAX_CANDIDATES = 6
+        private val runCounter = AtomicInteger(0)
+        private val promotionCounter = AtomicInteger(0)
+        @Volatile var liveStats: LiveStats? = null
+            private set
+
+        private fun recordStats(latencyMs: Float, topCandidate: String, promoted: Boolean) {
+            val runs = runCounter.incrementAndGet()
+            val promos = if (promoted) promotionCounter.incrementAndGet() else promotionCounter.get()
+            liveStats = LiveStats(runs, promos, latencyMs, topCandidate, promoted)
+        }
+
+        /** Run an on-demand diagnostic inference pass against [model] for user-visible verification. */
+        fun runDiagnostic(
+            model: TextRerankerModels.Model,
+            openNative: (String) -> Long = MigalaNative::openReranker,
+            scoreNative: (Long, String, String) -> String = MigalaNative::scoreReranker,
+            destroyNative: (Long) -> Unit = MigalaNative::destroyReranker,
+        ): DiagnosticResult {
+            val h = openNative(model.directory.absolutePath)
+            try {
+                // Warmup + context cache populate
+                scoreNative(h, "今天去医院", """["挂好","挂号"]""")
+                val t0 = System.nanoTime()
+                val hospArr = JSONArray(scoreNative(h, "今天去医院", """["挂好","挂号","刮豪","寡好","褂号","呱号"]"""))
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
+                val guaHaoBad = hospArr.getDouble(0).toFloat()
+                val guaHaoGood = hospArr.getDouble(1).toFloat()
+                val hospMargin = guaHaoGood - guaHaoBad
+                val hospWinner = if (guaHaoGood >= guaHaoBad) "挂号" else "挂好"
+
+                val meetArr = JSONArray(scoreNative(h, "参加下午的", """["回忆","会议"]"""))
+                val huiYiBad = meetArr.getDouble(0).toFloat()
+                val huiYiGood = meetArr.getDouble(1).toFloat()
+                val meetMargin = huiYiGood - huiYiBad
+                val meetWinner = if (huiYiGood >= huiYiBad) "会议" else "回忆"
+                return DiagnosticResult(
+                    latencyMs = elapsedMs,
+                    hospitalWinner = hospWinner,
+                    hospitalMargin = hospMargin,
+                    meetingWinner = meetWinner,
+                    meetingMargin = meetMargin,
+                    passed = hospWinner == "挂号" && meetWinner == "会议",
+                )
+            } finally {
+                runCatching { destroyNative(h) }
+            }
+        }
 
         internal fun competingSlice(candidates: List<Candidate>): Pair<Int, Int>? {
             if (candidates.size < 2) return null
@@ -177,7 +249,11 @@ internal class NeuralRerankerSession(
         ): List<Candidate> {
             val slice = candidates.subList(start, end)
             val ranked = slice.indices
-                .map { i -> i to (slice[i].score + lambda * neuralScores[i]) }
+                .map { i ->
+                    val charLen = slice[i].text.length.coerceIn(1, 6).toDouble()
+                    val effectiveLambda = lambda * charLen.pow(0.65).toFloat()
+                    i to (slice[i].score + effectiveLambda * neuralScores[i])
+                }
                 .sortedWith(compareByDescending<Pair<Int, Float>> { it.second }.thenBy { it.first })
             val result = ArrayList<Candidate>(candidates.size)
             for (i in 0 until start) result.add(candidates[i])

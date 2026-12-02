@@ -65,6 +65,8 @@ internal class InputSessionCoordinator(
             allowChinese = bridge.route.allowChinese,
             privateInput = bridge.route.privateInput,
             schemeHints = state.schemeHints.takeUnless { changedScheme },
+            aiModelActive = isAiActiveFor(bridge),
+            aiPromotedText = null,
         )
         publish()
         if (bridge.route.allowChinese) {
@@ -82,16 +84,36 @@ internal class InputSessionCoordinator(
         rollingContext = ""
         editor?.detach()
         editor = null
-        state = state.copy(composition = Composition())
+        state = state.copy(composition = Composition(), aiPromotedText = null)
         publish()
         resetEngine(token, clearContext = true)
+    }
+
+    fun refreshAiStatus() {
+        val active = isAiActiveFor(editor)
+        if (state.aiModelActive != active) {
+            state = state.copy(aiModelActive = active, aiPromotedText = if (active) state.aiPromotedText else null)
+            publish()
+        }
+    }
+
+    private fun isAiActiveFor(bridge: EditorActionBridge?): Boolean {
+        if (!state.settings.neuralRerankEnabled) return false
+        if (reranker?.isModelReady() != true) return false
+        if (bridge == null) return true
+        return bridge.route.allowChinese && bridge.route.allowLearning && !bridge.route.privateInput
     }
 
     fun settings(settings: KeyboardSettings) {
         val modeChanged = state.settings.chineseMode != settings.chineseMode
         if (!settings.neuralRerankEnabled) reranker?.cancelPending()
         desiredMode = settings.chineseMode
-        state = state.copy(settings = settings)
+        state = state.copy(
+            settings = settings,
+            aiModelActive = settings.neuralRerankEnabled && reranker?.isModelReady() == true &&
+                (editor?.let { it.route.allowChinese && it.route.allowLearning && !it.route.privateInput } ?: true),
+            aiPromotedText = if (settings.neuralRerankEnabled) state.aiPromotedText else null,
+        )
         if (modeChanged && Panels.isChinese(panel) && editor?.route?.allowChinese == true) {
             panel = chinesePanel()
             invalidateComposition(clearContext = false)
@@ -373,7 +395,7 @@ internal class InputSessionCoordinator(
             if (!it.active) {
                 bridge.discardComposition()
             } else if (!state.composition.active) bridge.startComposition()
-            state = state.copy(composition = it)
+            state = state.copy(composition = it, aiPromotedText = null, aiModelActive = isAiActiveFor(bridge))
             publish()
             scheduleNeuralRerank(bridge, it, token)
         }
@@ -385,14 +407,18 @@ internal class InputSessionCoordinator(
         if (!comp.active || !state.settings.neuralRerankEnabled || !bridge.route.allowLearning || bridge.route.privateInput) return
         val expectedPreedit = comp.preedit
         val contextSnapshot = rollingContext
-        session.rerankAsync(contextSnapshot, comp.candidates) { _, reranked ->
+        session.rerankAsync(contextSnapshot, comp.candidates) { _, reranked, promoted ->
             postToUi {
                 if (closed || generation != token || editor !== bridge) return@postToUi
                 if (!state.composition.active || state.composition.preedit != expectedPreedit) return@postToUi
                 if (!state.settings.neuralRerankEnabled) return@postToUi
-                state = state.copy(composition = state.composition.copy(candidates = reranked))
-                publish()
                 val top = reranked.firstOrNull()
+                state = state.copy(
+                    composition = state.composition.copy(candidates = reranked),
+                    aiPromotedText = top?.text?.takeIf { promoted },
+                    aiModelActive = isAiActiveFor(bridge),
+                )
+                publish()
                 if (top != null) {
                     worker.execute {
                         if (generation == token && composition.active && composition.preedit == expectedPreedit) {

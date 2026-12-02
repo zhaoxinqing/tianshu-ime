@@ -27,7 +27,10 @@ class MigalaInputMethodService : InputMethodService() {
     private val textRerankerOps by lazy { TextRerankerOperations.get(this) }
     private lateinit var neuralReranker: NeuralRerankerSession
     private val dictionaryObserver = { coordinator.userDictionaryChanged() }
-    private val textRerankerObserver = { neuralReranker.reloadModel() }
+    private val textRerankerObserver = {
+        neuralReranker.reloadModel()
+        coordinator.refreshAiStatus()
+    }
     private lateinit var preferences: ImePreferences
     private val main = Handler(Looper.getMainLooper())
     private var host: KeyboardHost? = null

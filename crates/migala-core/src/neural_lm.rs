@@ -306,7 +306,11 @@ impl NeuralLm {
         let mut combined: Vec<(usize, f32)> = slice
             .iter()
             .enumerate()
-            .map(|(i, c)| (i, c.score + self.lambda * neural_scores[i]))
+            .map(|(i, c)| {
+                let char_len = c.text.chars().count().clamp(1, 6) as f32;
+                let effective_lambda = self.lambda * char_len.powf(0.65);
+                (i, c.score + effective_lambda * neural_scores[i])
+            })
             .collect();
         combined.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 

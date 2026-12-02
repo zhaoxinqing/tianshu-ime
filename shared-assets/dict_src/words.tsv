@@ -6,8 +6,8 @@
 一丁点儿	yi ding dian er	24
 一七	yi qi	22
 一上	yi shang	3
-一下	yi xia	13924
-一下子	yi xia zi	2333
+一下	yi xia	32000
+一下子	yi xia zi	12000
 一不做	yi bu zuo	87
 一不压众	yi bu ya zhong	3
 一不小心	yi bu xiao xin	125
@@ -89,8 +89,8 @@
 一份	yi fen	3677
 一伙	yi huo	491
 一伙儿	yi huo er	3
-一会	yi hui	3178
-一会儿	yi hui er	3200
+一会	yi hui	16000
+一会儿	yi hui er	14000
 一会家	yi hui jia	3
 一传十	yi chuan shi	3
 一似	yi si	3
@@ -307,7 +307,7 @@
 一字长城	yi zi chang cheng	3
 一宗	yi zong	75
 一官半职	yi guan ban zhi	31
-一定	yi ding	25293
+一定	yi ding	28000
 一定不易	yi ding bu yi	3
 一定不移	yi ding bu yi	3
 一定之规	yi ding zhi gui	35
@@ -602,7 +602,7 @@
 一柱擎天	yi zhu qing tian	3
 一树百获	yi shu bai huo	3
 一栖两雄	yi qi liang xiong	3
-一样	yi yang	22569
+一样	yi yang	26000
 一根	yi gen	2778
 一根一板	yi gen yi ban	3
 一案	yi an	169
@@ -672,13 +672,13 @@
 一潭死水	yi tan si shui	12
 一炮打响	yi pao da xiang	12
 一炮而红	yi pao er hong	3
-一点	yi dian	14165
+一点	yi dian	24000
 一点一滴	yi dian yi di	78
 一点一点	yi dian yi dian	133
 一点儿	yi dian er	1058
 一点半点	yi dian ban dian	5
 一点灵犀	yi dian ling xi	3
-一点点	yi dian dian	735
+一点点	yi dian dian	12000
 一点钟	yi dian zhong	3
 一片	yi pian	6931
 一片丹心	yi pian dan xin	3
@@ -731,7 +731,7 @@
 一目五行	yi mu wu hang	3
 一目十行	yi mu shi hang	10
 一目数行	yi mu shu hang	3
-一直	yi zhi	18596
+一直	yi zhi	26000
 一相情原	yi xiang qing yuan	3
 一相情愿	yi xiang qing yuan	8
 一眨巴眼	yi zha ba yan	3
@@ -933,7 +933,7 @@
 一贯道	yi guan dao	3
 一资半级	yi zi ban ji	3
 一走了之	yi zou liao zhi	78
-一起	yi qi	15976
+一起	yi qi	26000
 一跃而起	yi yue er qi	197
 一跌不振	yi die bu zhen	3
 一路	yi lu	2921
@@ -967,7 +967,7 @@
 一辙	yi zhe	3
 一辞同轨	yi ci tong gui	3
 一辞莫赞	yi ci mo zan	3
-一边	yi bian	7114
+一边	yi bian	18000
 一边倒	yi bian dao	80
 一迎一和	yi ying yi he	3
 一还一报	yi huan yi bao	3
@@ -1031,7 +1031,7 @@
 一霎眼	yi sha yan	3
 一霎那	yi sha na	15
 一霎间	yi sha jian	3
-一面	yi mian	6773
+一面	yi mian	14000
 一面之交	yi mian zhi jiao	14
 一面之款	yi mian zhi kuan	3
 一面之缘	yi mian zhi yuan	41
@@ -2053,7 +2053,7 @@
 上京	shang jing	138
 上代	shang dai	60
 上任	shang ren	541
-上传	shang chuan	98
+上传	shang chuan	14000
 上位	shang wei	71
 上体	shang ti	86
 上佳	shang jia	43
@@ -2075,7 +2075,7 @@
 上医医国	shang yi yi guo	3
 上千	shang qian	54
 上升	shang sheng	3747
-上午	shang wu	3088
+上午	shang wu	22000
 上半	shang ban	65
 上半叶	shang ban ye	172
 上半场	shang ban chang	857
@@ -2098,7 +2098,7 @@
 上同调	shang tong diao	5
 上吐下泻	shang tu xia xie	14
 上告	shang gao	59
-上周	shang zhou	572
+上周	shang zhou	10000
 上呼吸道	shang hu xi dao	59
 上品	shang pin	268
 上唇	shang chun	78
@@ -2244,7 +2244,7 @@
 上犹	shang you	16
 上犹县	shang you xian	8
 上环	shang huan	3
-上班	shang ban	1337
+上班	shang ban	20000
 上班族	shang ban zu	216
 上班时间	shang ban shi jian	3
 上田	shang tian	22
@@ -2273,7 +2273,7 @@
 上级	shang ji	3243
 上级领导	shang ji ling dao	3
 上纲上线	shang gang shang xian	15
-上线	shang xian	657
+上线	shang xian	14000
 上缴	shang jiao	155
 上网	shang wang	849
 上联	shang lian	58
@@ -2369,7 +2369,7 @@
 下世	xia shi	17
 下丘脑	xia qiu nao	247
 下个星期	xia ge xing qi	3
-下个月	xia ge yue	3
+下个月	xia ge yue	10000
 下中农	xia zhong nong	11
 下乔迁谷	xia qiao qian gu	3
 下九	xia jiu	3
@@ -2395,7 +2395,7 @@
 下力	xia li	3
 下功夫	xia gong fu	265
 下劲	xia jin	3
-下午	xia wu	4712
+下午	xia wu	24000
 下午茶	xia wu cha	3
 下半	xia ban	3
 下半场	xia ban chang	827
@@ -2415,7 +2415,7 @@
 下台	xia tai	183
 下台阶	xia tai jie	3
 下同	xia tong	110
-下周	xia zhou	77
+下周	xia zhou	12000
 下咽	xia yan	73
 下品	xia pin	73
 下唇	xia chun	82
@@ -2528,7 +2528,7 @@
 下片	xia pian	3
 下狠心	xia hen xin	33
 下狱	xia yu	196
-下班	xia ban	623
+下班	xia ban	20000
 下生	xia sheng	3
 下田	xia tian	27
 下界	xia jie	122
@@ -2589,7 +2589,7 @@
 下车之始	xia che zhi shi	3
 下车作威	xia che zuo wei	3
 下车泣罪	xia che qi zui	3
-下载	xia zai	1151
+下载	xia zai	18000
 下辈	xia bei	7
 下辈子	xia bei zi	36
 下辖	xia xia	1097
@@ -2613,8 +2613,8 @@
 下陵上替	xia ling shang ti	3
 下陷	xia xian	95
 下集	xia ji	13
-下雨	xia yu	481
-下雪	xia xue	145
+下雨	xia yu	16000
+下雪	xia xue	12000
 下面	xia mian	3980
 下颌	xia he	263
 下颌骨	xia he gu	57
@@ -2941,7 +2941,7 @@
 不好	bu hao	5027
 不好受	bu hao shou	3
 不好惹	bu hao re	32
-不好意思	bu hao yi si	829
+不好意思	bu hao yi si	18000
 不好过	bu hao guo	81
 不如	bu ru	2518
 不如人意	bu ru ren yi	16
@@ -2978,6 +2978,7 @@
 不宜	bu yi	1290
 不实	bu shi	3
 不实之词	bu shi zhi ci	9
+不客气	bu ke qi	12000
 不宣而战	bu xuan er zhan	23
 不容	bu rong	655
 不容分说	bu rong fen shuo	39
@@ -3282,7 +3283,8 @@
 不甘雌伏	bu gan ci fu	3
 不甚了了	bu shen liao liao	25
 不生不灭	bu sheng bu mie	18
-不用	bu yong	2829
+不用	bu yong	20000
+不用了	bu yong le	14000
 不用说	bu yong shuo	12
 不用谢	bu yong xie	3
 不由	bu you	720
@@ -3394,7 +3396,7 @@
 不等号	bu deng hao	9
 不等式	bu deng shi	103
 不算	bu suan	1651
-不管	bu guan	4727
+不管	bu guan	18000
 不管一二	bu guan yi er	3
 不管三七二十一	bu guan san qi er shi yi	46
 不管不顾	bu guan bu gu	37
@@ -3465,7 +3467,7 @@
 不自禁	bu zi jin	283
 不自量	bu zi liang	7
 不自量力	bu zi liang li	72
-不至于	bu zhi yu	644
+不至于	bu zhi yu	10000
 不致	bu zhi	846
 不舍昼夜	bu she zhou ye	3
 不舞之鹤	bu wu zhi he	3
@@ -3607,7 +3609,7 @@
 不辩菽麦	bu bian shu mai	3
 不辱使命	bu ru shi ming	28
 不迁之庙	bu qian zhi miao	3
-不过	bu guo	17372
+不过	bu guo	24000
 不过如此	bu guo ru ci	52
 不过尔尔	bu guo er er	17
 不过意	bu guo yi	24
@@ -3663,6 +3665,7 @@
 不随意肌	bu sui yi ji	4
 不雅	bu ya	3
 不雅观	bu ya guan	3
+不需要	bu xu yao	14000
 不露圭角	bu lu gui jiao	3
 不露声色	bu lu sheng se	42
 不露形色	bu lu xing se	3
@@ -3851,7 +3854,7 @@
 专辑	zhuan ji	125
 专递	zhuan di	3
 专长	zhuan chang	191
-专门	zhuan men	8512
+专门	zhuan men	16000
 专门利人	zhuan men li ren	5
 专门化	zhuan men hua	54
 专门家	zhuan men jia	6
@@ -4830,7 +4833,8 @@
 中医师	zhong yi shi	11
 中医药	zhong yi yao	168
 中医院	zhong yi yuan	45
-中午	zhong wu	1449
+中午	zhong wu	20000
+中午好	zhong wu hao	6000
 中华	zhong hua	2446
 中华人民共和国	zhong hua ren min gong he guo	9989
 中华全国体育总会	zhong hua quan guo ti yu zong hui	18
@@ -5125,7 +5129,7 @@
 中石器时代	zhong shi qi shi dai	29
 中研院	zhong yan yuan	4
 中碳钢	zhong tan gang	9
-中秋	zhong qiu	163
+中秋	zhong qiu	12000
 中秋节	zhong qiu jie	133
 中科	zhong ke	61
 中科院	zhong ke yuan	246
@@ -5595,7 +5599,7 @@
 为五斗米折腰	wei wu dou mi zhe yao	4
 为人师表	wei ren shi biao	44
 为人说项	wei ren shuo xiang	3
-为什么	wei shen me	9561
+为什么	wei shen me	25000
 为仁不富	wei ren bu fu	3
 为伍	wei wu	112
 为何	wei he	2217
@@ -5753,7 +5757,7 @@
 主权	zhu quan	2129
 主权国	zhu quan guo	7
 主权国家	zhu quan guo jia	3
-主板	zhu ban	103
+主板	zhu ban	10000
 主枝	zhu zhi	11
 主根	zhu gen	55
 主格	zhu ge	13
@@ -5797,6 +5801,7 @@
 主裁	zhu cai	23
 主裁判	zhu cai pan	189
 主要	zhu yao	57991
+主要是	zhu yao shi	14000
 主要矛盾	zhu yao mao dun	162
 主见	zhu jian	181
 主观	zhu guan	1139
@@ -6550,7 +6555,7 @@
 九宗七祖	jiu zong qi zu	3
 九宫	jiu gong	110
 九宫山	jiu gong shan	291
-九宫格	jiu gong ge	3
+九宫格	jiu gong ge	14000
 九家	jiu jia	30
 九寨沟	jiu zhai gou	120
 九寨沟县	jiu zhai gou xian	3
@@ -6674,7 +6679,7 @@
 乞食	qi shi	34
 乞骸骨	qi hai gu	5
 也好	ye hao	2084
-也就是说	ye jiu shi shuo	1430
+也就是说	ye jiu shi shuo	12000
 也罢	ye ba	708
 也许	ye xu	6846
 也门	ye men	234
@@ -6909,7 +6914,7 @@
 买关节	mai guan jie	3
 买办	mai ban	251
 买办阶级	mai ban jie ji	3
-买单	mai dan	97
+买单	mai dan	12000
 买卖	mai mai	1832
 买卖人	mai mai ren	20
 买卖婚姻	mai mai hun yin	3
@@ -7456,7 +7461,7 @@
 二级	er ji	1863
 二线	er xian	95
 二维	er wei	157
-二维码	er wei ma	4
+二维码	er wei ma	16000
 二缶钟惑	er fou zhong huo	3
 二缶锺惑	er fou zhong huo	3
 二老	er lao	219
@@ -7661,7 +7666,7 @@
 云窗月户	yun chuang yue hu	3
 云窗雾阁	yun chuang wu ge	3
 云窗霞户	yun chuang xia hu	3
-云端	yun duan	95
+云端	yun duan	12000
 云篦	yun bi	3
 云罗天网	yun luo tian wang	3
 云翳	yun yi	11
@@ -8526,7 +8531,7 @@
 享用	xiang yong	489
 享福	xiang fu	96
 享誉	xiang yu	158
-京东	jing dong	70
+京东	jing dong	16000
 京九铁路	jing jiu tie lu	283
 京二胡	jing er hu	3
 京兆	jing zhao	110
@@ -8837,7 +8842,7 @@
 人工岛	ren gong dao	26
 人工授精	ren gong shou jing	68
 人工智慧	ren gong zhi hui	3
-人工智能	ren gong zhi neng	151
+人工智能	ren gong zhi neng	18000
 人工林	ren gong lin	34
 人工河	ren gong he	9
 人工流产	ren gong liu chan	66
@@ -9113,6 +9118,7 @@
 亿测	yi ce	3
 亿辛万苦	yi xin wan ku	3
 什么	shen me	59317
+什么时候	shen me shi hou	18000
 什么样	shen me yang	1849
 什件	shi jian	3
 什件儿	shi jian er	3
@@ -9214,7 +9220,7 @@
 今夕	jin xi	36
 今夕何夕	jin xi he xi	3
 今夜	jin ye	753
-今天	jin tian	15960
+今天	jin tian	38000
 今宵	jin xiao	34
 今岁	jin sui	3
 今年	jin nian	9959
@@ -9227,7 +9233,7 @@
 今昔之感	jin xi zhi gan	3
 今是昔非	jin shi xi fei	3
 今是昨非	jin shi zuo fei	3
-今晚	jin wan	1509
+今晚	jin wan	12000
 今晨	jin chen	36
 今月古月	jin yue gu yue	3
 今朝	jin zhao	130
@@ -9428,8 +9434,9 @@
 付排	fu pai	3
 付方	fu fang	3
 付梓	fu zi	5
-付款	fu kuan	279
+付款	fu kuan	14000
 付款条件	fu kuan tiao jian	3
+付款码	fu kuan ma	10000
 付清	fu qing	60
 付现	fu xian	12
 付给	fu gei	297
@@ -9561,7 +9568,7 @@
 代用	dai yong	39
 代用品	dai yong pin	16
 代电	dai dian	3
-代码	dai ma	2049
+代码	dai ma	18000
 代码段	dai ma duan	4
 代称	dai cheng	73
 代笔	dai bi	21
@@ -10087,6 +10094,7 @@
 企业化	qi ye hua	40
 企业家	qi ye jia	596
 企业形象	qi ye xing xiang	3
+企业微信	qi ye wei xin	10000
 企业界	qi ye jie	116
 企事业	qi shi ye	188
 企仰	qi yang	3
@@ -10380,7 +10388,7 @@
 优先股	you xian gu	11
 优劣	you lie	403
 优势	you shi	5811
-优化	you hua	952
+优化	you hua	16000
 优厚	you hou	129
 优哉游哉	you zai you zai	19
 优孟	you meng	257
@@ -10522,7 +10530,7 @@
 会计科目	kuai ji ke mu	3
 会议	hui yi	28363
 会议厅	hui yi ting	45
-会议室	hui yi shi	594
+会议室	hui yi shi	12000
 会议展览	hui yi zhan lan	3
 会诊	hui zhen	94
 会试	hui shi	476
@@ -10842,7 +10850,7 @@
 估测	gu ce	12
 估算	gu suan	293
 估衣	gu yi	7
-估计	gu ji	3893
+估计	gu ji	18000
 估评	gu ping	3
 估量	gu liang	194
 伴侣	ban lü	282
@@ -10935,7 +10943,7 @@
 但凡	dan fan	221
 但愿	dan yuan	458
 但愿如此	dan yuan ru ci	3
-但是	dan shi	28055
+但是	dan shi	35000
 但求无过	dan qiu wu guo	11
 但见	dan jian	3
 位不期骄	wei bu qi jiao	3
@@ -11150,7 +11158,7 @@
 体校	ti xiao	51
 体格	ti ge	679
 体格检查	ti ge jian cha	3
-体检	ti jian	583
+体检	ti jian	14000
 体检表	ti jian biao	22
 体毛	ti mao	48
 体法	ti fa	3
@@ -11204,7 +11212,7 @@
 体面	ti mian	353
 体面地	ti mian de	3
 体香	ti xiang	3
-体验	ti yan	1688
+体验	ti yan	18000
 体魄	ti po	122
 何不	he bu	806
 何为	he wei	188
@@ -11348,7 +11356,7 @@
 余韵	yu yun	17
 余韵流风	yu yun liu feng	3
 余项	yu xiang	23
-余额	yu e	540
+余额	yu e	12000
 余风	yu feng	3
 余风遗文	yu feng yi wen	3
 余食赘行	yu shi zhui xing	3
@@ -11548,9 +11556,13 @@
 佞臣	ning chen	114
 你争我夺	ni zheng wo duo	19
 你们	ni men	21386
+你可以	ni ke yi	16000
 你唱我和	ni chang wo he	3
+你在	ni zai	16000
 你夺我争	ni duo wo zheng	3
-你好	ni hao	725
+你好	ni hao	25000
+你是	ni shi	18000
+你有	ni you	16000
 你来我往	ni lai wo wang	79
 你死我活	ni si wo huo	201
 你老	ni lao	321
@@ -11993,7 +12005,7 @@
 便函	bian han	3
 便利	bian li	1042
 便利商店	bian li shang dian	3
-便利店	bian li dian	20
+便利店	bian li dian	12000
 便利性	bian li xing	11
 便器	bian qi	3
 便士	bian shi	249
@@ -12181,7 +12193,7 @@
 保外执行	bao wai zhi xing	3
 保姆	bao mu	515
 保媒	bao mei	3
-保存	bao cun	3073
+保存	bao cun	16000
 保宁	bao ning	11
 保守	bao shou	762
 保守主义	bao shou zhu yi	71
@@ -12281,7 +12293,7 @@
 保身	bao shen	3
 保送	bao song	104
 保释	bao shi	47
-保重	bao zhong	216
+保重	bao zhong	8000
 保镖	bao biao	158
 保长	bao zhang	146
 保险	bao xian	2635
@@ -12344,7 +12356,7 @@
 信口胡说	xin kou hu shuo	3
 信口雌黄	xin kou ci huang	32
 信史	xin shi	31
-信号	xin hao	2402
+信号	xin hao	16000
 信号台	xin hao tai	4
 信号处理	xin hao chu li	87
 信号弹	xin hao dan	59
@@ -12465,7 +12477,7 @@
 修剪	xiu jian	95
 修史	xiu shi	56
 修士	xiu shi	45
-修复	xiu fu	610
+修复	xiu fu	14000
 修女	xiu nü	39
 修好	xiu hao	41
 修学	xiu xue	16
@@ -12476,7 +12488,7 @@
 修持	xiu chi	3
 修指甲	xiu zhi jia	3
 修撰	xiu zhuan	14
-修改	xiu gai	5259
+修改	xiu gai	18000
 修改稿	xiu gai gao	5
 修整	xiu zheng	111
 修文	xiu wen	15
@@ -12765,6 +12777,7 @@
 候车室	hou che shi	61
 候选	hou xuan	127
 候选人	hou xuan ren	3708
+候选词	hou xuan ci	10000
 候风	hou feng	3
 候风地动仪	hou feng di dong yi	20
 候马	hou ma	3
@@ -13089,6 +13102,7 @@
 假球	jia qiu	29
 假痴不癫	jia chi bu dian	3
 假痴假呆	jia chi jia dai	3
+假的	jia de	10000
 假相	jia xiang	18
 假眼	jia yan	3
 假结	jia jie	3
@@ -13270,7 +13284,7 @@
 做账	zuo zhang	3
 做贼心虚	zuo zei xin xu	24
 做针线	zuo zhen xian	24
-做饭	zuo fan	991
+做饭	zuo fan	14000
 做鬼	zuo gui	39
 做鬼做神	zuo gui zuo shen	3
 做鬼脸	zuo gui lian	3
@@ -13329,9 +13343,9 @@
 停薪留职	ting xin liu zhi	5
 停课	ting ke	50
 停赛	ting sai	121
-停车	ting che	258
+停车	ting che	14000
 停车位	ting che wei	16
-停车场	ting che chang	152
+停车场	ting che chang	12000
 停车库	ting che ku	3
 停辛伫苦	ting xin zhu ku	3
 停辛贮苦	ting xin zhu ku	3
@@ -13352,6 +13366,7 @@
 健康	jian kang	5971
 健康检查	jian kang jian cha	3
 健康状况	jian kang zhuang kuang	3
+健康码	jian kang ma	6000
 健忘	jian wang	70
 健慰器	jian wei qi	3
 健旺	jian wang	59
@@ -13365,9 +13380,9 @@
 健胃	jian wei	39
 健行	jian xing	3
 健谈	jian tan	28
-健身	jian shen	587
+健身	jian shen	14000
 健身器	jian shen qi	6
-健身房	jian shen fang	113
+健身房	jian shen fang	10000
 健身操	jian shen cao	17
 偭规越矩	mian gui yue ju	3
 偭规错矩	mian gui cuo ju	3
@@ -13841,8 +13856,10 @@
 充沛	chong pei	475
 充溢	chong yi	57
 充满	chong man	4432
-充电	chong dian	304
-充电器	chong dian qi	12
+充电	chong dian	16000
+充电器	chong dian qi	12000
+充电宝	chong dian bao	12000
+充电桩	chong dian zhuang	10000
 充电站	chong dian zhan	3
 充畅	chong chang	3
 充盈	chong ying	91
@@ -14595,7 +14612,7 @@
 全息	quan xi	104
 全才	quan cai	18
 全托	quan tuo	7
-全拼	quan pin	3
+全拼	quan pin	14000
 全攻全守	quan gong quan shou	8
 全数	quan shu	122
 全文	quan wen	599
@@ -14861,7 +14878,7 @@
 公事	gong shi	326
 公事公办	gong shi gong ban	44
 公事房	gong shi fang	3
-公交	gong jiao	286
+公交	gong jiao	14000
 公交站	gong jiao zhan	3
 公交车	gong jiao che	150
 公产	gong chan	123
@@ -14874,6 +14891,7 @@
 公休	gong xiu	13
 公休日	gong xiu ri	3
 公众	gong zhong	2941
+公众号	gong zhong hao	14000
 公会	gong hui	187
 公伤	gong shang	3
 公余	gong yu	3
@@ -15093,7 +15111,7 @@
 公私兼顾	gong si jian gu	40
 公私合营	gong si he ying	3
 公秉	gong bing	3
-公积金	gong ji jin	556
+公积金	gong ji jin	12000
 公称	gong cheng	5
 公立	gong li	254
 公立学校	gong li xue xiao	3
@@ -15460,13 +15478,13 @@
 关掉	guan diao	80
 关文	guan wen	19
 关断	guan duan	3
-关机	guan ji	104
+关机	guan ji	12000
 关栈	guan zhan	3
 关格	guan ge	3
 关楼	guan lou	3
 关汉卿	guan han qing	60
 关河	guan he	9
-关注	guan zhu	5229
+关注	guan zhu	18000
 关津	guan jin	3
 关涉	guan she	81
 关照	guan zhao	334
@@ -15500,6 +15518,7 @@
 关连	guan lian	81
 关键	guan jian	5721
 关键字	guan jian zi	151
+关键是	guan jian shi	14000
 关键期	guan jian qi	13
 关键词	guan jian ci	116
 关门	guan men	527
@@ -15726,12 +15745,12 @@
 其味无穷	qi wei wu qiong	3
 其外	qi wai	3
 其它	qi ta	7498
-其实	qi shi	11950
+其实	qi shi	28000
 其实难副	qi shi nan fu	3
 其应如响	qi ying ru xiang	3
 其应若响	qi ying ruo xiang	3
 其时	qi shi	764
-其次	qi ci	2777
+其次	qi ci	14000
 其言也善	qi yan ye shan	10
 其貌不扬	qi mao bu yang	31
 其道无由	qi dao wu you	3
@@ -15976,7 +15995,7 @@
 内化	nei hua	22
 内华达	nei hua da	89
 内卡河	nei ka he	8
-内卷	nei juan	3
+内卷	nei juan	10000
 内厅	nei ting	3
 内参	nei can	241
 内史	nei shi	3
@@ -16001,7 +16020,7 @@
 内奸	nei jian	62
 内妹	nei mei	3
 内子	nei zi	3
-内存	nei cun	884
+内存	nei cun	16000
 内存储器	nei cun chu qi	10
 内学	nei xue	3
 内宅	nei zhai	84
@@ -16218,7 +16237,7 @@
 再融资	zai rong zi	3
 再行	zai xing	473
 再衰三竭	zai shuai san jie	3
-再见	zai jian	343
+再见	zai jian	16000
 再议	zai yi	3
 再说	zai shuo	3065
 再起	zai qi	127
@@ -17238,7 +17257,7 @@
 准点	zhun dian	13
 准生证	zhun sheng zheng	4
 准直	zhun zhi	15
-准确	zhun que	2668
+准确	zhun que	16000
 准确性	zhun que xing	164
 准线	zhun xian	16
 准绳	zhun sheng	63
@@ -17823,6 +17842,7 @@
 出厂价格	chu chang jia ge	3
 出去	chu qu	9979
 出发	chu fa	3887
+出发了	chu fa le	8000
 出发点	chu fa dian	398
 出口	chu kou	8237
 出口伤人	chu kou shang ren	15
@@ -17886,7 +17906,7 @@
 出岔子	chu cha zi	17
 出巡	chu xun	77
 出工	chu gong	18
-出差	chu chai	409
+出差	chu chai	14000
 出差错	chu cha cuo	3
 出师	chu shi	221
 出师不利	chu shi bu li	17
@@ -17971,7 +17991,7 @@
 出租	chu zu	251
 出租屋	chu zu wu	5
 出租汽车	chu zu qi che	105
-出租车	chu zu che	395
+出租车	chu zu che	12000
 出笼	chu long	43
 出类拔萃	chu lei ba cui	117
 出纳	chu na	79
@@ -18243,7 +18263,7 @@
 分久必合	fen jiu bi he	10
 分书	fen shu	3
 分争	fen zheng	20
-分享	fen xiang	3091
+分享	fen xiang	18000
 分付	fen fu	292
 分会	fen hui	436
 分会场	fen hui chang	17
@@ -18313,7 +18333,7 @@
 分局	fen ju	410
 分层	fen ceng	178
 分居	fen ju	99
-分屏	fen ping	3
+分屏	fen ping	8000
 分属	fen shu	273
 分岐	fen qi	3
 分岔	fen cha	26
@@ -18580,7 +18600,7 @@
 切当	qie dang	6
 切忌	qie ji	153
 切成	qie cheng	3
-切换	qie huan	90
+切换	qie huan	16000
 切断	qie duan	464
 切望	qie wang	8
 切树倒根	qie shu dao gen	3
@@ -18818,7 +18838,7 @@
 刚中柔外	gang zhong rou wai	3
 刚体	gang ti	207
 刚健	gang jian	56
-刚刚	gang gang	4585
+刚刚	gang gang	18000
 刚劲	gang jing	46
 刚勇	gang yong	3
 刚好	gang hao	667
@@ -18831,7 +18851,7 @@
 刚愎	gang bi	27
 刚愎自用	gang bi zi yong	43
 刚戾自用	gang li zi yong	3
-刚才	gang cai	5617
+刚才	gang cai	18000
 刚果	gang guo	313
 刚果共和国	gang guo gong he guo	8
 刚果民主共和国	gang guo min zhu gong he guo	14
@@ -19013,7 +19033,7 @@
 删节号	shan jie hao	3
 删节本	shan jie ben	3
 删补	shan bu	3
-删除	shan chu	358
+删除	shan chu	16000
 判令	pan ling	13
 判例	pan li	73
 判决	pan jue	1181
@@ -19202,6 +19222,7 @@
 别开一格	bie kai yi ge	3
 别开生面	bie kai sheng mian	67
 别开蹊径	bie kai xi jing	3
+别忘了	bie wang le	10000
 别情	bie qing	27
 别扭	bie niu	270
 别抱琵琶	bie bao pi pa	3
@@ -19285,17 +19306,20 @@
 刮野扫地	gua ye sao di	3
 刮铲	gua chan	3
 刮面	gua mian	3
-刮风	gua feng	102
+刮风	gua feng	10000
 刮骨	gua gu	3
 刮骨去毒	gua gu qu du	3
 刮骨抽筋	gua gu chou jin	3
 刮鼻子	gua bi zi	3
+到了	dao le	20000
 到任	dao ren	111
 到位	dao wei	852
 到场	dao chang	145
 到处	dao chu	3414
 到头	dao tou	198
 到头来	dao tou lai	297
+到家	dao jia	16000
+到家了	dao jia le	12000
 到岸价	dao an jia	3
 到底	dao di	6043
 到庭	dao ting	21
@@ -19394,12 +19418,13 @@
 刷子	shua zi	97
 刷屏	shua ping	3
 刷拉	shua la	7
-刷新	shua xin	201
+刷新	shua xin	14000
 刷新率	shua xin lü	3
 刷新纪录	shua xin ji lu	3
+刷机	shua ji	6000
 刷毛	shua mao	16
 刷洗	shua xi	32
-刷牙	shua ya	113
+刷牙	shua ya	10000
 刷白	shua bai	11
 刷耻	shua chi	3
 券商	quan shang	228
@@ -19637,7 +19662,7 @@
 前夕	qian xi	782
 前夜	qian ye	84
 前大灯	qian da deng	3
-前天	qian tian	271
+前天	qian tian	10000
 前夫	qian fu	54
 前头	qian tou	315
 前奏	qian zou	131
@@ -19711,7 +19736,7 @@
 前程远大	qian cheng yuan da	3
 前空翻	qian kong fan	5
 前站	qian zhan	24
-前端	qian duan	312
+前端	qian duan	12000
 前线	qian xian	1325
 前缀	qian zhui	51
 前缘	qian yuan	178
@@ -20323,11 +20348,11 @@
 加格达奇	jia ge da qi	5
 加气	jia qi	6
 加沙	jia sha	64
-加油	jia you	417
+加油	jia you	18000
 加油加醋	jia you jia cu	3
 加油添酱	jia you tian jiang	39
 加油添醋	jia you tian cu	13
-加油站	jia you zhan	111
+加油站	jia you zhan	10000
 加法	jia fa	84
 加注	jia zhu	39
 加泰罗尼亚	jia tai luo ni ya	38
@@ -20336,13 +20361,13 @@
 加深	jia shen	740
 加添	jia tian	21
 加温	jia wen	66
-加湿器	jia shi qi	10
+加湿器	jia shi qi	8000
 加满	jia man	3
 加演	jia yan	4
 加点	jia dian	68
 加热	jia re	1005
 加特林	jia te lin	24
-加班	jia ban	686
+加班	jia ban	16000
 加班加点	jia ban jia dian	102
 加班费	jia ban fei	74
 加的夫	jia de fu	23
@@ -20370,7 +20395,7 @@
 加赛	jia sai	17
 加足马力	jia zu ma li	3
 加车	jia che	3
-加载	jia zai	77
+加载	jia zai	14000
 加进	jia jin	131
 加速	jia su	3517
 加速器	jia su qi	277
@@ -20511,7 +20536,7 @@
 动词	dong ci	277
 动起	dong qi	3
 动身	dong shen	649
-动车	dong che	36
+动车	dong che	12000
 动轮	dong lun	14
 动辄	dong zhe	215
 动辄得咎	dong zhe de jiu	11
@@ -20959,7 +20984,7 @@
 包头	bao tou	199
 包头市	bao tou shi	45
 包夹	bao jia	3
-包子	bao zi	162
+包子	bao zi	14000
 包孕	bao yun	3
 包容	bao rong	152
 包容心	bao rong xin	3
@@ -21435,7 +21460,7 @@
 区闻陬见	qu wen zou jian	3
 区隔	qu ge	3
 医书	yi shu	81
-医保	yi bao	273
+医保	yi bao	14000
 医务	yi wu	331
 医务人员	yi wu ren yuan	3
 医务室	yi wu shi	16
@@ -21468,7 +21493,7 @@
 医治	yi zhi	370
 医王	yi wang	3
 医理	yi li	43
-医生	yi sheng	4263
+医生	yi sheng	20000
 医疗	yi liao	3488
 医疗保健	yi liao bao jian	3
 医疗保险	yi liao bao xian	200
@@ -21480,7 +21505,7 @@
 医药	yi yao	3417
 医药学	yi yao xue	27
 医道	yi dao	74
-医院	yi yuan	7376
+医院	yi yuan	22000
 匾文	bian wen	3
 匾额	bian e	1798
 匿伏	ni fu	3
@@ -21697,7 +21722,7 @@
 十风五雨	shi feng wu yu	3
 十魔九难	shi mo jiu nan	3
 十鼠同穴	shi shu tong xue	3
-千万	qian wan	2361
+千万	qian wan	14000
 千万买邻	qian wan mai lin	3
 千丈	qian zhang	85
 千丝万缕	qian si wan lü	108
@@ -21952,7 +21977,7 @@
 升汞	sheng gong	3
 升沉	sheng chen	10
 升涨	sheng zhang	3
-升温	sheng wen	234
+升温	sheng wen	10000
 升火	sheng huo	3
 升班	sheng ban	5
 升班马	sheng ban ma	56
@@ -21979,6 +22004,7 @@
 午前	wu qian	21
 午后	wu hou	331
 午夜	wu ye	231
+午安	wu an	6000
 午宴	wu yan	37
 午市	wu shi	3
 午时	wu shi	146
@@ -21989,10 +22015,10 @@
 午觉	wu jiao	58
 午门	wu men	3000
 午间	wu jian	92
-午餐	wu can	267
+午餐	wu can	14000
 午餐会	wu can hui	21
 午餐肉	wu can rou	3
-午饭	wu fan	491
+午饭	wu fan	16000
 午马	wu ma	4
 半三不四	ban san bu si	3
 半上半下	ban shang ban xia	3
@@ -22463,7 +22489,7 @@
 单点	dan dian	11
 单点故障	dan dian gu zhang	3
 单片机	dan pian ji	8
-单独	dan du	2307
+单独	dan du	14000
 单瓣	dan ban	25
 单用	dan yong	3
 单瘫	dan tan	3
@@ -23057,6 +23083,7 @@
 卡达	ka da	6
 卡通	ka tong	117
 卡门	ka men	81
+卡顿	ka dun	10000
 卢克索	lu ke suo	22
 卢卡	lu ka	19
 卢卡斯	lu ka si	18
@@ -23323,7 +23350,7 @@
 即令	ji ling	275
 即以其人之道	ji yi qi ren zhi dao	12
 即位	ji wei	1214
-即使	ji shi	6462
+即使	ji shi	18000
 即便	ji bian	2075
 即兴	ji xing	160
 即兴之作	ji xing zhi zuo	7
@@ -23436,7 +23463,7 @@
 卸装	xie zhuang	7
 卸货	xie huo	31
 卸车	xie che	19
-卸载	xie zai	25
+卸载	xie zai	10000
 卸过	xie guo	3
 卸除	xie chu	3
 卿卿	qing qing	14
@@ -23536,7 +23563,7 @@
 厉兵秣马	li bing mo ma	11
 厉兵粟马	li bing su ma	3
 厉声	li sheng	977
-厉害	li hai	3850
+厉害	li hai	16000
 厉禁	li jin	3
 厉精图治	li jing tu zhi	3
 厉精更始	li jing geng shi	3
@@ -23790,7 +23817,7 @@
 原木	yuan mu	63
 原本	yuan ben	1923
 原材料	yuan cai liao	958
-原来	yuan lai	15084
+原来	yuan lai	20000
 原来如此	yuan lai ru ci	276
 原样	yuan yang	75
 原核	yuan he	107
@@ -23868,6 +23895,7 @@
 厮打	si da	110
 厮杀	si sha	505
 厮混	si hun	68
+去不了	qu bu liao	10000
 去世	qu shi	1590
 去伪存真	qu wei cun zhen	14
 去住两难	qu zhu liang nan	3
@@ -24151,7 +24179,7 @@
 双抢	shuang qiang	16
 双拐	shuang guai	21
 双拥	shuang yong	863
-双拼	shuang pin	3
+双拼	shuang pin	14000
 双挂号	shuang gua hao	3
 双数	shuang shu	77
 双文	shuang wen	6
@@ -24376,7 +24404,7 @@
 反本	fan ben	3
 反朴归真	fan pu gui zhen	3
 反杜林论	fan du lin lun	3
-反正	fan zheng	2166
+反正	fan zheng	18000
 反正拨乱	fan zheng bo luan	3
 反比	fan bi	174
 反比例	fan bi li	7
@@ -24476,6 +24504,7 @@
 反馈	fan kui	514
 反驳	fan bo	409
 反骄破满	fan jiao po man	3
+发一下	fa yi xia	12000
 发一分光	fa yi fen guang	3
 发上冲冠	fa shang chong guan	3
 发上指冠	fa shang zhi guan	3
@@ -24563,6 +24592,7 @@
 发式	fa shi	34
 发引	fa yin	3
 发引千钧	fa yin qian jun	3
+发微信	fa wei xin	12000
 发怒	fa nu	284
 发怒冲冠	fa nu chong guan	3
 发怒穿冠	fa nu chuan guan	3
@@ -24582,6 +24612,7 @@
 发慌	fa huang	23
 发憷	fa chu	9
 发懒	fa lan	5
+发我	fa wo	14000
 发扬	fa yang	844
 发扬光大	fa yang guang da	104
 发扬蹈厉	fa yang dao li	3
@@ -24633,14 +24664,16 @@
 发泡剂	fa pao ji	20
 发泡胶	fa pao jiao	3
 发洋财	fa yang cai	4
+发消息	fa xiao xi	14000
 发源	fa yuan	440
 发源地	fa yuan di	562
 发火	fa huo	138
 发炎	fa yan	126
 发点	fa dian	3
-发烧	fa shao	249
+发烧	fa shao	16000
 发烧友	fa shao you	37
 发热	fa re	388
+发版	fa ban	8000
 发牌	fa pai	22
 发牢骚	fa lao sao	96
 发物	fa wu	3
@@ -24675,7 +24708,7 @@
 发神经	fa shen jing	12
 发祥	fa xiang	7
 发祥地	fa xiang di	400
-发票	fa piao	271
+发票	fa piao	14000
 发福	fa fu	21
 发科打诨	fa ke da hun	3
 发稿	fa gao	113
@@ -24692,6 +24725,8 @@
 发纵指使	fa zong zhi shi	3
 发纵指示	fa zong zhi shi	3
 发给	fa gei	483
+发给你	fa gei ni	16000
+发给我	fa gei wo	14000
 发综指示	fa zong zhi shi	3
 发绿	fa lü	7
 发网	fa wang	3
@@ -24753,8 +24788,9 @@
 发运	fa yun	37
 发还	fa huan	60
 发迹	fa ji	99
-发送	fa song	585
+发送	fa song	18000
 发送器	fa song qi	3
+发邮件	fa you jian	10000
 发配	fa pei	110
 发酒疯	fa jiu feng	12
 发酵	fa jiao	358
@@ -24825,6 +24861,7 @@
 取平	qu ping	3
 取得	qu de	11882
 取得胜利	qu de sheng li	3
+取快递	qu kuai di	10000
 取悦	qu yue	149
 取景	qu jing	30
 取景器	qu jing qi	4
@@ -24837,7 +24874,7 @@
 取水	qu shui	119
 取法	qu fa	67
 取法乎上	qu fa hu shang	3
-取消	qu xiao	3052
+取消	qu xiao	16000
 取火	qu huo	3
 取现	qu xian	64
 取用	qu yong	55
@@ -24861,7 +24898,7 @@
 取青妃白	qu qing fei bai	3
 取青媲白	qu qing pi bai	3
 取齐	qu qi	30
-受不了	shou bu liao	535
+受不了	shou bu liao	10000
 受业	shou ye	97
 受事	shou shi	3
 受众	shou zhong	244
@@ -25242,7 +25279,7 @@
 口粮	kou liang	139
 口紧	kou jin	3
 口红	kou hong	90
-口罩	kou zhao	136
+口罩	kou zhao	14000
 口耳之学	kou er zhi xue	3
 口耳并重	kou er bing zhong	3
 口耳相传	kou er xiang chuan	3
@@ -25468,7 +25505,7 @@
 另一面	ling yi mian	3
 另册	ling ce	14
 另加	ling jia	42
-另外	ling wai	10239
+另外	ling wai	20000
 另存	ling cun	3
 另存为	ling cun wei	3
 另寄	ling ji	3
@@ -25530,14 +25567,14 @@
 只怕	zhi pa	2702
 只怕有心人	zhi pa you xin ren	7
 只是	zhi shi	4875
-只有	zhi you	5622
+只有	zhi you	24000
 只欠东风	zhi qian dong feng	14
 只此	zhi ci	3
 只此一家	zhi ci yi jia	262
 只知其一	zhi zhi qi shan	26
 只管	zhi guan	1041
 只能	zhi neng	6263
-只要	zhi yao	10675
+只要	zhi yao	22000
 只见	zhi jian	8906
 只言片语	zhi yan pian yu	34
 只许州官放火	zhi xu zhou guan fang huo	5
@@ -25615,6 +25652,7 @@
 叮问	ding wen	3
 可丁可卯	ke ding ke mao	3
 可不	ke bu	1415
+可不可以	ke bu ke yi	14000
 可不是	ke bu shi	1247
 可乐	ke le	111
 可乘之机	ke cheng zhi ji	132
@@ -25622,6 +25660,7 @@
 可亲	ke qin	63
 可以	ke yi	70958
 可以攻玉	ke yi gong yu	7
+可以的	ke yi de	18000
 可传	ke chuan	3
 可伦坡	ke lun po	3
 可体	ke ti	4
@@ -25687,7 +25726,7 @@
 可敬	ke jing	67
 可数	ke shu	24
 可数名词	ke shu ming ci	3
-可是	ke shi	14820
+可是	ke shi	22000
 可有可无	ke you ke wu	61
 可望	ke wang	296
 可望而不可即	ke wang er bu ke ji	13
@@ -26171,7 +26210,7 @@
 吃闲饭	chi xian fan	20
 吃零嘴	chi ling zui	3
 吃食	chi shi	115
-吃饭	chi fan	3082
+吃饭	chi fan	24000
 吃饱	chi bao	3
 吃馆子	chi guan zi	10
 吃香	chi xiang	100
@@ -26286,7 +26325,7 @@
 合口	he kou	3
 合叶	he ye	7
 合合	he he	3
-合同	he tong	3572
+合同	he tong	16000
 合同书	he tong shu	10
 合同制	he tong zhi	34
 合同工	he tong gong	15
@@ -26710,7 +26749,7 @@
 同案犯	tong an fan	19
 同桌	tong zhuo	68
 同欢	tong huan	3
-同步	tong bu	1056
+同步	tong bu	14000
 同步卫星	tong bu wei xing	10
 同母	tong mu	3
 同母异父	tong mu yi fu	3
@@ -27018,7 +27057,7 @@
 后备	hou bei	517
 后备军	hou bei jun	90
 后备箱	hou bei xiang	6
-后天	hou tian	352
+后天	hou tian	12000
 后天性	hou tian xing	28
 后头	hou tou	311
 后妃	hou fei	228
@@ -27098,7 +27137,7 @@
 后秦	hou qin	137
 后稷	hou ji	3
 后空翻	hou kong fan	12
-后端	hou duan	3
+后端	hou duan	12000
 后继	hou ji	66
 后继乏人	hou ji fa ren	11
 后继无人	hou ji wu ren	16
@@ -27466,8 +27505,8 @@
 含饴弄孙	han yi nong sun	3
 含齿戴发	han chi dai fa	3
 听不懂	ting bu dong	3
-听不清	ting bu qing	3
-听不见	ting bu jian	3
+听不清	ting bu qing	8000
+听不见	ting bu jian	8000
 听不进去	ting bu jin qu	3
 听之任之	ting zhi ren zhi	48
 听事	ting shi	3
@@ -27840,6 +27879,7 @@
 告老还家	gao lao huan jia	3
 告警	gao jing	106
 告诉	gao su	10953
+告诉我	gao su wo	16000
 告诫	gao jie	336
 告语	gao yu	3
 告谢	gao xie	3
@@ -27929,7 +27969,7 @@
 周情孔思	zhou qing kong si	3
 周成王	zhou cheng wang	43
 周折	zhou zhe	120
-周报	zhou bao	127
+周报	zhou bao	10000
 周敦颐	zhou dun yi	21
 周文王	zhou wen wang	95
 周旋	zhou xuan	398
@@ -27943,7 +27983,7 @@
 周期性	zhou qi xing	387
 周期性地	zhou qi xing de	3
 周期表	zhou qi biao	86
-周末	zhou mo	654
+周末	zhou mo	16000
 周村	zhou cun	30
 周村区	zhou cun qu	6
 周杰伦	zhou jie lun	89
@@ -28274,7 +28314,7 @@
 咕噜	gu lu	110
 咕隆	gu long	10
 咖哩	ka li	6
-咖啡	ka fei	1400
+咖啡	ka fei	18000
 咖啡厅	ka fei ting	55
 咖啡因	ka fei yin	95
 咖啡壶	ka fei hu	8
@@ -28348,7 +28388,7 @@
 咱家	za jia	211
 咳唾成珠	ke tuo cheng zhu	3
 咳喘	ke chuan	27
-咳嗽	ke sou	1235
+咳嗽	ke sou	14000
 咳珠唾玉	ke zhu tuo yu	3
 咳痰	ke tan	29
 咳血	ke xie	31
@@ -28542,7 +28582,8 @@
 哈博罗内	ha bo luo nei	13
 哈叭狗	ha ba gou	3
 哈吉	ha ji	17
-哈哈	ha ha	1864
+哈哈	ha ha	25000
+哈哈哈	ha ha ha	22000
 哈哈地笑	ha ha de xiao	3
 哈哈大笑	ha ha da xiao	1577
 哈哈笑	ha ha xiao	3
@@ -28668,6 +28709,7 @@
 哓哓不休	xiao xiao bu xiu	3
 哓音瘏口	xiao yin tu kou	3
 哔叽	bi ji	27
+哔哩哔哩	bi li bi li	10000
 哗世动俗	hua shi dong su	3
 哗世取名	hua shi qu ming	3
 哗世取宠	hua shi qu chong	3
@@ -28733,7 +28775,7 @@
 哪位	na wei	145
 哪儿	na er	2244
 哪吒	ne zha	98
-哪怕	na pa	1038
+哪怕	na pa	12000
 哪样	na yang	64
 哪知	na zhi	3
 哪里	na li	7571
@@ -29063,7 +29105,7 @@
 商品经济	shang pin jing ji	494
 商团	shang tuan	27
 商圈	shang quan	21
-商场	shang chang	730
+商场	shang chang	16000
 商均	shang jun	6
 商城	shang cheng	1270
 商城县	shang cheng xian	4
@@ -29153,6 +29195,7 @@
 啤酒节	pi jiu jie	32
 啤酒花	pi jiu hua	25
 啥子	sha zi	74
+啥时候	sha shi hou	8000
 啦啦队	la la dui	9
 啦啦队长	la la dui zhang	3
 啧啧	ze ze	110
@@ -29488,6 +29531,7 @@
 嗑牙料嘴	ke ya liao zui	3
 嗒然若丧	ta ran ruo sang	3
 嗓子	sang zi	772
+嗓子疼	sang zi teng	10000
 嗓子眼	sang zi yan	58
 嗓子眼儿	sang zi yan er	10
 嗓门	sang men	252
@@ -29524,6 +29568,7 @@
 嗫嗫嚅嚅	nie nie ru ru	12
 嗫嚅	nie ru	161
 嗫嚅小儿	nie ru xiao er	3
+嗯嗯	en en	15000
 嗳声叹气	ai sheng tan qi	3
 嗳气	ai qi	20
 嗳酸	ai suan	3
@@ -29633,7 +29678,7 @@
 嘻皮笑脸	xi pi xiao lian	15
 嘻笑	xi xiao	130
 嘻笑怒骂	xi xiao nu ma	3
-嘿嘿	hei hei	965
+嘿嘿	hei hei	10000
 噀玉喷珠	xun yu pen zhu	3
 噎住	ye zhu	70
 噘嘴	jue zui	10
@@ -30014,7 +30059,7 @@
 回头见	hui tou jian	33
 回头路	hui tou lu	11
 回娘家	hui niang jia	3
-回家	hui jia	3197
+回家	hui jia	22000
 回山倒海	hui shan dao hai	3
 回山转海	hui shan zhuan hai	3
 回师	hui shi	141
@@ -30071,6 +30116,7 @@
 回水	hui shui	26
 回波	hui bo	45
 回流	hui liu	178
+回消息	hui xiao xi	8000
 回涨	hui zhang	3
 回游	hui you	281
 回溯	hui su	57
@@ -30113,7 +30159,7 @@
 回荡	hui dang	140
 回落	hui luo	331
 回覆	hui fu	3
-回见	hui jian	108
+回见	hui jian	6000
 回访	hui fang	51
 回话	hui hua	111
 回请	hui qing	3
@@ -30524,7 +30570,7 @@
 国币	guo bi	3
 国师	guo shi	1214
 国帑	guo tang	3
-国庆	guo qing	131
+国庆	guo qing	14000
 国庆日	guo qing ri	140
 国庆节	guo qing jie	348
 国库	guo ku	409
@@ -30720,7 +30766,7 @@
 图景	tu jing	57
 图板	tu ban	9
 图林根	tu lin gen	15
-图标	tu biao	40
+图标	tu biao	14000
 图样	tu yang	162
 图案	tu an	2643
 图法	tu fa	16
@@ -31150,6 +31196,7 @@
 在色之戒	zai se zhi jie	3
 在读	zai du	131
 在谷满谷	zai gu man gu	3
+在路上	zai lu shang	14000
 在逃犯	zai tao fan	3
 在野	zai ye	88
 在野党	zai ye dang	86
@@ -31290,6 +31337,7 @@
 地方税	di fang shui	11
 地方色彩	di fang se cai	3
 地旷人稀	di kuang ren xi	3
+地暖	di nuan	8000
 地机	di ji	3
 地权	di quan	30
 地板	di ban	681
@@ -31415,7 +31463,7 @@
 地邻	di lin	3
 地里	di li	572
 地钱	di qian	3
-地铁	di tie	1127
+地铁	di tie	18000
 地铁站	di tie zhan	56
 地铺	di pu	169
 地锦	di jin	4
@@ -32257,7 +32305,7 @@
 堵心	du xin	3
 堵截	du jie	274
 堵死	du si	111
-堵车	du che	49
+堵车	du che	14000
 塌下	ta xia	3
 塌实	ta shi	20
 塌心	ta xin	3
@@ -32366,7 +32414,7 @@
 塞耳盗钟	sai er dao zhong	3
 塞舌尔	sai she er	105
 塞责	se ze	3
-塞车	sai che	55
+塞车	sai che	8000
 塞门	sai men	9
 塞音	se yin	23
 填充	tian chong	231
@@ -32937,7 +32985,7 @@
 复旧如初	fu jiu ru chu	3
 复明	fu ming	303
 复本	fu ben	45
-复杂	fu za	6117
+复杂	fu za	16000
 复杂劳动	fu za lao dong	5
 复杂化	fu za hua	116
 复杂性	fu za xing	307
@@ -32954,7 +33002,7 @@
 复生	fu sheng	114
 复用	fu yong	89
 复电	fu dian	3
-复盘	fu pan	5
+复盘	fu pan	10000
 复眼	fu yan	101
 复种	fu zhong	27
 复种指数	fu zhong zhi shu	32
@@ -33107,7 +33155,7 @@
 外化	wai hua	12
 外区	wai qu	3
 外协	wai xie	3
-外卖	wai mai	20
+外卖	wai mai	18000
 外卡	wai ka	8
 外厉内荏	wai li nei ren	3
 外县	wai xian	36
@@ -33561,7 +33609,7 @@
 夜大学	ye da xue	14
 夜天光	ye tian guang	5
 夜宴	ye yan	54
-夜宵	ye xiao	44
+夜宵	ye xiao	12000
 夜宿	ye su	38
 夜工	ye gong	21
 夜市	ye shi	62
@@ -34209,7 +34257,8 @@
 大棒	da bang	60
 大棚	da peng	59
 大楼	da lou	934
-大概	da gai	3331
+大概	da gai	18000
+大模型	da mo xing	16000
 大模大样	da mu da yang	79
 大樱桃	da ying tao	3
 大檐帽	da yan mao	6
@@ -34906,7 +34955,7 @@
 天梯	tian ti	34
 天棚	tian peng	399
 天正	tian zheng	23
-天气	tian qi	2657
+天气	tian qi	18000
 天气图	tian qi tu	49
 天气形势	tian qi xing shi	3
 天气预报	tian qi yu bao	3
@@ -34956,6 +35005,7 @@
 天物	tian wu	3
 天狗	tian gou	20
 天狼星	tian lang xing	61
+天猫	tian mao	10000
 天王	tian wang	495
 天王星	tian wang xing	102
 天王老子	tian wang lao zi	29
@@ -35155,7 +35205,7 @@
 太和殿	tai he dian	1100
 太太	tai tai	3362
 太夫人	tai fu ren	31
-太好了	tai hao le	3
+太好了	tai hao le	18000
 太妃	tai fei	114
 太妹	tai mei	3
 太始	tai shi	4
@@ -35207,6 +35257,7 @@
 太极剑	tai ji jian	34
 太极图	tai ji tu	29
 太极拳	tai ji quan	200
+太棒了	tai bang le	12000
 太清宫	tai qing gong	13
 太湖	tai hu	502
 太湖县	tai hu xian	3
@@ -35266,6 +35317,7 @@
 太阴	tai yin	112
 太阴历	tai yin li	5
 太阿	tai e	5
+太难了	tai nan le	10000
 太鲁阁	tai lu ge	11
 夫人	fu ren	6539
 夫人城	fu ren cheng	260
@@ -35386,7 +35438,7 @@
 失球	shi qiu	67
 失盗	shi dao	11
 失真	shi zhen	64
-失眠	shi mian	366
+失眠	shi mian	12000
 失着	shi zhao	3
 失礼	shi li	105
 失礼地	shi li de	3
@@ -35518,10 +35570,10 @@
 头班车	tou ban che	3
 头球	tou qiu	270
 头生	tou sheng	20
-头疼	tou teng	372
+头疼	tou teng	12000
 头疼脑热	tou teng nao re	18
 头痒搔跟	tou yang sao gen	3
-头痛	tou tong	671
+头痛	tou tong	12000
 头痛医头	tou tong yi tou	12
 头痛脑热	tou tong nao re	3
 头癣	tou xuan	5
@@ -35974,7 +36026,7 @@
 奖罚	jiang fa	7
 奖罚分明	jiang fa fen ming	5
 奖赏	jiang shang	156
-奖金	jiang jin	1029
+奖金	jiang jin	12000
 奖项	jiang xiang	207
 套中人	tao zhong ren	5
 套交情	tao jiao qing	14
@@ -36289,7 +36341,7 @@
 奶糖	nai tang	7
 奶罩	nai zhao	3
 奶羊	nai yang	9
-奶茶	nai cha	89
+奶茶	nai cha	18000
 奶豆腐	nai dou fu	5
 奶酒	nai jiu	5
 奶酥	nai su	3
@@ -36326,7 +36378,7 @@
 奸险	jian xian	25
 奸雄	jian xiong	40
 她们	ta men	5966
-好不好	hao bu hao	609
+好不好	hao bu hao	14000
 好不容易	hao bu rong yi	579
 好丑	hao chou	3
 好个	hao ge	3
@@ -36363,6 +36415,7 @@
 好吃	hao chi	2799
 好吃好喝	hao chi hao he	37
 好吃懒做	hao chi lan zuo	22
+好吧	hao ba	16000
 好听	hao ting	309
 好哇	hao wa	3
 好善乐施	hao shan le shi	3
@@ -36430,7 +36483,9 @@
 好球	hao qiu	23
 好生	hao sheng	1321
 好生之德	hao sheng zhi de	3
-好看	hao kan	1113
+好用	hao yong	16000
+好的	hao de	38000
+好看	hao kan	18000
 好离好散	hao li hao san	4
 好端端	hao duan duan	291
 好笑	hao xiao	145
@@ -38466,7 +38521,7 @@
 安营扎寨	an ying zha zhai	40
 安葬	an zang	274
 安葬地	an zang de	3
-安装	an zhuang	2382
+安装	an zhuang	16000
 安装包	an zhuang bao	3
 安设	an she	144
 安详	an xiang	176
@@ -38776,7 +38831,7 @@
 定产	ding chan	3
 定亲	ding qin	43
 定价	ding jia	603
-定位	ding wei	1650
+定位	ding wei	14000
 定位球	ding wei qiu	39
 定住	ding zhu	3
 定作	ding zuo	4
@@ -39230,7 +39285,7 @@
 客户	ke hu	3798
 客户服务	ke hu fu wu	87
 客户机	ke hu ji	27
-客户端	ke hu duan	42
+客户端	ke hu duan	12000
 客房	ke fang	345
 客星	ke xing	15
 客服	ke fu	3
@@ -39846,6 +39901,7 @@
 寄寓	ji yu	27
 寄居	ji ju	75
 寄居蟹	ji ju xie	24
+寄快递	ji kuai di	10000
 寄怀	ji huai	3
 寄情	ji qing	21
 寄愁	ji chou	3
@@ -39935,7 +39991,7 @@
 密特朗	mi te lang	47
 密电	mi dian	65
 密电码	mi dian ma	5
-密码	mi ma	1022
+密码	mi ma	18000
 密码保护	mi ma bao hu	3
 密码子	mi ma zi	14
 密码学	mi ma xue	6
@@ -40307,7 +40363,7 @@
 寸阴若岁	cun yin ruo sui	3
 对不上	dui bu shang	25
 对不住	dui bu zhu	125
-对不起	dui bu qi	1052
+对不起	dui bu qi	18000
 对乙酰氨基酚	dui yi xian an ji fen	8
 对了	dui le	695
 对于	dui yu	18058
@@ -40427,12 +40483,12 @@
 对酌	dui zhuo	3
 对酒当歌	dui jiu dang ge	3
 对阵	dui zhen	301
-对面	dui mian	1549
+对面	dui mian	14000
 对面鼓	dui mian gu	3
 对顶角	dui ding jiao	3
 对饮	dui yin	54
 对骂	dui ma	26
-对齐	dui qi	22
+对齐	dui qi	12000
 寺庙	si miao	481
 寺观	si guan	91
 寺院	si yuan	625
@@ -40536,7 +40592,7 @@
 导线	dao xian	240
 导缆器	dao lan qi	3
 导致	dao zhi	6498
-导航	dao hang	801
+导航	dao hang	16000
 导航台	dao hang tai	17
 导航员	dao hang yuan	10
 导览	dao lan	6
@@ -40895,7 +40951,7 @@
 小动	xiao dong	3
 小动作	xiao dong zuo	50
 小包	xiao bao	159
-小区	xiao qu	414
+小区	xiao qu	16000
 小升初	xiao sheng chu	3
 小半	xiao ban	45
 小卒	xiao zu	54
@@ -41197,6 +41253,7 @@
 小票	xiao piao	8
 小秋收	xiao qiu shou	3
 小种	xiao zhong	30
+小程序	xiao cheng xu	14000
 小窗	xiao chuang	26
 小站	xiao zhan	126
 小童	xiao tong	76
@@ -41208,6 +41265,7 @@
 小米面	xiao mi mian	3
 小粉	xiao fen	12
 小精灵	xiao jing ling	27
+小红书	xiao hong shu	18000
 小红帽	xiao hong mao	10
 小组	xiao zu	3116
 小组赛	xiao zu sai	96
@@ -41755,7 +41813,7 @@
 尽然	jin ran	37
 尽瘁	jin cui	8
 尽端	jin duan	3
-尽管	jin guan	7018
+尽管	jin guan	16000
 尽美尽善	jin mei jin shan	3
 尽职	jin zhi	81
 尽职尽责	jin zhi jin ze	38
@@ -41765,7 +41823,7 @@
 尽责	jin ze	26
 尽速	jin su	28
 尽释前嫌	jin shi qian xian	3
-尽量	jin liang	2179
+尽量	jin liang	16000
 尾号	wei hao	7
 尾声	wei sheng	200
 尾大不掉	wei da bu diao	16
@@ -41938,7 +41996,7 @@
 居民楼	ju min lou	17
 居民点	ju min dian	48
 居民身份证	ju min shen fen zheng	3
-居然	ju ran	3172
+居然	ju ran	16000
 居留	ju liu	205
 居留权	ju liu quan	25
 居留证	ju liu zheng	36
@@ -42042,7 +42100,7 @@
 屏气慑息	bing qi she xi	3
 屏气敛息	bing qi lian xi	3
 屏绝	bing jue	3
-屏蔽	ping bi	191
+屏蔽	ping bi	12000
 屏藩	ping fan	23
 屏边	ping bian	3
 屏边苗族自治县	ping bian miao zu zi zhi xian	3
@@ -42774,7 +42832,7 @@
 崩坍	beng tan	7
 崩坏	beng huai	18
 崩塌	beng ta	160
-崩溃	beng kui	898
+崩溃	beng kui	12000
 崩漏	beng lou	25
 崩症	beng zheng	3
 崩盘	beng pan	37
@@ -43049,7 +43107,7 @@
 工质	gong zhi	60
 工贸	gong mao	307
 工贼	gong zei	31
-工资	gong zi	4976
+工资	gong zi	16000
 工资分	gong zi fen	8
 工资卡	gong zi ka	5
 工资总额	gong zi zong e	3
@@ -43267,7 +43325,7 @@
 差一点	cha yi dian	176
 差一点儿	cha yi dian er	15
 差三错四	cha san cuo si	3
-差不多	cha bu duo	2548
+差不多	cha bu duo	18000
 差不离	cha bu li	19
 差之千里	cha zhi qian li	3
 差之毫厘	cha zhi hao li	7
@@ -43602,7 +43660,7 @@
 布尔津	bu er jin	17
 布尔津县	bu er jin xian	6
 布尔诺	bu er nuo	15
-布局	bu ju	2340
+布局	bu ju	14000
 布帆无恙	bu fan wu yang	3
 布帘	bu lian	20
 布帛	bu bo	45
@@ -43939,6 +43997,7 @@
 席门蓬巷	xi men peng xiang	3
 席间	xi jian	105
 席面	xi mian	60
+帮一下	bang yi xia	10000
 帮主	bang zhu	1309
 帮会	bang hui	179
 帮佣	bang yong	7
@@ -43957,7 +44016,8 @@
 帮工	bang gong	28
 帮带	bang dai	13
 帮帮忙	bang bang mang	44
-帮忙	bang mang	991
+帮忙	bang mang	18000
+帮我	bang wo	20000
 帮手	bang shou	394
 帮扶	bang fu	108
 帮教	bang jiao	17
@@ -44122,8 +44182,9 @@
 干咳	gan ke	99
 干哑	qian ya	3
 干哭	gan ku	3
+干啥	gan sha	10000
 干啼湿哭	gan ti shi ku	3
-干嘛	gan ma	3
+干嘛	gan ma	12000
 干嚎	gan hao	16
 干城	gan cheng	24
 干城之将	gan cheng zhi jiang	3
@@ -44391,7 +44452,7 @@
 平服	ping fu	19
 平望	ping wang	4
 平权	ping quan	4
-平板	ping ban	407
+平板	ping ban	14000
 平板仪	ping ban yi	10
 平板车	ping ban che	11
 平林兵	ping lin bing	3
@@ -44533,6 +44594,7 @@
 年份	nian fen	1122
 年休假	nian xiu jia	3
 年俸	nian feng	5
+年假	nian jia	10000
 年兄	nian xiong	20
 年关	nian guan	57
 年内	nian nei	395
@@ -44629,7 +44691,7 @@
 年龄	nian ling	3808
 年龄段	nian ling duan	119
 年龄组	nian ling zu	29
-并且	bing qie	8563
+并且	bing qie	20000
 并世无两	bing shi wu liang	3
 并为一谈	bing wei yi tan	3
 并举	bing ju	195
@@ -45157,7 +45219,7 @@
 应诊	ying zhen	4
 应试	ying shi	480
 应试教育	ying shi jiao yu	3
-应该	ying gai	21067
+应该	ying gai	32000
 应诺	ying nuo	44
 应身	ying shen	3
 应运	ying yun	14
@@ -45220,7 +45282,7 @@
 底账	di zhang	3
 底货	di huo	3
 底边	di bian	20
-底部	di bu	784
+底部	di bu	12000
 底里	di li	32
 底限	di xian	8
 底面	di mian	304
@@ -45625,14 +45687,14 @@
 开仗	kai zhang	3
 开价	kai jia	47
 开伙	kai huo	5
-开会	kai hui	1302
+开会	kai hui	20000
 开例	kai li	3
 开倒车	kai dao che	5
 开元	kai yuan	379
 开元寺	kai yuan si	30
 开先	kai xian	3
 开光	kai guang	13
-开关	kai guan	360
+开关	kai guan	12000
 开具	kai ju	80
 开冬	kai dong	3
 开冻	kai dong	8
@@ -45747,7 +45809,7 @@
 开彩	kai cai	3
 开往	kai wang	200
 开征	kai zheng	30
-开心	kai xin	487
+开心	kai xin	18000
 开心果	kai xin guo	6
 开心见肠	kai xin jian chang	3
 开心见胆	kai xin jian dan	3
@@ -45794,7 +45856,7 @@
 开曼群岛	kai man qun dao	3
 开朗	kai lang	238
 开本	kai ben	12
-开机	kai ji	104
+开机	kai ji	12000
 开来继往	kai lai ji wang	3
 开枪	kai qiang	377
 开架	kai jia	13
@@ -45811,7 +45873,7 @@
 开洋荤	kai yang hun	3
 开消	kai xiao	3
 开涮	kai shuan	30
-开源	kai yuan	70
+开源	kai yuan	14000
 开源节流	kai yuan jie liu	19
 开溜	kai liu	23
 开满	kai man	3
@@ -46661,7 +46723,7 @@
 弹痕	dan hen	5
 弹痕累累	dan hen lei lei	3
 弹空说嘴	tan kong shuo zui	3
-弹窗	tan chuang	3
+弹窗	tan chuang	10000
 弹簧	tan huang	239
 弹簧刀	tan huang dao	3
 弹簧床	tan huang chuang	4
@@ -46996,6 +47058,7 @@
 当涂	dang tu	25
 当涂县	dang tu xian	9
 当然	dang ran	12865
+当然可以	dang ran ke yi	10000
 当班	dang ban	27
 当真	dang zhen	2426
 当着	dang zhe	665
@@ -47039,6 +47102,7 @@
 录取	lu qu	4370
 录取率	lu qu lü	327
 录取线	lu qu xian	58
+录屏	lu ping	12000
 录录	lu lu	3
 录影带	lu ying dai	3
 录影机	lu ying ji	3
@@ -47412,8 +47476,8 @@
 待人接物	dai ren jie wu	41
 待价而沽	dai jia er gu	12
 待优	dai you	3
-待会	dai hui	3
-待会儿	dai hui er	165
+待会	dai hui	10000
+待会儿	dai hui er	8000
 待兔守株	dai tu shou zhu	3
 待制	dai zhi	26
 待办	dai ban	3
@@ -47707,6 +47771,7 @@
 徭役	yao yi	292
 微不足道	wei bu zu dao	277
 微乎其微	wei hu qi wei	77
+微信	wei xin	32000
 微光	wei guang	204
 微克	wei ke	68
 微分	wei fen	307
@@ -47716,6 +47781,7 @@
 微利	wei li	48
 微动	wei dong	73
 微升	wei sheng	28
+微博	wei bo	16000
 微囊	wei nang	5
 微型	wei xing	341
 微处理器	wei chu li qi	146
@@ -48341,7 +48407,7 @@
 必里迟离	bi li chi li	3
 必需	bi xu	1273
 必需品	bi xu pin	160
-必须	bi xu	21884
+必须	bi xu	22000
 忆秦娥	yi qin e	3
 忆苦思甜	yi ku si tian	28
 忆苦饭	yi ku fan	3
@@ -48444,6 +48510,7 @@
 忘不了	wang bu liao	164
 忘乎其形	wang hu qi xing	3
 忘乎所以	wang hu suo yi	52
+忘了	wang le	16000
 忘其所以	wang qi suo yi	3
 忘却	wang que	231
 忘啜废枕	wang chuo fei zhen	3
@@ -48477,6 +48544,7 @@
 忘私	wang si	3
 忘言	wang yan	3
 忘记	wang ji	2410
+忘记了	wang ji le	12000
 忘词	wang ci	3
 忘象得意	wang xiang de yi	3
 忘餐废寝	wang can fei qin	3
@@ -48588,6 +48656,7 @@
 快信	kuai xin	6
 快刀斩乱麻	kuai dao zhan luan ma	26
 快刀斩麻	kuai dao zhan ma	3
+快到了	kuai dao le	10000
 快嘴	kuai zui	15
 快当	kuai dang	16
 快心满志	kuai xin man zhi	3
@@ -48599,9 +48668,10 @@
 快感	kuai gan	197
 快慢	kuai man	137
 快慰	kuai wei	51
+快手	kuai shou	12000
 快报	kuai bao	119
 快捷	kuai jie	294
-快捷键	kuai jie jian	6
+快捷键	kuai jie jian	12000
 快攻	kuai gong	121
 快板	kuai ban	62
 快板儿	kuai ban er	3
@@ -48625,7 +48695,7 @@
 快车道	kuai che dao	17
 快运	kuai yun	8
 快适	kuai shi	3
-快递	kuai di	100
+快递	kuai di	20000
 快速	kuai su	4491
 快速路	kuai su lu	3
 快锅	kuai guo	3
@@ -48778,10 +48848,11 @@
 怆天呼地	chuang tian hu di	3
 怆然涕下	chuang ran ti xia	3
 怎么	zen me	27339
-怎么办	zen me ban	117
-怎么回事	zen me hui shi	3
+怎么了	zen me le	16000
+怎么办	zen me ban	18000
+怎么回事	zen me hui shi	10000
 怎么得了	zen me de liao	45
-怎么样	zen me yang	2332
+怎么样	zen me yang	20000
 怎么着	zen me zhe	216
 怎地	zen di	1625
 怎奈	zen nai	78
@@ -49178,7 +49249,7 @@
 怨艾	yuan yi	12
 怨言	yuan yan	180
 怨谤	yuan bang	3
-怪不得	guai bu de	504
+怪不得	guai bu de	10000
 怪事	guai shi	181
 怪事咄咄	guai shi duo duo	3
 怪人	guai ren	239
@@ -49240,7 +49311,7 @@
 怵然	chu ran	3
 怵目惊心	chu mu jing xin	5
 总主教	zong zhu jiao	3
-总之	zong zhi	1517
+总之	zong zhi	14000
 总书记	zong shu ji	1104
 总产	zong chan	80
 总产值	zong chan zhi	2452
@@ -49306,7 +49377,7 @@
 总汇	zong hui	42
 总理	zong li	8200
 总理衙门	zong li ya men	3
-总的来说	zong de lai shuo	162
+总的来说	zong de lai shuo	10000
 总的说来	zong de shuo lai	34
 总监	zong jian	711
 总目	zong mu	71
@@ -49577,7 +49648,7 @@
 恭亲王	gong qin wang	81
 恭候	gong hou	276
 恭听	gong ting	3
-恭喜	gong xi	306
+恭喜	gong xi	16000
 恭喜发财	gong xi fa cai	12
 恭城	gong cheng	30
 恭城县	gong cheng xian	4
@@ -49877,6 +49948,7 @@
 悦目赏心	yue mu shang xin	3
 悦耳	yue er	156
 悦近来远	yue jin lai yuan	3
+您好	nin hao	18000
 您老	nin lao	142
 悬乎	xuan hu	5
 悬停	xuan ting	34
@@ -50632,6 +50704,7 @@
 意念	yi nian	102
 意态	yi tai	3
 意思	yi si	6089
+意思是	yi si shi	12000
 意想	yi xiang	33
 意想不到	yi xiang bu dao	415
 意惹情牵	yi re qing qian	3
@@ -50727,7 +50800,7 @@
 感光鼓	gan guang gu	3
 感兴	gan xing	3
 感兴趣	gan xing qu	33
-感冒	gan mao	604
+感冒	gan mao	16000
 感冒药	gan mao yao	32
 感到	gan dao	9561
 感动	gan dong	1839
@@ -50797,7 +50870,7 @@
 感觉器官	gan jue qi guan	60
 感触	gan chu	193
 感言	gan yan	62
-感谢	gan xie	1710
+感谢	gan xie	20000
 感谢信	gan xie xin	26
 感遇	gan yu	5
 感遇忘身	gan yu wang shen	3
@@ -51039,6 +51112,7 @@
 憾事	han shi	33
 憾恨	han hen	3
 憾悔	han hui	3
+懂了	dong le	12000
 懂事	dong shi	389
 懂得	dong de	2185
 懂行	dong hang	30
@@ -51353,17 +51427,28 @@
 成风之斫	cheng feng zhi zhuo	3
 成龙	cheng long	56
 成龙配套	cheng long pei tao	7
+我不知道	wo bu zhi dao	12000
 我为人人	wo wei ren ren	3
 我为鱼肉	wo wei yu rou	6
 我们	wo men	98740
+我到了	wo dao le	10000
 我国	wo guo	22114
+我在	wo zai	20000
 我家	wo jia	1118
 我心如秤	wo xin ru cheng	3
+我想	wo xiang	22000
 我方	wo fang	194
+我是	wo shi	24000
+我有	wo you	20000
 我武惟扬	wo wu wei yang	3
+我没有	wo mei you	16000
+我知道	wo zhi dao	16000
 我行	wo xing	593
 我行我素	wo xing wo su	55
+我要	wo yao	20000
 我见犹怜	wo jian you lian	5
+我觉得	wo jue de	22000
+我认为	wo ren wei	12000
 我负子戴	wo fu zi dai	3
 我辈	wo bei	246
 我醉欲眠	wo zui yu mian	3
@@ -51406,7 +51491,7 @@
 或曰	huo yue	21
 或然	huo ran	3
 或缺	huo que	34
-或者	huo zhe	16633
+或者	huo zhe	26000
 或许	huo xu	1849
 战不旋踵	zhan bu xuan zhong	3
 战书	zhan shu	25
@@ -51532,7 +51617,7 @@
 截发剉稾	jie fa cuo gao	3
 截发留宾	jie fa liu bin	3
 截取	jie qu	35
-截图	jie tu	16
+截图	jie tu	16000
 截头	jie tou	3
 截夺	jie duo	3
 截尾	jie wei	3
@@ -51668,7 +51753,7 @@
 房檐	fang yan	79
 房源	fang yuan	31
 房玄龄	fang xuan ling	57
-房租	fang zu	164
+房租	fang zu	12000
 房管	fang guan	145
 房管所	fang guan suo	6
 房脊	fang ji	8
@@ -51686,7 +51771,7 @@
 房顶	fang ding	126
 房颤	fang chan	3
 所为	suo wei	300
-所以	suo yi	29396
+所以	suo yi	35000
 所以然	suo yi ran	55
 所伤	suo shang	3
 所作所为	suo zuo suo wei	326
@@ -51800,7 +51885,7 @@
 手令	shou ling	3
 手倒立	shou dao li	3
 手册	shou ce	229
-手写	shou xie	55
+手写	shou xie	10000
 手写体	shou xie ti	13
 手写笔	shou xie bi	3
 手刃	shou ren	3
@@ -51837,7 +51922,7 @@
 手快	shou kuai	26
 手急眼快	shou ji yan kuai	3
 手性	shou xing	3
-手感	shou gan	87
+手感	shou gan	12000
 手慢	shou man	3
 手戳	shou chuo	4
 手抄	shou chao	34
@@ -51874,7 +51959,7 @@
 手术刀	shou shu dao	25
 手术台	shou shu tai	40
 手术室	shou shu shi	99
-手机	shou ji	4789
+手机	shou ji	28000
 手机卡	shou ji ka	20
 手杖	shou zhang	79
 手松	shou song	3
@@ -51930,7 +52015,7 @@
 手舞足蹈	shou wu zu dao	117
 手艺	shou yi	481
 手艺人	shou yi ren	94
-手表	shou biao	324
+手表	shou biao	12000
 手袋	shou dai	28
 手订	shou ding	3
 手记	shou ji	70
@@ -52107,6 +52192,7 @@
 打下手	da xia shou	24
 打不住	da bu zhu	3
 打不倒	da bu dao	3
+打不开	da bu kai	10000
 打中	da zhong	329
 打主意	da zhu yi	33
 打乱	da luan	230
@@ -52147,7 +52233,7 @@
 打包	da bao	110
 打包票	da bao piao	9
 打千	da qian	3
-打卡	da ka	30
+打卡	da ka	14000
 打卡机	da ka ji	5
 打卤面	da lu mian	14
 打卦	da gua	3
@@ -52236,7 +52322,7 @@
 打手式	da shou shi	3
 打扑	da pu	3
 打扑克	da pu ke	3
-打扫	da sao	386
+打扫	da sao	10000
 打扫卫生	da sao wei sheng	3
 打扮	da ban	1129
 打扰	da rao	412
@@ -52326,7 +52412,7 @@
 打理	da li	62
 打瓜	da gua	3
 打电报	da dian bao	3
-打电话	da dian hua	1305
+打电话	da dian hua	16000
 打白条	da bai tiao	3
 打皱	da zhou	3
 打盹	da dun	88
@@ -52388,7 +52474,7 @@
 打趸儿	da dun er	3
 打躬	da gong	3
 打躬作揖	da gong zuo yi	22
-打车	da che	61
+打车	da che	16000
 打转	da zhuan	25
 打转转	da zhuan zhuan	20
 打边鼓	da bian gu	3
@@ -52702,7 +52788,7 @@
 扬场	yang chang	7
 扬基	yang ji	3
 扬声	yang sheng	24
-扬声器	yang sheng qi	54
+扬声器	yang sheng qi	8000
 扬威	yang wei	60
 扬威曜武	yang wei yao wu	3
 扬威耀武	yang wei yao wu	3
@@ -52948,6 +53034,7 @@
 扼襟控咽	e jin kong yan	3
 扼要	e yao	70
 找上门	zhao shang men	159
+找不到	zhao bu dao	12000
 找不着	zhao bu zhao	3
 找不着北	zhao bu zhao bei	3
 找不自在	zhao bu zi zai	6
@@ -53170,7 +53257,7 @@
 抓工夫	zhua gong fu	3
 抓差	zhua chai	3
 抓总儿	zhua zong er	3
-抓手	zhua shou	10
+抓手	zhua shou	8000
 抓拍	zhua pai	10
 抓拿	zhua na	3
 抓挠	zhua nao	40
@@ -53182,7 +53269,7 @@
 抓破脸子	zhua po lian zi	3
 抓破脸皮	zhua po lian pi	3
 抓破面皮	zhua po mian pi	3
-抓紧	zhua jin	612
+抓紧	zhua jin	14000
 抓紧时间	zhua jin shi jian	3
 抓耳挠腮	zhua er nao sai	42
 抓药	zhua yao	14
@@ -53223,6 +53310,7 @@
 投宿	tou su	92
 投寄	tou ji	3
 投射	tou she	238
+投屏	tou ping	10000
 投山窜海	tou shan cuan hai	3
 投工	tou gong	5
 投币	tou bi	5
@@ -53325,6 +53413,7 @@
 抖翻	dou fan	3
 抖落	dou luo	46
 抖露	dou lu	8
+抖音	dou yin	20000
 抖颤	dou chan	19
 抗争	kang zheng	584
 抗体	kang ti	478
@@ -53619,7 +53708,7 @@
 护城河	hu cheng he	103
 护堤	hu di	19
 护墙板	hu qiang ban	3
-护士	hu shi	676
+护士	hu shi	12000
 护士长	hu shi zhang	61
 护套	hu tao	20
 护守	hu shou	3
@@ -53770,8 +53859,8 @@
 报送	bao song	79
 报道	bao dao	9955
 报酬	bao chou	815
-报销	bao xiao	232
-报错	bao cuo	3
+报销	bao xiao	14000
+报错	bao cuo	12000
 报雠雪恨	bao chou xue hen	3
 报馆	bao guan	64
 抨击	peng ji	463
@@ -53904,7 +53993,7 @@
 抱柱之信	bao zhu zhi xin	3
 抱柱对儿	bao zhu dui er	3
 抱椠怀铅	bao qian huai qian	3
-抱歉	bao qian	270
+抱歉	bao qian	16000
 抱死	bao si	3
 抱残守缺	bao can shou que	12
 抱残守阙	bao can shou que	3
@@ -54122,7 +54211,7 @@
 担子	dan zi	695
 担当	dan dang	512
 担待	dan dai	60
-担心	dan xin	4839
+担心	dan xin	16000
 担忧	dan you	781
 担惊	dan jing	3
 担惊受怕	dan jing shou pa	63
@@ -54327,12 +54416,13 @@
 拉锯战	la ju zhan	32
 拉长	la chang	127
 拉闲散闷	la xian san men	3
-拉面	la mian	29
+拉面	la mian	10000
 拉马	la ma	21
 拉马丹	la ma dan	7
 拉马克	la ma ke	32
 拉高	la gao	25
-拉齐	la qi	144
+拉黑	la hei	8000
+拉齐	la qi	8000
 拉齐奥	la qi ao	52
 拊心泣血	fu xin qi xue	3
 拊背扼吭	fu bei e keng	3
@@ -54763,7 +54853,7 @@
 拜托	bai tuo	127
 拜扫	bai sao	3
 拜把子	bai ba zi	31
-拜拜	bai bai	37
+拜拜	bai bai	12000
 拜揖	bai yi	3
 拜服	bai fu	42
 拜望	bai wang	72
@@ -55030,6 +55120,7 @@
 拼命	pin ming	1073
 拼命三郎	pin ming san lang	15
 拼图	pin tu	14
+拼多多	pin duo duo	14000
 拼字	pin zi	5
 拼成	pin cheng	3
 拼抢	pin qiang	90
@@ -55048,7 +55139,7 @@
 拼读	pin du	3
 拼贴	pin tie	19
 拼错	pin cuo	3
-拼音	pin yin	324
+拼音	pin yin	16000
 拼音字母	pin yin zi mu	14
 拼音文字	pin yin wen zi	64
 拽巷啰街	zhuai xiang luo jie	3
@@ -55124,6 +55215,7 @@
 拿贼见赃	na zei jian zang	3
 拿走	na zou	163
 拿起	na qi	3
+拿铁	na tie	10000
 拿顶	na ding	3
 拿骚	na sao	32
 持久	chi jiu	755
@@ -55189,7 +55281,7 @@
 挂印	gua yin	13
 挂印悬牌	gua yin xuan pai	3
 挂历	gua li	11
-挂号	gua hao	69
+挂号	gua hao	14000
 挂号信	gua hao xin	8
 挂号处	gua hao chu	4
 挂名	gua ming	39
@@ -55703,6 +55795,7 @@
 挺举	ting ju	48
 挺住	ting zhu	3
 挺出	ting chu	3
+挺好的	ting hao de	12000
 挺尸	ting shi	6
 挺拔	ting ba	170
 挺括	ting gua	19
@@ -56204,6 +56297,7 @@
 排放	pai fang	455
 排斥	pai chi	642
 排斥异己	pai chi yi ji	48
+排期	pai qi	10000
 排枪	pai qiang	11
 排查	pai cha	42
 排档	pai dang	4
@@ -56388,7 +56482,7 @@
 接取	jie qu	9
 接受	jie shou	10415
 接受者	jie shou zhe	27
-接口	jie kou	814
+接口	jie kou	14000
 接合	jie he	85
 接合部	jie he bu	22
 接听	jie ting	189
@@ -56411,7 +56505,7 @@
 接手	jie shou	124
 接掌	jie zhang	38
 接援	jie yuan	3
-接收	jie shou	1083
+接收	jie shou	14000
 接收器	jie shou qi	32
 接收机	jie shou ji	147
 接替	jie ti	475
@@ -56433,9 +56527,10 @@
 接生	jie sheng	92
 接生员	jie sheng yuan	3
 接生婆	jie sheng po	14
+接电话	jie dian hua	10000
 接界	jie jie	3
 接盘	jie pan	13
-接着	jie zhe	6206
+接着	jie zhe	14000
 接种	jie zhong	225
 接穗	jie sui	19
 接站	jie zhan	10
@@ -56577,7 +56672,7 @@
 推涛作浪	tui tao zuo lang	3
 推演	tui yan	382
 推燥居湿	tui zao ju shi	3
-推理	tui li	614
+推理	tui li	14000
 推理小说	tui li xiao shuo	3
 推知	tui zhi	34
 推磨	tui mo	52
@@ -56619,7 +56714,7 @@
 推进器	tui jin qi	125
 推进机	tui jin ji	3
 推进舱	tui jin cang	3
-推迟	tui chi	484
+推迟	tui chi	12000
 推送	tui song	1070
 推选	tui xuan	270
 推重	tui zhong	3
@@ -56750,7 +56845,7 @@
 描述	miao shu	2288
 描金	miao jin	67
 描龙绣凤	miao long xiu feng	3
-提交	ti jiao	924
+提交	ti jiao	16000
 提亲	ti qin	54
 提价	ti jia	103
 提任	ti ren	3
@@ -56763,7 +56858,7 @@
 提出	ti chu	22139
 提到	ti dao	2552
 提制	ti zhi	3
-提前	ti qian	2191
+提前	ti qian	18000
 提包	ti bao	263
 提升	ti sheng	2510
 提单	ti dan	34
@@ -56844,7 +56939,7 @@
 提领	ti ling	3
 提高	ti gao	16882
 插一杠子	cha yi gang zi	3
-插件	cha jian	104
+插件	cha jian	12000
 插值	cha zhi	56
 插入	cha ru	650
 插入语	cha ru yu	7
@@ -57090,7 +57185,7 @@
 搜狐	sou hu	4777
 搜狗	sou gou	1044
 搜章摘句	sou zhang zhai ju	3
-搜索	sou suo	2369
+搜索	sou suo	18000
 搜索引擎	sou suo yin qing	204
 搜索枯肠	sou suo ku chang	4
 搜索肾胃	sou suo shen wei	3
@@ -57107,7 +57202,8 @@
 搞垮	gao kua	39
 搞头	gao tou	8
 搞好	gao hao	751
-搞定	gao ding	162
+搞定	gao ding	14000
+搞定了	gao ding le	10000
 搞对象	gao dui xiang	3
 搞小动作	gao xiao dong zuo	3
 搞平衡	gao ping heng	4
@@ -57215,7 +57311,7 @@
 摁扣儿	en kou er	3
 摁钉儿	en ding er	3
 摄像	she xiang	102
-摄像头	she xiang tou	53
+摄像头	she xiang tou	12000
 摄像机	she xiang ji	249
 摄像管	she xiang guan	16
 摄入	she ru	365
@@ -57889,7 +57985,7 @@
 攫戾执猛	jue li zhi meng	3
 支书	zhi shu	243
 支付	zhi fu	3382
-支付宝	zhi fu bao	3
+支付宝	zhi fu bao	20000
 支会	zhi hui	4
 支使	zhi shi	71
 支公司	zhi gong si	7
@@ -57987,6 +58083,7 @@
 收养	shou yang	175
 收刀检卦	shou dao jian gua	3
 收到	shou dao	1823
+收到了	shou dao le	20000
 收割	shou ge	161
 收割机	shou ge ji	102
 收去	shou qu	3
@@ -58051,8 +58148,9 @@
 收服	shou fu	43
 收束	shou shu	31
 收条	shou tiao	15
-收款	shou kuan	55
+收款	shou kuan	12000
 收款机	shou kuan ji	12
+收款码	shou kuan ma	10000
 收殓	shou lian	35
 收汇	shou hui	3
 收治	shou zhi	53
@@ -58091,7 +58189,7 @@
 收罗	shou luo	53
 收腹	shou fu	22
 收获	shou huo	1157
-收藏	shou cang	1246
+收藏	shou cang	14000
 收藏夹	shou cang jia	3
 收藏家	shou cang jia	214
 收视	shou shi	27
@@ -58122,6 +58220,7 @@
 攸关	you guan	48
 攸县	you xian	275
 攸然	you ran	3
+改一下	gai yi xia	10000
 改业	gai ye	3
 改为	gai wei	4253
 改产	gai chan	3
@@ -58310,7 +58409,7 @@
 放低	fang di	3
 放倒	fang dao	3
 放债	fang zhai	41
-放假	fang jia	194
+放假	fang jia	16000
 放像	fang xiang	3
 放像机	fang xiang ji	3
 放僻淫佚	fang pi yin yi	3
@@ -58358,7 +58457,7 @@
 放开手脚	fang kai shou jiao	3
 放弃	fang qi	3181
 放影	fang ying	3
-放心	fang xin	3856
+放心	fang xin	16000
 放心托胆	fang xin tuo dan	3
 放心解体	fang xin jie ti	3
 放怀	fang huai	3
@@ -59012,7 +59111,7 @@
 散朴	san piao	3
 散板	san ban	10
 散架	san jia	30
-散步	san bu	336
+散步	san bu	14000
 散水	san shui	267
 散沙	san sha	5
 散淡	san dan	21
@@ -59179,12 +59278,12 @@
 数据传输	shu ju chuan shu	3
 数据压缩	shu ju ya suo	3
 数据处理	shu ju chu li	117
-数据库	shu ju ku	625
+数据库	shu ju ku	14000
 数据总线	shu ju zong xian	28
 数据挖掘	shu ju wa jue	8
 数据机	shu ju ji	3
 数据流	shu ju liu	41
-数据线	shu ju xian	9
+数据线	shu ju xian	12000
 数据结构	shu ju jie gou	57
 数据网络	shu ju wang luo	3
 数据通信	shu ju tong xin	44
@@ -59513,7 +59612,7 @@
 文札	wen zha	3
 文林	wen lin	3
 文案	wen an	92
-文档	wen dang	181
+文档	wen dang	16000
 文楼	wen lou	14
 文武	wen wu	1525
 文武之道	wen wu zhi dao	3
@@ -59982,6 +60081,7 @@
 断编残简	duan bian can jian	3
 断缣寸纸	duan jian cun zhi	3
 断缣零璧	duan jian ling bi	3
+断网	duan wang	10000
 断羽绝鳞	duan yu jue lin	3
 断肠	duan chang	134
 断肠草	duan chang cao	75
@@ -60202,7 +60302,7 @@
 新干线	xin gan xian	59
 新平	xin ping	41
 新年	xin nian	570
-新年快乐	xin nian kuai le	3
+新年快乐	xin nian kuai le	12000
 新庄	xin zhuang	7
 新店	xin dian	39
 新店溪	xin dian xi	3
@@ -60382,7 +60482,7 @@
 方伯谦	fang bo qian	66
 方位	fang wei	732
 方位角	fang wei jiao	55
-方便	fang bian	3718
+方便	fang bian	20000
 方便之门	fang bian zhi men	16
 方便面	fang bian mian	113
 方儿	fang er	5
@@ -60456,7 +60556,7 @@
 方桃譬李	fang tao pi li	3
 方框	fang kuang	27
 方框图	fang kuang tu	3
-方案	fang an	7097
+方案	fang an	18000
 方桌	fang zhuo	114
 方正	fang zheng	144
 方正不阿	fang zheng bu e	3
@@ -60603,7 +60703,7 @@
 旁观者清	pang guan zhe qing	27
 旁证	pang zheng	15
 旁路	pang lu	11
-旁边	pang bian	3728
+旁边	pang bian	16000
 旁通	pang tong	4
 旁通曲畅	pang tong qu chang	3
 旁逸横出	pang yi heng chu	3
@@ -61054,7 +61154,7 @@
 无所畏忌	wu suo wei ji	3
 无所畏惧	wu suo wei ju	178
 无所畏惮	wu suo wei dan	3
-无所谓	wu suo wei	355
+无所谓	wu suo wei	14000
 无所适从	wu suo shi cong	106
 无所重轻	wu suo zhong qing	3
 无所顾忌	wu suo gu ji	57
@@ -61270,12 +61370,12 @@
 无计奈何	wu ji nai he	6
 无计所奈	wu ji suo nai	3
 无记名	wu ji ming	552
-无论	wu lun	4936
+无论	wu lun	18000
 无论如何	wu lun ru he	1395
 无话不说	wu hua bu shuo	13
 无话不谈	wu hua bu tan	41
 无话可说	wu hua ke shuo	188
-无语	wu yu	3
+无语	wu yu	12000
 无误	wu wu	173
 无谓	wu wei	194
 无货	wu huo	3
@@ -61356,7 +61456,7 @@
 既有	ji you	2115
 既有今日	ji you jin ri	4
 既来之	ji lai zhi	19
-既然	ji ran	5389
+既然	ji ran	16000
 既而	ji er	3
 日上三竿	ri shang san gan	14
 日下无双	ri xia wu shuang	3
@@ -61455,7 +61555,7 @@
 日慎一日	ri shen yi ri	3
 日戳	ri chuo	18
 日托	ri tuo	5
-日报	ri bao	1228
+日报	ri bao	10000
 日据时代	ri ju shi dai	3
 日文	ri wen	68
 日斑	ri ban	8
@@ -61710,7 +61810,7 @@
 旨意	zhi yi	438
 旨趣	zhi qu	29
 早上	zao shang	1211
-早上好	zao shang hao	3
+早上好	zao shang hao	10000
 早些	zao xie	303
 早产	zao chan	97
 早产儿	zao chan er	13
@@ -61724,7 +61824,7 @@
 早夭	zao yao	3
 早婚	zao hun	53
 早孕	zao yun	3
-早安	zao an	27
+早安	zao an	12000
 早就	zao jiu	3244
 早岁	zao sui	3
 早已	zao yi	5070
@@ -61772,8 +61872,8 @@
 早间	zao jian	37
 早霜	zao shuang	4
 早韭晚菘	zao jiu wan song	3
-早餐	zao can	371
-早饭	zao fan	359
+早餐	zao can	14000
+早饭	zao fan	14000
 旬刊	xun kan	14
 旬日	xun ri	3
 旬输月送	xun shu yue song	3
@@ -62133,7 +62233,7 @@
 明堂正道	ming tang zheng dao	3
 明处	ming chu	35
 明夜	ming ye	3
-明天	ming tian	3264
+明天	ming tian	32000
 明太祖	ming tai zu	299
 明如指掌	ming ru zhi zhang	3
 明婚正娶	ming hun zheng qu	3
@@ -62180,7 +62280,7 @@
 明斯克	ming si ke	175
 明日	ming ri	1915
 明日黄花	ming ri huang hua	8
-明早	ming zao	114
+明早	ming zao	8000
 明时	ming shi	3
 明明	ming ming	1305
 明明白白	ming ming bai bai	244
@@ -62235,7 +62335,8 @@
 明珠暗投	ming zhu an tou	4
 明理	ming li	30
 明畅	ming chang	6
-明白	ming bai	10875
+明白	ming bai	20000
+明白了	ming bai le	16000
 明白了当	ming bai liao dang	3
 明白人	ming bai ren	101
 明盘	ming pan	3
@@ -62586,7 +62687,7 @@
 春色	chun se	74
 春色撩人	chun se liao ren	3
 春色满园	chun se man yuan	4
-春节	chun jie	1289
+春节	chun jie	14000
 春花	chun hua	11
 春花秋实	chun hua qiu shi	3
 春花秋月	chun hua qiu yue	12
@@ -62641,7 +62742,7 @@
 昨儿	zuo er	250
 昨儿个	zuo er ge	24
 昨夜	zuo ye	549
-昨天	zuo tian	4707
+昨天	zuo tian	24000
 昨日	zuo ri	2229
 昨晚	zuo wan	965
 昭君	zhao jun	340
@@ -62670,7 +62771,7 @@
 昭阳区	zhao yang qu	3
 昭陵	zhao ling	49
 昭雪	zhao xue	72
-是不是	shi bu shi	5655
+是不是	shi bu shi	22000
 是古非今	shi gu fei jin	3
 是可忍	shi ke ren	3
 是否	shi fou	9996
@@ -62718,7 +62819,7 @@
 显像管	xian xiang guan	59
 显出	xian chu	635
 显化	xian hua	3
-显卡	xian ka	21
+显卡	xian ka	12000
 显名	xian ming	3
 显圣	xian sheng	48
 显士	xian shi	3
@@ -62752,7 +62853,7 @@
 显目	xian mu	3
 显眼	xian yan	152
 显示	xian shi	6872
-显示器	xian shi qi	664
+显示器	xian shi qi	12000
 显示屏	xian shi ping	176
 显祖	xian zu	3
 显祖扬名	xian zu yang ming	3
@@ -62870,7 +62971,8 @@
 晖光日新	hui guang ri xin	3
 晖映	hui ying	3
 晚一点	wan yi dian	3
-晚上	wan shang	5770
+晚上	wan shang	26000
+晚上好	wan shang hao	10000
 晚世	wan shi	3
 晚些	wan xie	3
 晚会	wan hui	837
@@ -62882,7 +62984,7 @@
 晚婚	wan hun	38
 晚婚晚育	wan hun wan yu	3
 晚学	wan xue	3
-晚安	wan an	24
+晚安	wan an	14000
 晚宴	wan yan	93
 晚岁	wan sui	3
 晚年	wan nian	1036
@@ -62921,8 +63023,8 @@
 晚霜	wan shuang	4
 晚霞	wan xia	129
 晚食当肉	wan shi dang rou	3
-晚餐	wan can	271
-晚饭	wan fan	831
+晚餐	wan can	14000
+晚饭	wan fan	16000
 晚香玉	wan xiang yu	4
 晤商	wu shang	3
 晤对	wu dui	3
@@ -63222,7 +63324,7 @@
 暖房	nuan fang	16
 暖暖地	nuan nuan de	5
 暖棚	nuan peng	7
-暖气	nuan qi	127
+暖气	nuan qi	12000
 暖气团	nuan qi tuan	23
 暖气机	nuan qi ji	3
 暖气片	nuan qi pian	5
@@ -63586,7 +63688,7 @@
 更待干罢	geng dai gan ba	3
 更换	geng huan	845
 更改	geng gai	433
-更新	geng xin	3789
+更新	geng xin	16000
 更新世	geng xin shi	3
 更新换代	geng xin huan dai	83
 更易	geng yi	3
@@ -63703,7 +63805,7 @@
 最佳化	zui jia hua	3
 最先	zui xian	595
 最初	zui chu	2996
-最后	zui hou	19355
+最后	zui hou	26000
 最后通牒	zui hou tong die	303
 最多	zui duo	3
 最大值	zui da zhi	41
@@ -64040,10 +64142,10 @@
 有气无烟	you qi wu yan	3
 有气没力	you qi mei li	26
 有求必应	you qiu bi ying	34
-有没有	you mei you	2360
+有没有	you mei you	22000
 有滋有味	you zi you wei	43
-有点	you dian	3706
-有点儿	you dian er	481
+有点	you dian	20000
+有点儿	you dian er	10000
 有物有则	you wu you ze	3
 有犯无隐	you fan wu yin	3
 有理	you li	457
@@ -64153,7 +64255,7 @@
 朋党	peng dang	61
 朋党比周	peng dang bi zhou	3
 朋友	peng you	9200
-朋友圈	peng you quan	3
+朋友圈	peng you quan	16000
 朋比为奸	peng bi wei jian	9
 朋比作奸	peng bi zuo jian	3
 朋辈	peng bei	3
@@ -64170,9 +64272,10 @@
 服务区	fu wu qu	11
 服务台	fu wu tai	48
 服务员	fu wu yuan	321
-服务器	fu wu qi	644
+服务器	fu wu qi	16000
 服务提供者	fu wu ti gong zhe	4
 服务生	fu wu sheng	55
+服务端	fu wu duan	10000
 服务行业	fu wu hang ye	20
 服务质量	fu wu zhi liang	18
 服务费	fu wu fei	89
@@ -64431,7 +64534,7 @@
 期会	qi hui	3
 期冀	qi ji	6
 期刊	qi kan	331
-期待	qi dai	1218
+期待	qi dai	16000
 期房	qi fang	26
 期指	qi zhi	14
 期数	qi shu	5
@@ -64756,7 +64859,7 @@
 本国	ben guo	1428
 本土	ben tu	952
 本土化	ben tu hua	74
-本地	ben di	1918
+本地	ben di	18000
 本地人	ben di ren	124
 本地化	ben di hua	73
 本垒	ben lei	8
@@ -64807,7 +64910,7 @@
 本本	ben ben	84
 本本主义	ben ben zhu yi	24
 本条	ben tiao	23
-本来	ben lai	7161
+本来	ben lai	18000
 本来面目	ben lai mian mu	143
 本杰明	ben jie ming	11
 本枝百世	ben zhi bai shi	3
@@ -65000,8 +65103,9 @@
 机器	ji qi	3932
 机器人	ji qi ren	384
 机器人学	ji qi ren xue	3
+机器学习	ji qi xue xi	12000
 机器翻译	ji qi fan yi	8
-机场	ji chang	7741
+机场	ji chang	16000
 机型	ji xing	366
 机壳	ji qiao	8
 机头	ji tou	189
@@ -65051,7 +65155,7 @@
 机理	ji li	462
 机甲	ji jia	3
 机电	ji dian	828
-机票	ji piao	646
+机票	ji piao	14000
 机种	ji zhong	108
 机秘	ji mi	3
 机箱	ji xiang	73
@@ -65702,7 +65806,7 @@
 条达	tiao da	3
 条陈	tiao chen	103
 条鳎	tiao ta	3
-来不及	lai bu ji	1178
+来不及	lai bu ji	12000
 来不得	lai bu de	24
 来世	lai shi	62
 来临	lai lin	816
@@ -65739,7 +65843,7 @@
 来年	lai nian	99
 来往	lai wang	942
 来得	lai de	729
-来得及	lai de ji	802
+来得及	lai de ji	10000
 来得早	lai de zao	3
 来情去意	lai qing qu yi	3
 来意	lai yi	156
@@ -66071,7 +66175,7 @@
 极了	ji le	1309
 极值	ji zhi	55
 极光	ji guang	112
-极其	ji qi	2001
+极其	ji qi	10000
 极冠	ji guan	7
 极刑	ji xing	42
 极则必反	ji ze bi fan	3
@@ -66397,7 +66501,7 @@
 果汁	guo zhi	188
 果洛	guo luo	15
 果洛藏族自治州	guo luo zang zu zi zhi zhou	10
-果然	guo ran	4909
+果然	guo ran	14000
 果然如此	guo ran ru ci	41
 果熟蒂落	guo shu di luo	3
 果皮	guo pi	97
@@ -66625,7 +66729,7 @@
 架屋叠床	jia wu die chuang	3
 架式	jia shi	79
 架得住	jia de zhu	3
-架构	jia gou	315
+架构	jia gou	14000
 架构师	jia gou shi	3
 架桥	jia qiao	325
 架梁	jia liang	3
@@ -66797,6 +66901,7 @@
 柠檬汁	ning meng zhi	17
 柠檬草	ning meng cao	3
 柠檬酸	ning meng suan	119
+查一下	cha yi xia	10000
 查出	cha chu	472
 查办	cha ban	125
 查勘	cha kan	60
@@ -68351,8 +68456,8 @@
 楷模	kai mo	177
 楸树	qiu shu	7
 楹联	ying lian	30
-楼上	lou shang	1082
-楼下	lou xia	737
+楼上	lou shang	12000
+楼下	lou xia	14000
 楼主	lou zhu	21
 楼兰	lou lan	128
 楼台	lou tai	105
@@ -68505,7 +68610,7 @@
 模压	mu ya	21
 模块	mo kuai	457
 模块化	mo kuai hua	136
-模型	mo xing	2890
+模型	mo xing	16000
 模子	mu zi	56
 模山范水	mo shan fan shui	3
 模式	mo shi	3809
@@ -68848,7 +68953,7 @@
 欢跃	huan yue	13
 欢跳	huan tiao	3
 欢蹦乱跳	huan beng luan tiao	14
-欢迎	huan ying	5132
+欢迎	huan ying	18000
 欢迎光临	huan ying guang lin	3
 欢迸乱跳	huan beng luan tiao	3
 欢送	huan song	57
@@ -69171,7 +69276,7 @@
 正告	zheng gao	9
 正品	zheng pin	20
 正四面体	zheng si mian ti	11
-正在	zheng zai	5041
+正在	zheng zai	25000
 正坐	zheng zuo	25
 正堂	zheng tang	37
 正声	zheng sheng	3
@@ -69377,7 +69482,7 @@
 此地	ci di	913
 此地无银三百两	ci di wu yin san bai liang	19
 此处	ci chu	1727
-此外	ci wai	9832
+此外	ci wai	16000
 此岸	ci an	3
 此恨绵绵	ci hen mian mian	3
 此时	ci shi	8381
@@ -70563,7 +70668,7 @@
 民安物阜	min an wu fu	3
 民害	min hai	3
 民家	min jia	3
-民宿	min su	4
+民宿	min su	10000
 民居	min ju	163
 民工	min gong	558
 民庭	min ting	3
@@ -71085,7 +71190,7 @@
 水杨酸	shui yang suan	34
 水杯	shui bei	15
 水松	shui song	13
-水果	shui guo	1510
+水果	shui guo	16000
 水果刀	shui guo dao	12
 水果糖	shui guo tang	21
 水枪	shui qiang	28
@@ -71205,6 +71310,7 @@
 水电	shui dian	775
 水电工	shui dian gong	3
 水电站	shui dian zhan	815
+水电费	shui dian fei	10000
 水界	shui jie	7
 水疗	shui liao	35
 水疱	shui pao	51
@@ -71557,7 +71663,7 @@
 汇市	hui shi	85
 汇总	hui zong	173
 汇总表	hui zong biao	21
-汇报	hui bao	1563
+汇报	hui bao	14000
 汇拢	hui long	4
 汇映	hui ying	3
 汇款	hui kuan	98
@@ -72344,15 +72450,15 @@
 没世穷年	mo shi qiong nian	3
 没世难忘	mo shi nan wang	3
 没了	mei le	3
-没事	mei shi	516
+没事	mei shi	22000
 没事人	mei shi ren	26
-没事儿	mei shi er	121
+没事儿	mei shi er	10000
 没事找事	mei shi zhao shi	24
 没亲没故	mei qin mei gu	3
 没人	mei ren	3
 没什么	mei shen me	2111
 没入	mo ru	138
-没关系	mei guan xi	237
+没关系	mei guan xi	18000
 没准	mei zhun	165
 没准儿	mei zhun er	40
 没准头	mei zhun tou	3
@@ -72367,6 +72473,8 @@
 没味	mei wei	3
 没命	mei ming	147
 没商量	mei shang liang	3
+没啥	mei sha	10000
+没啥事	mei sha shi	6000
 没多久	mei duo jiu	3
 没大没小	mei da mei xiao	14
 没头	mei tou	3
@@ -72390,6 +72498,7 @@
 没想到	mei xiang dao	2783
 没意思	mei yi si	122
 没戏	mei xi	39
+没搞定	mei gao ding	5000
 没收	mo shou	892
 没救	mei jiu	3
 没日没夜	mei ri mei ye	34
@@ -72441,6 +72550,7 @@
 没金饮羽	mo jin yin yu	3
 没错	mei cuo	70
 没门儿	mei men er	6
+没问题	mei wen ti	22000
 没面子	mei mian zi	3
 没颠没倒	mei dian mei dao	3
 没食子酸	mei si zi suan	25
@@ -73343,7 +73453,7 @@
 泥鳅	ni qiu	354
 泥龟	ni gui	3
 注入	zhu ru	1564
-注册	zhu ce	1431
+注册	zhu ce	14000
 注册商标	zhu ce shang biao	3
 注册地	zhu ce de	15
 注册表	zhu ce biao	33
@@ -73708,7 +73818,7 @@
 洗涤灵	xi di ling	3
 洗涮	xi shuan	10
 洗漱	xi shu	103
-洗澡	xi zao	414
+洗澡	xi zao	16000
 洗澡间	xi zao jian	13
 洗濯	xi zhuo	12
 洗炼	xi lian	11
@@ -73732,13 +73842,13 @@
 洗脑	xi nao	3
 洗脚上船	xi jiao shang chuan	3
 洗脱	xi tuo	17
-洗脸	xi lian	262
+洗脸	xi lian	10000
 洗脸盆	xi lian pen	14
 洗荡	xi dang	12
 洗衣	xi yi	202
 洗衣店	xi yi dian	8
 洗衣房	xi yi fang	9
-洗衣服	xi yi fu	3
+洗衣服	xi yi fu	10000
 洗衣机	xi yi ji	203
 洗衣板	xi yi ban	6
 洗衣粉	xi yi fen	77
@@ -74159,7 +74269,7 @@
 流火	liu huo	24
 流片	liu pian	3
 流电	liu dian	3
-流畅	liu chang	424
+流畅	liu chang	14000
 流畅地	liu chang de	3
 流盼	liu pan	3
 流矢	liu shi	20
@@ -74233,7 +74343,7 @@
 流速	liu su	334
 流配	liu pei	3
 流里流气	liu li liu qi	9
-流量	liu liang	1499
+流量	liu liang	16000
 流量计	liu liang ji	12
 流金	liu jin	9
 流金铄石	liu jin shuo shi	3
@@ -74338,7 +74448,7 @@
 测算	ce suan	226
 测绘	ce hui	291
 测评	ce ping	283
-测试	ce shi	2444
+测试	ce shi	18000
 测谎	ce huang	5
 测谎仪	ce huang yi	10
 测谎器	ce huang qi	3
@@ -74974,7 +75084,7 @@
 海鬼	hai gui	3
 海魂衫	hai hun shan	3
 海鱼	hai yu	48
-海鲜	hai xian	174
+海鲜	hai xian	12000
 海鳅	hai qiu	3
 海鳗	hai man	10
 海鸟	hai niao	60
@@ -75402,7 +75512,7 @@
 淑静	shu jing	3
 淖尔	nao er	3
 淘井	tao jing	3
-淘宝	tao bao	3
+淘宝	tao bao	18000
 淘换	tao huan	8
 淘析	tao xi	3
 淘气	tao qi	136
@@ -75607,6 +75717,7 @@
 深幽	shen you	3
 深广	shen guang	20
 深度	shen du	1930
+深度学习	shen du xue xi	12000
 深得人心	shen de ren xin	9
 深忧	shen you	3
 深念	shen nian	3
@@ -75930,7 +76041,7 @@
 清末	qing mo	966
 清查	qing cha	248
 清样	qing yang	4
-清楚	qing chu	8451
+清楚	qing chu	18000
 清欠	qing qian	21
 清歌	qing ge	7
 清歌妙舞	qing ge miao wu	3
@@ -76254,7 +76365,7 @@
 温带	wen dai	1075
 温席扇枕	wen xi shan zhen	3
 温床	wen chuang	45
-温度	wen du	3953
+温度	wen du	14000
 温度梯度	wen du ti du	3
 温度表	wen du biao	20
 温度计	wen du ji	174
@@ -76425,7 +76536,7 @@
 游标卡尺	you biao ka chi	17
 游民	you min	25
 游水	you shui	41
-游泳	you yong	964
+游泳	you yong	14000
 游泳圈	you yong quan	3
 游泳池	you yong chi	161
 游泳衣	you yong yi	11
@@ -76866,7 +76977,7 @@
 满心	man xin	304
 满怀	man huai	491
 满怀信心	man huai xin xin	83
-满意	man yi	3417
+满意	man yi	16000
 满意度	man yi du	126
 满手	man shou	3
 满打满算	man da man suan	17
@@ -77005,7 +77116,7 @@
 滴流	di liu	10
 滴溜儿	di liu er	3
 滴溜溜	di liu liu	80
-滴滴	di di	3
+滴滴	di di	14000
 滴滴涕	di di ti	25
 滴滴答答	di di da da	26
 滴漏	di lou	14
@@ -77024,7 +77135,7 @@
 滴里嘟噜	di li du lu	3
 滴露研朱	di lu yan zhu	3
 滴露研珠	di lu yan zhu	3
-漂亮	piao liang	1921
+漂亮	piao liang	18000
 漂亮话	piao liang hua	9
 漂儿	piao er	3
 漂染	piao ran	9
@@ -77656,7 +77767,7 @@
 火葬	huo zang	108
 火葬场	huo zang chang	32
 火警	huo jing	33
-火车	huo che	1471
+火车	huo che	14000
 火车头	huo che tou	102
 火车票	huo che piao	85
 火车站	huo che zhan	1117
@@ -77668,7 +77779,7 @@
 火酒	huo jiu	3
 火钳	huo qian	15
 火铳	huo chong	96
-火锅	huo guo	459
+火锅	huo guo	18000
 火镜	huo jing	4
 火镰	huo lian	18
 火险	huo xian	8
@@ -78033,7 +78144,7 @@
 炒肝	chao gan	4
 炒股	chao gu	65
 炒股票	chao gu piao	3
-炒菜	chao cai	613
+炒菜	chao cai	12000
 炒蛋	chao dan	3
 炒货	chao huo	5
 炒金	chao jin	3
@@ -78174,6 +78285,7 @@
 点名	dian ming	162
 点名册	dian ming ce	3
 点唱	dian chang	3
+点外卖	dian wai mai	12000
 点头	dian tou	3864
 点头之交	dian tou zhi jiao	5
 点头会意	dian tou hui yi	3
@@ -78231,6 +78343,7 @@
 点解	dian jie	3
 点评	dian ping	614
 点货	dian huo	3
+点赞	dian zan	14000
 点选	dian xuan	3
 点醒	dian xing	3
 点金	dian jin	22
@@ -78478,7 +78591,7 @@
 烤焦	kao jiao	3
 烤电	kao dian	3
 烤箱	kao xiang	12
-烤肉	kao rou	85
+烤肉	kao rou	12000
 烤肉酱	kao rou jiang	3
 烤面包	kao mian bao	3
 烤面包机	kao mian bao ji	3
@@ -78544,7 +78657,7 @@
 烧炭	shao tan	64
 烧点	shao dian	3
 烧炼	shao lian	3
-烧烤	shao kao	883
+烧烤	shao kao	16000
 烧焊	shao han	3
 烧焦	shao jiao	78
 烧煤	shao mei	3
@@ -78682,7 +78795,7 @@
 热火朝天	re huo chao tian	103
 热炒	re chao	10
 热炕	re kang	9
-热点	re dian	1226
+热点	re dian	14000
 热烈	re lie	1963
 热烘烘	re hong hong	86
 热烫	re tang	3
@@ -78886,7 +78999,7 @@
 焰火	yan huo	62
 焰硝	yan xiao	3
 然则	ran ze	127
-然后	ran hou	16239
+然后	ran hou	30000
 然糠照薪	ran kang zhao xin	3
 然糠自照	ran kang zi zhao	3
 然而	ran er	8350
@@ -79184,7 +79297,7 @@
 熬不住	ao bu zhu	3
 熬不过	ao bu guo	3
 熬出头	ao chu tou	3
-熬夜	ao ye	161
+熬夜	ao ye	14000
 熬姜呷醋	ao jiang xia cu	3
 熬心	ao xin	3
 熬心费力	ao xin fei li	3
@@ -79358,7 +79471,7 @@
 爬升	pa sheng	65
 爬坡	pa po	3
 爬墙	pa qiang	3
-爬山	pa shan	117
+爬山	pa shan	12000
 爬山涉水	pa shan she shui	3
 爬山虎	pa shan hu	16
 爬格子	pa ge zi	16
@@ -79779,7 +79892,7 @@
 牛羊	niu yang	51
 牛羊勿践	niu yang wu jian	3
 牛耳	niu er	24
-牛肉	niu rou	1183
+牛肉	niu rou	14000
 牛肉丸	niu rou wan	3
 牛肉干	niu rou gan	14
 牛肉面	niu rou mian	48
@@ -79815,6 +79928,7 @@
 牛车	niu che	399
 牛轧糖	niu ga tang	3
 牛轭	niu e	3
+牛逼	niu bi	10000
 牛郎	niu lang	44
 牛郎星	niu lang xing	20
 牛郎织女	niu lang zhi nü	40
@@ -79911,7 +80025,7 @@
 牧野区	mu ye qu	3
 牧马	mu ma	52
 牧马人	mu ma ren	10
-物业	wu ye	239
+物业	wu ye	12000
 物业税	wu ye shui	3
 物业管理	wu ye guan li	3
 物业费	wu ye fei	11
@@ -80073,7 +80187,7 @@
 特出	te chu	45
 特刊	te kan	38
 特利	te li	5
-特别	te bie	19119
+特别	te bie	26000
 特别客串	te bie ke chuan	3
 特别快车	te bie kuai che	3
 特别感谢	te bie gan xie	3
@@ -80977,7 +81091,7 @@
 猪笼	zhu long	3
 猪笼草	zhu long cao	12
 猪红	zhu hong	3
-猪肉	zhu rou	777
+猪肉	zhu rou	12000
 猪肚	zhu du	18
 猪肝	zhu gan	60
 猪苓	zhu ling	7
@@ -81555,7 +81669,7 @@
 现出	xian chu	483
 现势	xian shi	3
 现卖	xian mai	3
-现在	xian zai	34145
+现在	xian zai	40000
 现地	xian di	16
 现场	xian chang	4077
 现场会	xian chang hui	54
@@ -81937,7 +82051,7 @@
 理短	li duan	3
 理科	li ke	391
 理算	li suan	3
-理解	li jie	5620
+理解	li jie	20000
 理解力	li jie li	16
 理论	li lun	15973
 理论家	li lun jia	217
@@ -82536,9 +82650,9 @@
 生擒	sheng qin	164
 生效	sheng xiao	1693
 生料	sheng liao	5
-生日	sheng ri	1028
+生日	sheng ri	16000
 生日卡	sheng ri ka	4
-生日快乐	sheng ri kuai le	3
+生日快乐	sheng ri kuai le	12000
 生日礼物	sheng ri li wu	3
 生机	sheng ji	398
 生机勃勃	sheng ji bo bo	101
@@ -82579,7 +82693,7 @@
 生母	sheng mu	470
 生民	sheng min	4
 生民涂炭	sheng min tu tan	3
-生气	sheng qi	2416
+生气	sheng qi	14000
 生气勃勃	sheng qi bo bo	118
 生气蓬勃	sheng qi peng bo	3
 生水	sheng shui	59
@@ -82715,6 +82829,7 @@
 甥女	sheng nü	12
 甥舅	sheng jiu	3
 用一当十	yong yi dang shi	3
+用不了	yong bu liao	10000
 用不着	yong bu zhao	746
 用之不竭	yong zhi bu jie	21
 用于	yong yu	8181
@@ -83100,7 +83215,7 @@
 电影界	dian ying jie	77
 电影票	dian ying piao	12
 电影节	dian ying jie	364
-电影院	dian ying yuan	411
+电影院	dian ying yuan	12000
 电感	dian gan	39
 电扇	dian shan	53
 电抗	dian kang	4
@@ -83126,7 +83241,7 @@
 电枢	dian shu	37
 电枪	dian qiang	3
 电桥	dian qiao	6
-电梯	dian ti	524
+电梯	dian ti	14000
 电棍	dian gun	3
 电棒	dian bang	32
 电椅	dian yi	4
@@ -83213,7 +83328,7 @@
 电能	dian neng	338
 电能表	dian neng biao	14
 电脉冲	dian mai chong	21
-电脑	dian nao	3427
+电脑	dian nao	24000
 电脑病毒	dian nao bing du	33
 电脑软件	dian nao ruan jian	5
 电船	dian chuan	4
@@ -83526,7 +83641,7 @@
 界线	jie xian	387
 界绝	jie jue	3
 界限	jie xian	895
-界面	jie mian	389
+界面	jie mian	16000
 界首	jie shou	18
 界首市	jie shou shi	3
 畏光	wei guang	9
@@ -84289,7 +84404,7 @@
 登市	deng shi	3
 登帐	deng zhang	3
 登广告	deng guang gao	4
-登录	deng lu	462
+登录	deng lu	16000
 登徒子	deng tu zi	3
 登报	deng bao	27
 登攀	deng pan	9
@@ -84919,7 +85034,7 @@
 百废咸举	bai fei xian ju	3
 百废待举	bai fei dai ju	3
 百废待兴	bai fei dai xing	24
-百度	bai du	11008
+百度	bai du	16000
 百弊丛生	bai bi cong sheng	3
 百强	bai qiang	47
 百忍成金	bai ren cheng jin	3
@@ -85874,14 +85989,14 @@
 直捣黄龙	zhi dao huang long	15
 直捷	zhi jie	9
 直捷了当	zhi jie liao dang	3
-直接	zhi jie	14906
+直接	zhi jie	24000
 直接了当	zhi jie liao dang	6
 直接税	zhi jie shui	10
 直接经验	zhi jie jing yan	6
 直撅撅	zhi jue jue	3
 直撞横冲	zhi zhuang heng chong	3
 直播	zhi bo	3572
-直播间	zhi bo jian	13
+直播间	zhi bo jian	10000
 直方图	zhi fang tu	3
 直木先伐	zhi mu xian fa	3
 直木必伐	zhi mu bi fa	3
@@ -86307,12 +86422,16 @@
 眉飞色舞	mei fei se wu	99
 眉高眼低	mei gao yan di	3
 眉黛	mei dai	6
+看一下	kan yi xia	18000
 看一看	kan yi kan	3
 看上	kan shang	185
 看上去	kan shang qu	1359
+看下	kan xia	14000
 看不上	kan bu shang	3
 看不上眼	kan bu shang yan	24
+看不了	kan bu liao	8000
 看不出	kan bu chu	3
+看不到	kan bu dao	10000
 看不得	kan bu de	22
 看不惯	kan bu guan	93
 看不懂	kan bu dong	3
@@ -86381,9 +86500,10 @@
 看点	kan dian	93
 看热闹	kan re nao	35
 看球	kan qiu	3
-看病	kan bing	556
+看电影	kan dian ying	12000
+看病	kan bing	14000
 看相	kan xiang	55
-看看	kan kan	6297
+看看	kan kan	22000
 看着	kan zhe	6766
 看着办	kan zhe ban	3
 看破	kan po	52
@@ -86412,6 +86532,7 @@
 看风转舵	kan feng zhuan duo	3
 看风驶船	kan feng shi chuan	3
 看齐	kan qi	72
+真不错	zhen bu cuo	8000
 真丝	zhen si	23
 真个	zhen ge	505
 真主	zhen zhu	387
@@ -86482,7 +86603,8 @@
 真珠	zhen zhu	15
 真理	zhen li	1269
 真理报	zhen li bao	45
-真的	zhen de	6277
+真的	zhen de	28000
+真的吗	zhen de ma	12000
 真皮	zhen pi	75
 真皮层	zhen pi ceng	3
 真相	zhen xiang	981
@@ -86782,7 +86904,7 @@
 睡袍	shui pao	13
 睡裙	shui qun	4
 睡裤	shui ku	8
-睡觉	shui jiao	1730
+睡觉	shui jiao	20000
 睡车	shui che	3
 睡醒	shui xing	63
 睡饱	shui bao	3
@@ -87016,6 +87138,7 @@
 矣哉	yi zai	9
 知一万毕	zhi yi wan bi	3
 知之为知之	zhi zhi wei zhi zhi	5
+知乎	zhi hu	14000
 知书明理	zhi shu ming li	3
 知书识礼	zhi shu shi li	8
 知书达理	zhi shu da li	16
@@ -87116,6 +87239,7 @@
 知遇	zhi yu	27
 知遇之恩	zhi yu zhi en	57
 知道	zhi dao	42780
+知道了	zhi dao le	22000
 知难而进	zhi nan er jin	16
 知难而退	zhi nan er tui	64
 知雄守雌	zhi xiong shou ci	3
@@ -87237,6 +87361,7 @@
 短见	duan jian	21
 短见薄识	duan jian bo shi	3
 短视	duan shi	21
+短视频	duan shi pin	12000
 短训班	duan xun ban	8
 短讯	duan xun	3
 短论	duan lun	7
@@ -87979,7 +88104,7 @@
 硬环境	ying huan jing	10
 硬生生	ying sheng sheng	92
 硬皮	ying pi	9
-硬盘	ying pan	354
+硬盘	ying pan	14000
 硬着头皮	ying zhe tou pi	242
 硬着陆	ying zhuo lu	14
 硬石膏	ying shi gao	14
@@ -88016,7 +88141,8 @@
 确守	que shou	3
 确定	que ding	6779
 确定性	que ding xing	77
-确实	que shi	5767
+确实	que shi	22000
+确实是	que shi shi	10000
 确山	que shan	18
 确山县	que shan xian	7
 确当	que dang	3
@@ -88026,7 +88152,7 @@
 确然不群	que ran bu qun	3
 确立	que li	2450
 确系	que xi	3
-确认	que ren	1568
+确认	que ren	18000
 确论	que lun	3
 确证	que zheng	39
 确诊	que zhen	322
@@ -88521,7 +88647,7 @@
 社会贤达	she hui xian da	11
 社会阶层	she hui jie ceng	3
 社会青年	she hui qing nian	11
-社保	she bao	119
+社保	she bao	12000
 社区	she qu	6115
 社友	she you	3
 社员	she yuan	251
@@ -88868,7 +88994,7 @@
 神经纤维	shen jing xian wei	99
 神经细胞	shen jing xi bao	122
 神经网	shen jing wang	5
-神经网络	shen jing wang luo	3
+神经网络	shen jing wang luo	12000
 神经节	shen jing jie	3
 神经衰弱	shen jing shuai ruo	80
 神经质	shen jing zhi	85
@@ -89378,7 +89504,7 @@
 离离拉拉	li li la la	3
 离离矗矗	li li chu chu	3
 离索	li suo	3
-离线	li xian	34
+离线	li xian	14000
 离经叛道	li jing pan dao	22
 离经畔道	li jing pan dao	3
 离经辨志	li jing bian zhi	3
@@ -89389,7 +89515,7 @@
 离蔬释屩	li shu shi zhe	3
 离蔬释蹻	li shu shi zhe	3
 离解	li jie	72
-离谱	li pu	51
+离谱	li pu	12000
 离谱儿	li pu er	7
 离身	li shen	3
 离辙	li zhe	3
@@ -90302,10 +90428,12 @@
 稍嫌	shao xian	3
 稍安毋躁	shao an wu zao	3
 稍带	shao dai	3
-稍微	shao wei	719
+稍微	shao wei	14000
 稍息	shao xi	25
 稍早	shao zao	3
 稍稍	shao shao	610
+稍等	shao deng	12000
+稍等一下	shao deng yi xia	8000
 稍纵即逝	shao zong ji shi	55
 稍胜一筹	shao sheng yi chou	5
 稍许	shao xu	36
@@ -90720,7 +90848,7 @@
 空论	kong lun	17
 空话	kong hua	152
 空话连篇	kong hua lian pian	3
-空调	kong tiao	614
+空调	kong tiao	16000
 空调车	kong tiao che	4
 空谈	kong tan	85
 空谈快意	kong tan kuai yi	3
@@ -91178,7 +91306,7 @@
 竟敢	jing gan	401
 竟日	jing ri	3
 竟是	jing shi	2299
-竟然	jing ran	6640
+竟然	jing ran	16000
 竟而	jing er	3
 竟自	jing zi	155
 竟至	jing zhi	3
@@ -91466,6 +91594,7 @@
 笑星	xiao xing	20
 笑林	xiao lin	5
 笑柄	xiao bing	41
+笑死	xiao si	10000
 笑比河清	xiao bi he qing	3
 笑气	xiao qi	3
 笑盈盈	xiao ying ying	42
@@ -91712,6 +91841,7 @@
 笼鸟槛猿	long niao jian yuan	3
 笼鸟池鱼	long niao chi yu	3
 筇竹	qiong zhu	6
+等一下	deng yi xia	18000
 等一等	deng yi deng	3
 等不及	deng bu ji	84
 等于	deng yu	3258
@@ -91720,7 +91850,8 @@
 等价关系	deng jia guan xi	15
 等价物	deng jia wu	298
 等价连城	deng jia lian cheng	3
-等会儿	deng hui er	3
+等会	deng hui	16000
+等会儿	deng hui er	12000
 等位	deng wei	82
 等位基因	deng wei ji yin	3
 等候	deng hou	1737
@@ -91939,7 +92070,7 @@
 简化	jian hua	867
 简化字	jian hua zi	21
 简化汉字	jian hua han zi	6
-简单	jian dan	6935
+简单	jian dan	22000
 简单劳动	jian dan lao dong	3
 简单化	jian dan hua	81
 简单明了	jian dan ming liao	3
@@ -92033,7 +92164,8 @@
 箕风毕雨	ji feng bi yu	3
 算不了	suan bu liao	111
 算不得	suan bu de	191
-算了	suan le	1142
+算了	suan le	16000
+算了吧	suan le ba	10000
 算作	suan zuo	258
 算你狠	suan ni hen	3
 算出	suan chu	3
@@ -92055,7 +92187,7 @@
 算术平均	suan shu ping jun	3
 算术级数	suan shu ji shu	6
 算来	suan lai	3
-算法	suan fa	455
+算法	suan fa	14000
 算盘	suan pan	300
 算盘子儿	suan pan zi er	3
 算符	suan fu	12
@@ -92324,7 +92456,7 @@
 米粮川	mi liang chuan	8
 米糕	mi gao	4
 米糠	mi kang	11
-米线	mi xian	28
+米线	mi xian	10000
 米罗	mi luo	4
 米老鼠	mi lao shu	38
 米脂	mi zhi	93
@@ -92337,7 +92469,7 @@
 米酒	mi jiu	35
 米醋	mi cu	11
 米面	mi mian	56
-米饭	mi fan	400
+米饭	mi fan	16000
 米高扬	mi gao yang	24
 米高梅	mi gao mei	19
 米麦	mi mai	14
@@ -92600,7 +92732,7 @@
 精兵	jing bing	458
 精兵强将	jing bing qiang jiang	150
 精兵简政	jing bing jian zheng	30
-精准	jing zhun	99
+精准	jing zhun	14000
 精减	jing jian	12
 精到	jing dao	33
 精制	jing zhi	369
@@ -92981,7 +93113,7 @@
 紧密配合	jin mi pei he	3
 紧巴	jin ba	6
 紧巴巴	jin ba ba	9
-紧张	jin zhang	4790
+紧张	jin zhang	16000
 紧张状态	jin zhang zhuang tai	3
 紧忙	jin mang	3
 紧急	jin ji	2600
@@ -94447,8 +94579,10 @@
 给予	ji yu	3433
 给事中	ji shi zhong	353
 给付	ji fu	98
+给你	gei ni	22000
 给养	ji yang	163
 给定	gei ding	105
+给我	gei wo	24000
 给排水	ji pai shui	22
 给水	ji shui	94
 给水器	ji shui qi	3
@@ -94477,6 +94611,7 @@
 绝世无双	jue shi wu shuang	3
 绝世独立	jue shi du li	3
 绝世超伦	jue shi chao lun	3
+绝了	jue le	8000
 绝交	jue jiao	53
 绝人	jue ren	3
 绝仁弃义	jue ren qi yi	3
@@ -95063,7 +95198,7 @@
 缓办	huan ban	3
 缓和	huan he	857
 缓坡	huan po	49
-缓存	huan cun	245
+缓存	huan cun	12000
 缓建	huan jian	4
 缓役	huan yi	3
 缓征	huan zheng	10
@@ -95416,6 +95551,7 @@
 网管员	wang guan yuan	3
 网箱	wang xiang	20
 网篮	wang lan	6
+网约车	wang yue che	10000
 网络	wang luo	8352
 网络化	wang luo hua	125
 网络协议	wang luo xie yi	19
@@ -95698,7 +95834,7 @@
 置辩	zhi bian	3
 置酒	zhi jiu	104
 置锥之地	zhi zhui zhi di	3
-置顶	zhi ding	3
+置顶	zhi ding	12000
 署名	shu ming	255
 署理	shu li	37
 罹患	li huan	54
@@ -95807,6 +95943,7 @@
 美味可口	mei wei ke kou	11
 美善	mei shan	3
 美因茨	mei yin ci	33
+美团	mei tuan	16000
 美国	mei guo	36089
 美国之音	mei guo zhi yin	24
 美国众议院	mei guo zhong yi yuan	16
@@ -95840,7 +95977,7 @@
 美工	mei gong	28
 美工刀	mei gong dao	3
 美差	mei chai	5
-美式	mei shi	94
+美式	mei shi	10000
 美式足球	mei shi zu qiu	3
 美德	mei de	250
 美恶	mei e	3
@@ -96661,7 +96798,7 @@
 耆年硕德	qi nian shuo de	3
 耆德硕老	qi de shuo lao	3
 耆老	qi lao	134
-而且	er qie	22638
+而且	er qie	26000
 而今	er jin	292
 而今而后	er jin er hou	5
 而况	er kuang	5
@@ -96826,7 +96963,7 @@
 耳朵	er duo	2141
 耳朵底子	er duo di zi	3
 耳朵软	er duo ruan	3
-耳机	er ji	270
+耳机	er ji	16000
 耳根	er gen	82
 耳根子	er gen zi	31
 耳根清净	er gen qing jing	5
@@ -96960,6 +97097,7 @@
 聆教	ling jiao	3
 聆讯	ling xun	3
 聆音察理	ling yin cha li	3
+聊一下	liao yi xia	8000
 聊且	liao qie	3
 聊以	liao yi	23
 聊以卒岁	liao yi zu sui	3
@@ -96976,6 +97114,7 @@
 聊天室	liao tian shi	70
 聊斋志异	liao zhai zhi yi	33
 聊生	liao sheng	3
+聊聊	liao liao	10000
 聊胜一筹	liao sheng yi chou	3
 聊胜于无	liao sheng yu wu	11
 聊表	liao biao	3
@@ -97187,7 +97326,7 @@
 聚酰胺	ju xian an	87
 聚集	ju ji	1912
 聚集地	ju ji de	22
-聚餐	ju can	62
+聚餐	ju can	12000
 聚首	ju shou	46
 聚齐	ju qi	24
 聪悟	cong wu	3
@@ -97396,6 +97535,7 @@
 肚丝	du si	7
 肚兜	du dou	101
 肚子	du zi	1736
+肚子疼	du zi teng	10000
 肚子痛	du zi tong	30
 肚子饿	du zi e	3
 肚带	du dai	3
@@ -97608,7 +97748,7 @@
 肯亚	ken ya	3
 肯堂肯构	ken tang ken gou	3
 肯塔基	ken ta ji	17
-肯定	ken ding	6227
+肯定	ken ding	22000
 肯定句	ken ding ju	3
 肯尼亚	ken ni ya	402
 肯尼迪	ken ni di	192
@@ -98193,6 +98333,7 @@
 胼胝手足	pian zhi shou zu	3
 能上能下	neng shang neng xia	15
 能不称官	neng bu chen guan	3
+能不能	neng bu neng	18000
 能事	neng shi	79
 能人	neng ren	110
 能力	neng li	18874
@@ -98815,6 +98956,7 @@
 腾腾兀兀	teng teng wu wu	3
 腾蛟起凤	teng jiao qi feng	3
 腾讯	teng xun	98
+腾讯会议	teng xun hui yi	10000
 腾贵	teng gui	3
 腾起	teng qi	111
 腾越	teng yue	21
@@ -99090,7 +99232,7 @@
 自学成才	zi xue cheng cai	37
 自守	zi shou	3
 自定	zi ding	3
-自定义	zi ding yi	13
+自定义	zi ding yi	14000
 自宫	zi gong	3
 自家	zi jia	839
 自家人	zi jia ren	94
@@ -99655,7 +99797,7 @@
 舒散	shu san	3
 舒新城	shu xin cheng	8
 舒曼	shu man	39
-舒服	shu fu	1144
+舒服	shu fu	18000
 舒泰	shu tai	17
 舒淇	shu qi	11
 舒爽	shu shuang	15
@@ -99765,7 +99907,7 @@
 航海	hang hai	2056
 航海家	hang hai jia	123
 航海梯山	hang hai ti shan	3
-航班	hang ban	1479
+航班	hang ban	12000
 航程	hang cheng	462
 航空	hang kong	6021
 航空业	hang kong ye	32
@@ -101038,7 +101180,7 @@
 英魂	ying hun	14
 苴麻	ju ma	3
 苹婆	ping po	4
-苹果	ping guo	1334
+苹果	ping guo	16000
 苹果公司	ping guo gong si	79
 苹果梨	ping guo li	6
 苹果汁	ping guo zhi	13
@@ -101366,7 +101508,7 @@
 草荐	cao jian	3
 草荒	cao huang	3
 草药	cao yao	196
-草莓	cao mei	116
+草莓	cao mei	12000
 草莱	cao lai	3
 草莽	cao mang	90
 草莽英雄	cao mang ying xiong	28
@@ -101580,7 +101722,7 @@
 药局	yao ju	3
 药师	yao shi	536
 药师佛	yao shi fo	3
-药店	yao dian	505
+药店	yao dian	12000
 药店飞龙	yao dian fei long	3
 药引	yao yin	3
 药引子	yao yin zi	9
@@ -101875,7 +102017,7 @@
 菜子	cai zi	8
 菜市	cai shi	28
 菜市口	cai shi kou	23
-菜市场	cai shi chang	56
+菜市场	cai shi chang	10000
 菜店	cai dian	3
 菜心	cai xin	7
 菜摊	cai tan	7
@@ -102145,7 +102287,7 @@
 落叶树	luo ye shu	7
 落叶知秋	luo ye zhi qiu	3
 落后	luo hou	2713
-落地	luo di	954
+落地	luo di	12000
 落地式	luo di shi	5
 落地扇	luo di shan	3
 落地生根	luo di sheng gen	3
@@ -102263,7 +102405,7 @@
 葛藤	ge teng	22
 葡糖	pu tang	3
 葡糖胺	pu tang an	3
-葡萄	pu tao	811
+葡萄	pu tao	12000
 葡萄园	pu tao yuan	187
 葡萄干	pu tao gan	39
 葡萄架	pu tao jia	48
@@ -102499,7 +102641,7 @@
 蓝山县	lan shan xian	3
 蓝本	lan ben	93
 蓝海	lan hai	35
-蓝牙	lan ya	158
+蓝牙	lan ya	14000
 蓝田	lan tian	134
 蓝田县	lan tian xian	22
 蓝田生玉	lan tian sheng yu	3
@@ -103085,7 +103227,7 @@
 虽死之日	sui si zhi ri	3
 虽死犹生	sui si you sheng	6
 虽死犹荣	sui si you rong	3
-虽然	sui ran	24267
+虽然	sui ran	26000
 虽疾无声	sui ji wu sheng	3
 虽覆能复	sui fu neng fu	3
 虽说	sui shuo	1072
@@ -103862,6 +104004,7 @@
 行不由径	xing bu you jing	3
 行不胜衣	xing bu sheng yi	3
 行不苟合	xing bu gou he	3
+行不行	xing bu xing	14000
 行不贰过	xing bu er guo	3
 行不通	xing bu tong	157
 行不逾方	xing bu yu fang	3
@@ -103920,6 +104063,7 @@
 行同能偶	xing tong neng ou	3
 行吟	xing yin	8
 行吟诗人	xing yin shi ren	3
+行吧	xing ba	12000
 行员	hang yuan	3
 行唐	xing tang	3
 行唐县	xing tang xian	3
@@ -104388,13 +104532,14 @@
 表征	biao zheng	214
 表态	biao tai	1043
 表情	biao qing	2049
+表情包	biao qing bao	12000
 表意	biao yi	35
 表意文字	biao yi wen zi	7
 表扬	biao yang	300
 表报	biao bao	6
 表明	biao ming	5166
 表显	biao xian	3
-表格	biao ge	191
+表格	biao ge	14000
 表演	biao yan	3088
 表演唱	biao yan chang	7
 表演艺术	biao yan yi shu	3
@@ -105053,7 +105198,7 @@
 西班牙文	xi ban ya wen	19
 西班牙港	xi ban ya gang	9
 西班牙语	xi ban ya yu	202
-西瓜	xi gua	449
+西瓜	xi gua	14000
 西瓯	xi ou	23
 西甲	xi jia	46
 西画	xi hua	36
@@ -105132,6 +105277,7 @@
 要不得	yao bu de	32
 要不是	yao bu shi	426
 要不然	yao bu ran	342
+要不要	yao bu yao	16000
 要么	yao me	927
 要义	yao yi	94
 要件	yao jian	29
@@ -105153,7 +105299,7 @@
 要强	yao qiang	83
 要挟	yao xie	150
 要旨	yao zhi	297
-要是	yao shi	2986
+要是	yao shi	16000
 要案	yao an	4
 要死	yao si	533
 要死要活	yao si yao huo	19
@@ -105542,6 +105688,7 @@
 视险若夷	shi xian ruo yi	3
 视频	shi pin	1853
 视频会议	shi pin hui yi	41
+视频号	shi pin hao	10000
 视频点播	shi pin dian bo	3
 览胜	lan sheng	7
 览闻辩见	lan wen bian jian	3
@@ -106419,7 +106566,7 @@
 记录员	ji lu yuan	7
 记录器	ji lu qi	32
 记录片	ji lu pian	18
-记得	ji de	2545
+记得	ji de	18000
 记忆	ji yi	1574
 记忆体	ji yi ti	3
 记忆力	ji yi li	196
@@ -106659,7 +106806,7 @@
 设法	she fa	1251
 设点	she dian	33
 设立	she li	8773
-设置	she zhi	4230
+设置	she zhi	20000
 设色	she se	63
 设若	she ruo	50
 设营	she ying	12
@@ -106757,7 +106904,7 @@
 评委	ping wei	175
 评委会	ping wei hui	85
 评定	ping ding	345
-评审	ping shen	597
+评审	ping shen	12000
 评审团	ping shen tuan	11
 评弹	ping tan	30
 评戏	ping xi	3
@@ -106774,7 +106921,7 @@
 评薪	ping xin	3
 评议	ping yi	268
 评议会	ping yi hui	23
-评论	ping lun	2189
+评论	ping lun	16000
 评论员	ping lun yuan	89
 评论家	ping lun jia	250
 评话	ping hua	55
@@ -106894,7 +107041,7 @@
 词峰	ci feng	3
 词干	ci gan	10
 词序	ci xu	28
-词库	ci ku	3
+词库	ci ku	12000
 词形	ci xing	21
 词性	ci xing	13
 词意	ci yi	3
@@ -106970,6 +107117,7 @@
 译述	yi shu	3
 译音	yi yin	46
 诓骗	kuang pian	24
+试一下	shi yi xia	12000
 试一试	shi yi shi	3
 试业	shi ye	3
 试乘	shi cheng	3
@@ -107025,6 +107173,7 @@
 试表	shi biao	3
 试讲	shi jiang	11
 试论	shi lun	3
+试试	shi shi	16000
 试试看	shi shi kan	99
 试读	shi du	3
 试车	shi che	40
@@ -107361,6 +107510,7 @@
 语音信箱	yu yin xin xiang	3
 语音学	yu yin xue	47
 语音指令	yu yin zhi ling	3
+语音输入	yu yin shu ru	14000
 语风	yu feng	3
 误上贼船	wu shang zei chuan	3
 误事	wu shi	68
@@ -107430,6 +107580,7 @@
 诲人不倦	hui ren bu juan	15
 诲淫诲盗	hui yin hui dao	5
 诳语	kuang yu	36
+说一下	shuo yi xia	10000
 说一不二	shuo yi bu er	50
 说一是一	shuo yi shi yi	26
 说三道四	shuo san dao si	63
@@ -107495,14 +107646,14 @@
 诵经	song jing	155
 诵读	song du	120
 请便	qing bian	62
-请假	qing jia	229
+请假	qing jia	14000
 请功	qing gong	18
 请勿	qing wu	118
 请吃	qing chi	21
 请君入瓮	qing jun ru weng	10
 请命	qing ming	18
 请安	qing an	615
-请客	qing ke	252
+请客	qing ke	12000
 请帖	qing tie	50
 请愿	qing yuan	1891
 请愿书	qing yuan shu	40
@@ -107517,7 +107668,7 @@
 请缨	qing ying	39
 请罪	qing zui	93
 请调	qing diao	10
-请问	qing wen	774
+请问	qing wen	18000
 诸事	zhu shi	228
 诸位	zhu wei	670
 诸侯	zhu hou	893
@@ -107606,11 +107757,12 @@
 谁料	shei liao	66
 谁是谁非	shui shi shui fei	44
 谁知	shei zhi	1082
+调一下	tiao yi xia	8000
 调人	tiao ren	20
 调令	diao ling	41
 调价	tiao jia	123
 调任	diao ren	196
-调休	tiao xiu	11
+调休	tiao xiu	10000
 调侃	tiao kan	165
 调值	diao zhi	5
 调停	tiao ting	164
@@ -107687,7 +107839,7 @@
 调节税	tiao jie shui	14
 调虎离山	diao hu li shan	47
 调解	tiao jie	711
-调试	tiao shi	177
+调试	tiao shi	12000
 调调	tiao diao	35
 调谐	tiao xie	37
 调质	diao zhi	5
@@ -107813,6 +107965,7 @@
 谢绝	xie jue	141
 谢罪	xie zui	153
 谢谢	xie xie	1089
+谢谢你	xie xie ni	12000
 谢赫	xie he	26
 谢辞	xie ci	4
 谢里夫	xie li fu	27
@@ -108218,7 +108371,7 @@
 账册	zhang ce	22
 账务	zhang wu	15
 账单	zhang dan	62
-账号	zhang hao	103
+账号	zhang hao	16000
 账户	zhang hu	489
 账房	zhang fang	65
 账本	zhang ben	27
@@ -108603,6 +108756,7 @@
 赋性	fu xing	23
 赋有	fu you	150
 赋税	fu shui	675
+赋能	fu neng	8000
 赋诗	fu shi	79
 赋闲	fu xian	58
 赌债	du zhai	17
@@ -108965,7 +109119,7 @@
 赶海	gan hai	8
 赶潮流	gan chao liu	5
 赶着	gan zhe	403
-赶紧	gan jin	2603
+赶紧	gan jin	16000
 赶考	gan kao	36
 赶走	gan zou	373
 赶赴	gan fu	173
@@ -109000,7 +109154,7 @@
 起家	qi jia	143
 起居	qi ju	238
 起居室	qi ju shi	34
-起床	qi chuang	530
+起床	qi chuang	18000
 起征点	qi zheng dian	5
 起承转合	qi cheng zhuan he	10
 起拍	qi pai	5
@@ -109088,7 +109242,7 @@
 超导	chao dao	381
 超导体	chao dao ti	93
 超导电性	chao dao dian xing	43
-超市	chao shi	534
+超市	chao shi	16000
 超常	chao chang	78
 超度	chao du	79
 超拔	chao ba	5
@@ -109108,7 +109262,7 @@
 超生	chao sheng	84
 超短波	chao duan bo	30
 超短裙	chao duan qun	59
-超级	chao ji	790
+超级	chao ji	14000
 超级大国	chao ji da guo	161
 超级市场	chao ji shi chang	48
 超绝	chao jue	10
@@ -109268,7 +109422,7 @@
 跑堂	pao tang	44
 跑官	pao guan	12
 跑旱船	pao han chuan	5
-跑步	pao bu	164
+跑步	pao bu	16000
 跑江湖	pao jiang hu	18
 跑码头	pao ma tou	7
 跑腿	pao tui	44
@@ -109293,9 +109447,11 @@
 距离	ju li	4556
 跟上	gen shang	400
 跟不上	gen bu shang	157
+跟你	gen ni	16000
 跟前	gen qian	769
 跟头	gen tou	111
 跟屁虫	gen pi chong	4
+跟我	gen wo	18000
 跟斗	gen dou	29
 跟班	gen ban	33
 跟着	gen zhe	1018
@@ -109366,7 +109522,7 @@
 路灯	lu deng	446
 路牌	lu pai	16
 路由	lu you	67
-路由器	lu you qi	97
+路由器	lu you qi	12000
 路矿	lu kuang	46
 路程	lu cheng	297
 路线	lu xian	4463
@@ -109600,6 +109756,7 @@
 躲雨	duo yu	21
 躺倒	tang dao	75
 躺卧	tang wo	18
+躺平	tang ping	10000
 躺椅	tang yi	67
 车主	che zhu	61
 车价	che jia	6
@@ -109641,11 +109798,11 @@
 车灯	che deng	35
 车牌	che pai	797
 车皮	che pi	26
-车票	che piao	264
+车票	che piao	12000
 车祸	che huo	138
 车程	che cheng	2119
 车窗	che chuang	167
-车站	che zhan	946
+车站	che zhan	14000
 车管所	che guan suo	8
 车箱	che xiang	28
 车组	che zu	13
@@ -109729,7 +109886,7 @@
 转化率	zhuan hua lü	23
 转卖	zhuan mai	59
 转危为安	zhuan wei wei an	96
-转发	zhuan fa	520
+转发	zhuan fa	14000
 转变	zhuan bian	3510
 转口	zhuan kou	136
 转台	zhuan tai	15
@@ -109804,7 +109961,7 @@
 转译	zhuan yi	28
 转调	zhuan diao	50
 转败为胜	zhuan bai wei sheng	33
-转账	zhuan zhang	50
+转账	zhuan zhang	16000
 转赠	zhuan zeng	17
 转身	zhuan shen	3256
 转车	zhuan che	13
@@ -109981,7 +110138,7 @@
 轻敌	qing di	194
 轻易	qing yi	1474
 轻机枪	qing ji qiang	95
-轻松	qing song	1979
+轻松	qing song	16000
 轻柔	qing rou	187
 轻武器	qing wu qi	189
 轻水	qing shui	14
@@ -110103,7 +110260,7 @@
 辑佚	ji yi	21
 辑录	ji lu	124
 输入	shu ru	1700
-输入法	shu ru fa	800
+输入法	shu ru fa	18000
 输出	shu chu	2335
 输卵管	shu luan guan	130
 输家	shu jia	31
@@ -110149,6 +110306,7 @@
 辛烷	xin wan	4
 辛烷值	xin wan zhi	13
 辛苦	xin ku	1221
+辛苦了	xin ku le	18000
 辛苦费	xin ku fei	6
 辛辛苦苦	xin xin ku ku	194
 辛辛那提	xin xin na ti	21
@@ -110407,7 +110565,7 @@
 过家家	guo jia jia	17
 过密	guo mi	10
 过山车	guo shan che	27
-过年	guo nian	1142
+过年	guo nian	16000
 过度	guo du	1152
 过往	guo wang	513
 过得去	guo de qu	82
@@ -110416,7 +110574,7 @@
 过户	guo hu	176
 过手	guo shou	89
 过招	guo zhao	261
-过敏	guo min	521
+过敏	guo min	12000
 过敏原	guo min yuan	18
 过敏性	guo min xing	151
 过日子	guo ri zi	351
@@ -110660,18 +110818,20 @@
 还击	huan ji	223
 还原	huan yuan	836
 还原剂	huan yuan ji	66
+还可以	hai ke yi	14000
 还嘴	huan zui	16
 还好	hai hao	709
 还愿	huan yuan	29
 还我河山	huan wo he shan	20
 还手	huan shou	149
-还是	hai shi	9922
+还是	hai shi	34000
 还有	hai you	18487
 还款	hai kuan	126
 还治其人之身	huan zhi qi ren zhi shen	35
 还清	huan qing	108
 还礼	huan li	50
 还给	huan gei	269
+还行吧	hai xing ba	8000
 还账	huan zhang	6
 还贷	huan dai	81
 还阳	huan yang	16
@@ -110679,6 +110839,7 @@
 还魂草	huan hun cao	8
 这下子	zhe xia zi	70
 这个	zhe ge	61310
+这个月	zhe ge yue	10000
 这么	zhe me	18886
 这么些	zhe me xie	77
 这么样	zhe me yang	35
@@ -110689,6 +110850,7 @@
 这会儿	zhe hui er	1117
 这位	zhe wei	7656
 这儿	zhe er	3784
+这周	zhe zhou	10000
 这块	zhe kuai	1078
 这天	zhe tian	1453
 这就是说	zhe jiu shi shuo	263
@@ -110742,7 +110904,7 @@
 进尺	jin chi	17
 进屋	jin wu	392
 进展	jin zhan	2022
-进度	jin du	392
+进度	jin du	14000
 进度表	jin du biao	7
 进德	jin de	5
 进攻	jin gong	7091
@@ -111163,7 +111325,7 @@
 退役	tui yi	607
 退换	tui huan	15
 退朝	tui chao	48
-退款	tui kuan	25
+退款	tui kuan	14000
 退步	tui bu	71
 退潮	tui chao	48
 退火	tui huo	35
@@ -111319,7 +111481,7 @@
 选拔	xuan ba	1831
 选拔赛	xuan ba sai	56
 选拨	xuan bo	6
-选择	xuan ze	11160
+选择	xuan ze	22000
 选择性	xuan ze xing	209
 选择题	xuan ze ti	207
 选料	xuan liao	279
@@ -112092,7 +112254,7 @@
 邪魔外道	xie mo wai dao	57
 邪魔歪道	xie mo wai dao	4
 邮亭	you ting	6
-邮件	you jian	436
+邮件	you jian	16000
 邮务	you wu	9
 邮包	you bao	20
 邮品	you pin	11
@@ -112226,7 +112388,7 @@
 部属	bu shu	1126
 部族	bu zu	643
 部类	bu lei	1137
-部署	bu shu	3333
+部署	bu shu	14000
 部落	bu luo	2021
 部长	bu zhang	5654
 部长会议	bu zhang hui yi	155
@@ -112379,7 +112541,7 @@
 酒宴	jiu yan	168
 酒家	jiu jia	542
 酒席	jiu xi	275
-酒店	jiu dian	2524
+酒店	jiu dian	18000
 酒店业	jiu dian ye	31
 酒廊	jiu lang	10
 酒徒	jiu tu	12
@@ -112697,7 +112859,7 @@
 重合	chong he	129
 重名	zhong ming	27
 重听	zhong ting	16
-重启	chong qi	68
+重启	chong qi	14000
 重唱	chong chang	39
 重商主义	zhong shang zhu yi	59
 重回	chong hui	151
@@ -112746,7 +112908,7 @@
 重新	chong xin	8297
 重晶石	zhong jing shi	382
 重机枪	zhong ji qiang	139
-重构	chong gou	44
+重构	chong gou	10000
 重楼顶霞光斜高川相爱	zhong lou ding xia guang xie gao chuan xiang ai	20
 重檐	zhong yan	822
 重武器	zhong wu qi	32
@@ -112876,7 +113038,7 @@
 量力	liang li	12
 量力而为	liang li er wei	5
 量力而行	liang li er xing	91
-量化	liang hua	117
+量化	liang hua	10000
 量变	liang bian	100
 量器	liang qi	7
 量子	liang zi	617
@@ -113207,6 +113369,7 @@
 钉子户	ding zi hu	25
 钉耙	ding pa	5
 钉螺	ding luo	39
+钉钉	ding ding	12000
 钉锤	ding chui	4
 钉鞋	ding xie	50
 钉齿耙	ding chi ba	5
@@ -113915,7 +114078,7 @@
 键入	jian ru	17
 键控	jian kong	10
 键槽	jian cao	7
-键盘	jian pan	378
+键盘	jian pan	16000
 键盘乐器	jian pan yue qi	24
 锯子	ju zi	17
 锯床	ju chuang	9
@@ -114238,7 +114401,7 @@
 门前	men qian	2960
 门卫	men wei	191
 门厅	men ting	71
-门口	men kou	3713
+门口	men kou	16000
 门可罗雀	men ke luo que	22
 门吸	men xi	9
 门坎	men kan	62
@@ -114293,7 +114456,7 @@
 门生故吏	men sheng gu li	10
 门生故旧	men sheng gu jiu	15
 门神	men shen	124
-门票	men piao	653
+门票	men piao	12000
 门禁	men jin	13
 门窗	men chuang	542
 门童	men tong	26
@@ -114347,6 +114510,7 @@
 闪身	shan shen	298
 闪躲	shan duo	42
 闪过	shan guo	366
+闪退	shan tui	10000
 闪避	shan bi	704
 闪长岩	shan chang yan	20
 闪闪	shan shan	445
@@ -114367,7 +114531,7 @@
 闭幕词	bi mu ci	5
 闭月羞花	bi yue xiu hua	9
 闭气	bi qi	67
-闭环	bi huan	38
+闭环	bi huan	10000
 闭目	bi mu	263
 闭目养神	bi mu yang shen	89
 闭目塞听	bi mu se ting	8
@@ -114382,7 +114546,9 @@
 闭门造车	bi men zao che	14
 闭音节	bi yin jie	4
 闭馆	bi guan	7
+问一下	wen yi xia	12000
 问一答十	wen yi da shi	4
+问下	wen xia	10000
 问世	wen shi	759
 问候	wen hou	489
 问卜	wen bu	14
@@ -114413,6 +114579,7 @@
 问道	wen dao	7484
 问长问短	wen chang wen duan	52
 问题	wen ti	55563
+问题是	wen ti shi	14000
 问鼎	wen ding	42
 闯入	chuang ru	279
 闯关	chuang guan	42
@@ -114676,7 +114843,7 @@
 防护林	fang hu lin	100
 防护罩	fang hu zhao	9
 防控	fang kong	74
-防晒	fang shai	122
+防晒	fang shai	10000
 防晒霜	fang shai shuang	69
 防暑	fang shu	6
 防暑降温	fang shu jiang wen	4
@@ -115114,7 +115281,7 @@
 附上	fu shang	40
 附中	fu zhong	291
 附丽	fu li	9
-附件	fu jian	304
+附件	fu jian	12000
 附会	fu hui	50
 附体	fu ti	55
 附则	fu ze	61
@@ -115151,7 +115318,7 @@
 附记	fu ji	23
 附设	fu she	62
 附载	fu zai	6
-附近	fu jin	8499
+附近	fu jin	18000
 附送	fu song	20
 际会	ji hui	13
 际遇	ji yu	94
@@ -115276,7 +115443,7 @@
 降格	jiang ge	50
 降水	jiang shui	963
 降水量	jiang shui liang	2660
-降温	jiang wen	226
+降温	jiang wen	12000
 降生	jiang sheng	112
 降级	jiang ji	172
 降耗	jiang hao	12
@@ -115360,7 +115527,7 @@
 除草剂	chu cao ji	110
 除虫菊	chu chong ju	43
 除锈	chu xiu	6
-除非	chu fei	1098
+除非	chu fei	12000
 除非己莫为	chu fei ji mo wei	20
 除颤	chu chan	14
 陨星	yun xing	48
@@ -115486,7 +115653,7 @@
 随之	sui zhi	1207
 随之而来	sui zhi er lai	98
 随从	sui cong	509
-随便	sui bian	2056
+随便	sui bian	18000
 随俗	sui su	18
 随军	sui jun	218
 随即	sui ji	4194
@@ -115653,7 +115820,7 @@
 难得一见	nan de yi jian	50
 难忍	nan ren	303
 难忘	nan wang	415
-难怪	nan guai	728
+难怪	nan guai	12000
 难懂	nan dong	46
 难挨	nan ai	23
 难搞	nan gao	19
@@ -115662,7 +115829,8 @@
 难测	nan ce	107
 难点	nan dian	303
 难熬	nan ao	162
-难看	nan kan	381
+难用	nan yong	10000
+难看	nan kan	12000
 难经	nan jing	23
 难缠	nan chan	60
 难耐	nan nai	76
@@ -115676,7 +115844,7 @@
 难言之隐	nan yan zhi yin	60
 难说	nan shuo	177
 难辞其咎	nan ci qi jiu	18
-难过	nan guo	691
+难过	nan guo	14000
 难进	nan jin	16
 难道	nan dao	6207
 难闻	nan wen	46
@@ -115888,7 +116056,7 @@
 雕鞍	diao an	39
 雕饰	diao shi	52
 雨丝	yu si	28
-雨伞	yu san	96
+雨伞	yu san	10000
 雨具	yu ju	14
 雨前	yu qian	5
 雨势	yu shi	19
@@ -116076,7 +116244,7 @@
 雾都	wu du	17
 雾里看花	wu li kan hua	17
 雾霭	wu ai	22
-需求	xu qiu	5424
+需求	xu qiu	18000
 需用	xu yong	161
 需索	xu suo	4
 需要	xu yao	27430
@@ -116312,7 +116480,7 @@
 青茶	qing cha	8
 青草	qing cao	296
 青莲	qing lian	14
-青菜	qing cai	164
+青菜	qing cai	10000
 青葱	qing cong	284
 青蒜	qing suan	5
 青蒿	qing hao	82
@@ -116428,7 +116596,7 @@
 非处方药	fei chu fang yao	22
 非官方	fei guan fang	30
 非对称	fei dui chen	37
-非常	fei chang	15958
+非常	fei chang	28000
 非徒	fei tu	6
 非得	fei dei	314
 非我族类	fei wo zu lei	15
@@ -116471,6 +116639,7 @@
 靠泊	kao bo	15
 靠背	kao bei	61
 靠背椅	kao bei yi	16
+靠谱	kao pu	14000
 靠边	kao bian	18
 靠边站	kao bian zhan	34
 靠近	kao jin	946
@@ -116779,7 +116948,7 @@
 顶芽	ding ya	19
 顶角	ding jiao	29
 顶账	ding zhang	4
-顶部	ding bu	570
+顶部	ding bu	12000
 顶针	ding zhen	13
 顶门	ding men	93
 顶门立户	ding men li hu	8
@@ -116792,20 +116961,21 @@
 项城	xiang cheng	63
 项庄舞剑	xiang zhuang wu jian	12
 项王	xiang wang	22
-项目	xiang mu	13257
+项目	xiang mu	22000
 项目管理	xiang mu guan li	71
 项羽	xiang yu	772
 项背	xiang bei	7
 项背相望	xiang bei xiang wang	4
 项英	xiang ying	57
 项链	xiang lian	187
+顺丰	shun feng	12000
 顺义	shun yi	75
 顺义区	shun yi qu	10
 顺乎	shun hu	11
 顺产	shun chan	6
 顺从	shun cong	309
 顺位	shun wei	11
-顺便	shun bian	1008
+顺便	shun bian	16000
 顺其自然	shun qi zi ran	59
 顺利	shun li	2948
 顺势	shun shi	322
@@ -116852,7 +117022,7 @@
 顺藤摸瓜	shun teng mo gua	31
 顺行	shun xing	14
 顺访	shun fang	4
-顺路	shun lu	99
+顺路	shun lu	10000
 顺逆	shun ni	20
 顺遂	shun sui	29
 顺道	shun dao	79
@@ -117402,6 +117572,7 @@
 飘香	piao xiang	47
 飙升	biao sheng	125
 飙车	biao che	4
+飞书	fei shu	12000
 飞人	fei ren	92
 飞刀	fei dao	286
 飞利浦	fei li pu	166
@@ -117421,7 +117592,7 @@
 飞播	fei bo	9
 飞散	fei san	38
 飞旋	fei xuan	19
-飞机	fei ji	9091
+飞机	fei ji	16000
 飞机场	fei ji chang	107
 飞机票	fei ji piao	46
 飞来峰	fei lai feng	29
@@ -117661,12 +117832,13 @@
 饶舌	rao she	38
 饶阳	rao yang	4
 饷银	xiang yin	65
-饺子	jiao zi	378
+饺子	jiao zi	14000
 饺子馆	jiao zi guan	5
 饼子	bing zi	68
 饼干	bing gan	202
 饼饵	bing er	4
 饽饽	bo bo	72
+饿了么	e le me	10000
 饿死	e si	721
 饿死事小	e si shi xiao	4
 饿殍	e piao	24
@@ -117698,7 +117870,7 @@
 馋鬼	chan gui	4
 馍馍	mo mo	66
 馏分	liu fen	42
-馒头	man tou	810
+馒头	man tou	12000
 馓子	san zi	13
 首义	shou yi	43
 首付	shou fu	59
@@ -117707,7 +117879,7 @@
 首位	shou wei	1079
 首例	shou li	90
 首倡	shou chang	37
-首先	shou xian	9248
+首先	shou xian	20000
 首出	shou chu	13
 首创	shou chuang	503
 首创者	shou chuang zhe	16
@@ -117863,7 +118035,8 @@
 馨香	xin xiang	32
 马丁	ma ding	437
 马丁炉	ma ding lu	8
-马上	ma shang	2306
+马上	ma shang	22000
+马上到	ma shang dao	12000
 马上得天下	ma shang de tian xia	17
 马不停蹄	ma bu ting ti	128
 马丘比丘	ma qiu bi qiu	14
@@ -118199,7 +118372,7 @@
 驾驶证	jia shi zheng	86
 驿传	yi chuan	102
 驿卒	yi zu	47
-驿站	yi zhan	271
+驿站	yi zhan	10000
 驿舍	yi she	5
 驿路	yi lu	33
 驿道	yi dao	67
@@ -118259,6 +118432,7 @@
 验算	yan suan	18
 验血	yan xue	10
 验证	yan zheng	783
+验证码	yan zheng ma	14000
 验货	yan huo	5
 验资	yan zi	9
 骏马	jun ma	236
@@ -118390,7 +118564,7 @@
 高傲	gao ao	158
 高僧	gao seng	628
 高元钧	gao yuan jun	5
-高兴	gao xing	5387
+高兴	gao xing	18000
 高其佩	gao qi pei	9
 高冈	gao gang	28
 高出	gao chu	1295
@@ -118481,6 +118655,7 @@
 高度计	gao du ji	14
 高强	gao qiang	182
 高徒	gao tu	76
+高德	gao de	12000
 高志	gao zhi	4
 高性能	gao xing neng	191
 高悬	gao xuan	473
@@ -118613,7 +118788,7 @@
 高邑	gao yi	11
 高邮	gao you	131
 高邮市	gao you shi	10
-高铁	gao tie	350
+高铁	gao tie	18000
 高锰酸钾	gao meng suan jia	82
 高阁	gao ge	123
 高阳	gao yang	69
@@ -119002,7 +119177,7 @@
 鸡笼	ji long	57
 鸡精	ji jing	13
 鸡翅	ji chi	16
-鸡肉	ji rou	169
+鸡肉	ji rou	12000
 鸡肋	ji lei	47
 鸡胸	ji xiong	19
 鸡腿	ji tui	56
@@ -119177,7 +119352,7 @@
 麦克斯韦	mai ke si wei	152
 麦克白	mai ke bai	18
 麦克阿瑟	mai ke a se	115
-麦克风	mai ke feng	44
+麦克风	mai ke feng	12000
 麦冬	mai dong	34
 麦加	mai jia	285
 麦卡锡主义	mai ka xi zhu yi	17
@@ -119237,6 +119412,9 @@
 麻油	ma you	31
 麻点	ma dian	7
 麻烦	ma fan	2059
+麻烦了	ma fan le	12000
+麻烦你	ma fan ni	14000
+麻烦你了	ma fan ni le	10000
 麻生	ma sheng	7
 麻疹	ma zhen	94
 麻痹	ma bi	295
@@ -119258,7 +119436,7 @@
 麻袋	ma dai	474
 麻豆腐	ma dou fu	5
 麻辣	ma la	43
-麻辣烫	ma la tang	8
+麻辣烫	ma la tang	10000
 麻酥酥	ma su su	6
 麻酱	ma jiang	9
 麻醉	ma zui	264
@@ -119683,7 +119861,7 @@
 默然	mo ran	379
 默片	mo pian	6
 默祷	mo dao	26
-默认	mo ren	224
+默认	mo ren	16000
 默记	mo ji	18
 默许	mo xu	116
 默诵	mo song	32
@@ -119762,7 +119940,7 @@
 鼓鼓的	gu gu de	47
 鼠害	shu hai	17
 鼠年	shu nian	10
-鼠标	shu biao	230
+鼠标	shu biao	16000
 鼠标器	shu biao qi	4
 鼠疫	shu yi	75
 鼠疮	shu chuang	12

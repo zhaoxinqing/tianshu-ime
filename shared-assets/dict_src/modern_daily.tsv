@@ -1,0 +1,645 @@
+# Curated high-frequency modern everyday Mandarin phrases & colloquialisms
+# word<TAB>space-separated pinyin<TAB>frequency
+# --- Daily chat, replies & greetings ---
+您好	nin hao	18000
+你好	ni hao	25000
+谢谢你	xie xie ni	12000
+不客气	bu ke qi	12000
+不好意思	bu hao yi si	18000
+对不起	dui bu qi	18000
+没关系	mei guan xi	18000
+没事	mei shi	22000
+没事儿	mei shi er	10000
+好的	hao de	38000
+好吧	hao ba	16000
+行吧	xing ba	12000
+可以的	ke yi de	18000
+没问题	mei wen ti	22000
+当然可以	dang ran ke yi	10000
+没啥	mei sha	10000
+没啥事	mei sha shi	6000
+嗯嗯	en en	15000
+哈哈	ha ha	25000
+哈哈哈	ha ha ha	22000
+嘿嘿	hei hei	10000
+拜拜	bai bai	12000
+晚安	wan an	14000
+早安	zao an	12000
+午安	wu an	6000
+早上好	zao shang hao	10000
+中午好	zhong wu hao	6000
+晚上好	wan shang hao	10000
+辛苦了	xin ku le	18000
+麻烦了	ma fan le	12000
+麻烦你	ma fan ni	14000
+麻烦你了	ma fan ni le	10000
+收到了	shou dao le	20000
+知道了	zhi dao le	22000
+明白了	ming bai le	16000
+懂了	dong le	12000
+太好了	tai hao le	18000
+太棒了	tai bang le	12000
+真不错	zhen bu cuo	8000
+挺好的	ting hao de	12000
+还行吧	hai xing ba	8000
+还可以	hai ke yi	14000
+差不多	cha bu duo	18000
+确实	que shi	22000
+真的吗	zhen de ma	12000
+真的	zhen de	28000
+假的	jia de	10000
+厉害	li hai	16000
+牛逼	niu bi	10000
+靠谱	kao pu	14000
+搞定	gao ding	14000
+搞定了	gao ding le	10000
+没搞定	mei gao ding	5000
+加油	jia you	18000
+保重	bao zhong	8000
+回见	hui jian	6000
+待会儿	dai hui er	8000
+待会	dai hui	10000
+一会儿	yi hui er	14000
+一会	yi hui	16000
+等一下	deng yi xia	18000
+等会儿	deng hui er	12000
+等会	deng hui	16000
+稍等	shao deng	12000
+稍等一下	shao deng yi xia	8000
+马上	ma shang	22000
+马上到	ma shang dao	12000
+在路上	zai lu shang	14000
+到了	dao le	20000
+我到了	wo dao le	10000
+快到了	kuai dao le	10000
+出发了	chu fa le	8000
+刚刚	gang gang	18000
+刚才	gang cai	18000
+已经	yi jing	40000
+正在	zheng zai	25000
+现在	xian zai	40000
+今天	jin tian	38000
+明天	ming tian	32000
+昨天	zuo tian	24000
+后天	hou tian	12000
+前天	qian tian	10000
+今晚	jin wan	12000
+明早	ming zao	8000
+下午	xia wu	24000
+上午	shang wu	22000
+中午	zhong wu	20000
+晚上	wan shang	26000
+周末	zhou mo	16000
+下周	xia zhou	12000
+这周	zhe zhou	10000
+上周	shang zhou	10000
+下个月	xia ge yue	10000
+这个月	zhe ge yue	10000
+# --- Common spoken verb/pronoun phrases ---
+什么时候	shen me shi hou	18000
+为什么	wei shen me	25000
+怎么样	zen me yang	20000
+怎么办	zen me ban	18000
+怎么了	zen me le	16000
+怎么回事	zen me hui shi	10000
+啥时候	sha shi hou	8000
+干嘛	gan ma	12000
+干啥	gan sha	10000
+看一下	kan yi xia	18000
+看下	kan xia	14000
+看看	kan kan	22000
+试一下	shi yi xia	12000
+试试	shi shi	16000
+聊一下	liao yi xia	8000
+聊聊	liao liao	10000
+问一下	wen yi xia	12000
+问下	wen xia	10000
+说一下	shuo yi xia	10000
+查一下	cha yi xia	10000
+改一下	gai yi xia	10000
+调一下	tiao yi xia	8000
+发给你	fa gei ni	16000
+发我	fa wo	14000
+发给我	fa gei wo	14000
+发一下	fa yi xia	12000
+发消息	fa xiao xi	14000
+发微信	fa wei xin	12000
+发邮件	fa you jian	10000
+回消息	hui xiao xi	8000
+打电话	da dian hua	16000
+接电话	jie dian hua	10000
+帮我	bang wo	20000
+帮一下	bang yi xia	10000
+帮忙	bang mang	18000
+请问	qing wen	18000
+告诉我	gao su wo	16000
+给我	gei wo	24000
+给你	gei ni	22000
+跟我	gen wo	18000
+跟你	gen ni	16000
+我觉得	wo jue de	22000
+我认为	wo ren wei	12000
+我知道	wo zhi dao	16000
+我不知道	wo bu zhi dao	12000
+我想	wo xiang	22000
+我要	wo yao	20000
+我在	wo zai	20000
+我是	wo shi	24000
+我有	wo you	20000
+我没有	wo mei you	16000
+你可以	ni ke yi	16000
+你在	ni zai	16000
+你是	ni shi	18000
+你有	ni you	16000
+要不要	yao bu yao	16000
+行不行	xing bu xing	14000
+好不好	hao bu hao	14000
+是不是	shi bu shi	22000
+有没有	you mei you	22000
+能不能	neng bu neng	18000
+可不可以	ke bu ke yi	14000
+来不及	lai bu ji	12000
+来得及	lai de ji	10000
+受不了	shou bu liao	10000
+算了吧	suan le ba	10000
+算了	suan le	16000
+不用了	bu yong le	14000
+不用	bu yong	20000
+不需要	bu xu yao	14000
+别忘了	bie wang le	10000
+记得	ji de	18000
+忘了	wang le	16000
+忘记了	wang ji le	12000
+找不到	zhao bu dao	12000
+打不开	da bu kai	10000
+用不了	yong bu liao	10000
+看不了	kan bu liao	8000
+看不到	kan bu dao	10000
+听不清	ting bu qing	8000
+听不见	ting bu jian	8000
+去不了	qu bu liao	10000
+# --- Modern mobile, apps, internet & tech ---
+微信	wei xin	32000
+支付宝	zhi fu bao	20000
+淘宝	tao bao	18000
+天猫	tian mao	10000
+京东	jing dong	16000
+拼多多	pin duo duo	14000
+美团	mei tuan	16000
+饿了么	e le me	10000
+抖音	dou yin	20000
+快手	kuai shou	12000
+小红书	xiao hong shu	18000
+微博	wei bo	16000
+知乎	zhi hu	14000
+哔哩哔哩	bi li bi li	10000
+百度	bai du	16000
+高德	gao de	12000
+滴滴	di di	14000
+钉钉	ding ding	12000
+飞书	fei shu	12000
+企业微信	qi ye wei xin	10000
+腾讯会议	teng xun hui yi	10000
+公众号	gong zhong hao	14000
+小程序	xiao cheng xu	14000
+朋友圈	peng you quan	16000
+视频号	shi pin hao	10000
+直播间	zhi bo jian	10000
+短视频	duan shi pin	12000
+表情包	biao qing bao	12000
+二维码	er wei ma	16000
+付款码	fu kuan ma	10000
+收款码	shou kuan ma	10000
+健康码	jian kang ma	6000
+验证码	yan zheng ma	14000
+密码	mi ma	18000
+账号	zhang hao	16000
+登录	deng lu	16000
+注册	zhu ce	14000
+下载	xia zai	18000
+上传	shang chuan	14000
+安装	an zhuang	16000
+卸载	xie zai	10000
+更新	geng xin	16000
+重启	chong qi	14000
+关机	guan ji	12000
+开机	kai ji	12000
+截图	jie tu	16000
+录屏	lu ping	12000
+投屏	tou ping	10000
+分屏	fen ping	8000
+刷机	shua ji	6000
+充电	chong dian	16000
+充电器	chong dian qi	12000
+充电宝	chong dian bao	12000
+数据线	shu ju xian	12000
+耳机	er ji	16000
+蓝牙	lan ya	14000
+路由器	lu you qi	12000
+热点	re dian	14000
+流量	liu liang	16000
+信号	xin hao	16000
+断网	duan wang	10000
+卡顿	ka dun	10000
+闪退	shan tui	10000
+弹窗	tan chuang	10000
+插件	cha jian	12000
+缓存	huan cun	12000
+内存	nei cun	16000
+硬盘	ying pan	14000
+显卡	xian ka	12000
+主板	zhu ban	10000
+显示器	xian shi qi	12000
+键盘	jian pan	16000
+鼠标	shu biao	16000
+手机	shou ji	28000
+电脑	dian nao	24000
+平板	ping ban	14000
+手表	shou biao	12000
+摄像头	she xiang tou	12000
+麦克风	mai ke feng	12000
+扬声器	yang sheng qi	8000
+输入法	shu ru fa	18000
+双拼	shuang pin	14000
+全拼	quan pin	14000
+九宫格	jiu gong ge	14000
+手写	shou xie	10000
+语音输入	yu yin shu ru	14000
+候选词	hou xuan ci	10000
+词库	ci ku	12000
+拼音	pin yin	16000
+快捷键	kuai jie jian	12000
+大模型	da mo xing	16000
+人工智能	ren gong zhi neng	18000
+深度学习	shen du xue xi	12000
+机器学习	ji qi xue xi	12000
+神经网络	shen jing wang luo	12000
+算法	suan fa	14000
+模型	mo xing	16000
+推理	tui li	14000
+量化	liang hua	10000
+离线	li xian	14000
+本地	ben di	18000
+云端	yun duan	12000
+开源	kai yuan	14000
+代码	dai ma	18000
+接口	jie kou	14000
+数据库	shu ju ku	14000
+服务器	fu wu qi	16000
+前端	qian duan	12000
+后端	hou duan	12000
+客户端	ke hu duan	12000
+服务端	fu wu duan	10000
+部署	bu shu	14000
+上线	shang xian	14000
+发版	fa ban	8000
+测试	ce shi	18000
+调试	tiao shi	12000
+报错	bao cuo	12000
+崩溃	beng kui	12000
+修复	xiu fu	14000
+优化	you hua	16000
+重构	chong gou	10000
+架构	jia gou	14000
+需求	xu qiu	18000
+排期	pai qi	10000
+评审	ping shen	12000
+对齐	dui qi	12000
+同步	tong bu	14000
+拉齐	la qi	8000
+复盘	fu pan	10000
+落地	luo di	12000
+闭环	bi huan	10000
+抓手	zhua shou	8000
+赋能	fu neng	8000
+内卷	nei juan	10000
+躺平	tang ping	10000
+# --- Work, office, daily life, food, travel & health ---
+上班	shang ban	20000
+下班	xia ban	20000
+加班	jia ban	16000
+请假	qing jia	14000
+调休	tiao xiu	10000
+年假	nian jia	10000
+打卡	da ka	14000
+出差	chu chai	14000
+开会	kai hui	20000
+会议	hui yi	28000
+会议室	hui yi shi	12000
+汇报	hui bao	14000
+周报	zhou bao	10000
+日报	ri bao	10000
+文档	wen dang	16000
+表格	biao ge	14000
+方案	fang an	18000
+项目	xiang mu	22000
+进度	jin du	14000
+邮件	you jian	16000
+附件	fu jian	12000
+合同	he tong	16000
+发票	fa piao	14000
+报销	bao xiao	14000
+转账	zhuan zhang	16000
+收款	shou kuan	12000
+付款	fu kuan	14000
+退款	tui kuan	14000
+余额	yu e	12000
+工资	gong zi	16000
+奖金	jiang jin	12000
+社保	she bao	12000
+公积金	gong ji jin	12000
+外卖	wai mai	18000
+点外卖	dian wai mai	12000
+快递	kuai di	20000
+取快递	qu kuai di	10000
+寄快递	ji kuai di	10000
+驿站	yi zhan	10000
+顺丰	shun feng	12000
+打车	da che	16000
+网约车	wang yue che	10000
+出租车	chu zu che	12000
+地铁	di tie	18000
+公交	gong jiao	14000
+高铁	gao tie	18000
+动车	dong che	12000
+火车	huo che	14000
+飞机	fei ji	16000
+航班	hang ban	12000
+机场	ji chang	16000
+车站	che zhan	14000
+酒店	jiu dian	18000
+民宿	min su	10000
+机票	ji piao	14000
+车票	che piao	12000
+门票	men piao	12000
+导航	dao hang	16000
+定位	ding wei	14000
+堵车	du che	14000
+塞车	sai che	8000
+停车	ting che	14000
+停车场	ting che chang	12000
+加油站	jia you zhan	10000
+充电桩	chong dian zhuang	10000
+吃饭	chi fan	24000
+早饭	zao fan	14000
+早餐	zao can	14000
+午饭	wu fan	16000
+午餐	wu can	14000
+晚饭	wan fan	16000
+晚餐	wan can	14000
+夜宵	ye xiao	12000
+聚餐	ju can	12000
+请客	qing ke	12000
+买单	mai dan	12000
+奶茶	nai cha	18000
+咖啡	ka fei	18000
+美式	mei shi	10000
+拿铁	na tie	10000
+火锅	huo guo	18000
+烧烤	shao kao	16000
+烤肉	kao rou	12000
+麻辣烫	ma la tang	10000
+米线	mi xian	10000
+拉面	la mian	10000
+饺子	jiao zi	14000
+包子	bao zi	14000
+馒头	man tou	12000
+米饭	mi fan	16000
+炒菜	chao cai	12000
+青菜	qing cai	10000
+牛肉	niu rou	14000
+猪肉	zhu rou	12000
+鸡肉	ji rou	12000
+海鲜	hai xian	12000
+水果	shui guo	16000
+苹果	ping guo	16000
+西瓜	xi gua	14000
+草莓	cao mei	12000
+葡萄	pu tao	12000
+超市	chao shi	16000
+便利店	bian li dian	12000
+菜市场	cai shi chang	10000
+商场	shang chang	16000
+电影院	dian ying yuan	12000
+看电影	kan dian ying	12000
+回家	hui jia	22000
+到家	dao jia	16000
+到家了	dao jia le	12000
+睡觉	shui jiao	20000
+起床	qi chuang	18000
+刷牙	shua ya	10000
+洗脸	xi lian	10000
+洗澡	xi zao	16000
+洗衣服	xi yi fu	10000
+做饭	zuo fan	14000
+打扫	da sao	10000
+散步	san bu	14000
+健身	jian shen	14000
+健身房	jian shen fang	10000
+跑步	pao bu	16000
+游泳	you yong	14000
+爬山	pa shan	12000
+旅游	lü you	16000
+放假	fang jia	16000
+过年	guo nian	16000
+春节	chun jie	14000
+国庆	guo qing	14000
+中秋	zhong qiu	12000
+生日	sheng ri	16000
+生日快乐	sheng ri kuai le	12000
+新年快乐	xin nian kuai le	12000
+挂号	gua hao	14000
+看病	kan bing	14000
+体检	ti jian	14000
+医保	yi bao	14000
+医院	yi yuan	22000
+医生	yi sheng	20000
+护士	hu shi	12000
+药店	yao dian	12000
+感冒	gan mao	16000
+发烧	fa shao	16000
+咳嗽	ke sou	14000
+头疼	tou teng	12000
+头痛	tou tong	12000
+肚子疼	du zi teng	10000
+嗓子疼	sang zi teng	10000
+过敏	guo min	12000
+失眠	shi mian	12000
+熬夜	ao ye	14000
+天气	tian qi	18000
+下雨	xia yu	16000
+下雪	xia xue	12000
+刮风	gua feng	10000
+降温	jiang wen	12000
+升温	sheng wen	10000
+温度	wen du	14000
+空调	kong tiao	16000
+暖气	nuan qi	12000
+地暖	di nuan	8000
+加湿器	jia shi qi	8000
+雨伞	yu san	10000
+防晒	fang shai	10000
+口罩	kou zhao	14000
+房租	fang zu	12000
+水电费	shui dian fei	10000
+物业	wu ye	12000
+小区	xiao qu	16000
+电梯	dian ti	14000
+门口	men kou	16000
+楼下	lou xia	14000
+楼上	lou shang	12000
+对面	dui mian	14000
+旁边	pang bian	16000
+附近	fu jin	18000
+# --- Common modern expressions & everyday fillers ---
+不至于	bu zhi yu	10000
+无所谓	wu suo wei	14000
+无语	wu yu	12000
+离谱	li pu	12000
+绝了	jue le	8000
+太难了	tai nan le	10000
+笑死	xiao si	10000
+确实是	que shi shi	10000
+主要是	zhu yao shi	14000
+关键是	guan jian shi	14000
+问题是	wen ti shi	14000
+意思是	yi si shi	12000
+也就是说	ye jiu shi shuo	12000
+总的来说	zong de lai shuo	10000
+顺便	shun bian	16000
+随便	sui bian	18000
+大概	da gai	18000
+估计	gu ji	18000
+应该	ying gai	32000
+肯定	ken ding	22000
+必须	bi xu	22000
+千万	qian wan	14000
+赶紧	gan jin	16000
+抓紧	zhua jin	14000
+尽量	jin liang	16000
+居然	ju ran	16000
+竟然	jing ran	16000
+果然	guo ran	14000
+难怪	nan guai	12000
+怪不得	guai bu de	10000
+本来	ben lai	18000
+原来	yuan lai	20000
+其实	qi shi	28000
+反正	fan zheng	18000
+总之	zong zhi	14000
+不过	bu guo	24000
+但是	dan shi	35000
+可是	ke shi	22000
+而且	er qie	26000
+并且	bing qie	20000
+或者	huo zhe	26000
+还是	hai shi	34000
+然后	ran hou	30000
+接着	jie zhe	14000
+最后	zui hou	26000
+首先	shou xian	20000
+其次	qi ci	14000
+另外	ling wai	20000
+此外	ci wai	16000
+同时	tong shi	24000
+所以	suo yi	35000
+因为	yin wei	35000
+如果	ru guo	35000
+要是	yao shi	16000
+只要	zhi yao	22000
+只有	zhi you	24000
+除非	chu fei	12000
+虽然	sui ran	26000
+尽管	jin guan	16000
+即使	ji shi	18000
+哪怕	na pa	12000
+既然	ji ran	16000
+无论	wu lun	18000
+不管	bu guan	18000
+非常	fei chang	28000
+特别	te bie	26000
+超级	chao ji	14000
+极其	ji qi	10000
+稍微	shao wei	14000
+有点	you dian	20000
+有点儿	you dian er	10000
+一点	yi dian	24000
+一点点	yi dian dian	12000
+一下	yi xia	32000
+一下子	yi xia zi	12000
+一起	yi qi	26000
+一直	yi zhi	26000
+一定	yi ding	28000
+一般	yi ban	24000
+一样	yi yang	26000
+一边	yi bian	18000
+一面	yi mian	14000
+直接	zhi jie	24000
+单独	dan du	14000
+专门	zhuan men	16000
+顺路	shun lu	10000
+提前	ti qian	18000
+推迟	tui chi	12000
+取消	qu xiao	16000
+确认	que ren	18000
+修改	xiu gai	18000
+删除	shan chu	16000
+保存	bao cun	16000
+提交	ti jiao	16000
+发送	fa song	18000
+接收	jie shou	14000
+分享	fen xiang	18000
+转发	zhuan fa	14000
+收藏	shou cang	14000
+点赞	dian zan	14000
+评论	ping lun	16000
+关注	guan zhu	18000
+拉黑	la hei	8000
+置顶	zhi ding	12000
+屏蔽	ping bi	12000
+搜索	sou suo	18000
+刷新	shua xin	14000
+加载	jia zai	14000
+设置	she zhi	20000
+开关	kai guan	12000
+切换	qie huan	16000
+选择	xuan ze	22000
+默认	mo ren	16000
+自定义	zi ding yi	14000
+体验	ti yan	18000
+界面	jie mian	16000
+图标	tu biao	14000
+布局	bu ju	14000
+顶部	ding bu	12000
+底部	di bu	12000
+手感	shou gan	12000
+流畅	liu chang	14000
+准确	zhun que	16000
+精准	jing zhun	14000
+好用	hao yong	16000
+难用	nan yong	10000
+好看	hao kan	18000
+难看	nan kan	12000
+漂亮	piao liang	18000
+舒服	shu fu	18000
+方便	fang bian	20000
+简单	jian dan	22000
+复杂	fu za	16000
+清楚	qing chu	18000
+明白	ming bai	20000
+理解	li jie	20000
+满意	man yi	16000
+开心	kai xin	18000
+高兴	gao xing	18000
+难过	nan guo	14000
+生气	sheng qi	14000
+担心	dan xin	16000
+放心	fang xin	16000
+紧张	jin zhang	16000
+轻松	qing song	16000
+期待	qi dai	16000
+感谢	gan xie	20000
+抱歉	bao qian	16000
+恭喜	gong xi	16000
+欢迎	huan ying	18000
+再见	zai jian	16000

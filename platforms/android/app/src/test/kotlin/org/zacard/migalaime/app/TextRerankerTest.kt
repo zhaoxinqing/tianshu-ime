@@ -206,6 +206,8 @@ class TextRerankerTest {
                 uiQueue.poll(50, TimeUnit.MILLISECONDS)?.run()
             }
             assertEquals("挂号", stateRef.get().composition.candidates.firstOrNull()?.text)
+            assertTrue(stateRef.get().aiModelActive)
+            assertEquals("挂号", stateRef.get().aiPromotedText)
             assertTrue(seenContexts.any { it.endsWith("今天去医院") })
 
             // Space MUST commit the reranked #1 ("挂号"), NOT Stage-1 #1 ("挂好")!
@@ -271,6 +273,12 @@ class TextRerankerTest {
             )
             val rerankedMeeting = reranker.rerank("参加下午的", meetingCandidates)
             assertEquals("会议", rerankedMeeting[0].text)
+
+            val diag = NeuralRerankerSession.runDiagnostic(installed)
+            assertTrue("Diagnostic must pass: $diag", diag.passed)
+            assertEquals("挂号", diag.hospitalWinner)
+            assertEquals("会议", diag.meetingWinner)
+            assertTrue("Diagnostic latency ${diag.latencyMs}ms should be < 25ms", diag.latencyMs < 25f)
 
             // Direct persistent handle latency measurement (matches IME steady-state)
             val handle = MigalaNative.openReranker(installed.directory.absolutePath)

@@ -12,9 +12,9 @@ use crate::{
     UserWord,
 };
 
-const BEAM: usize = 16;
+const BEAM: usize = 24;
 const CANDIDATE_LIMIT: usize = 128;
-const MAX_WHOLE_SENTENCES: usize = 3;
+const MAX_WHOLE_SENTENCES: usize = 6;
 const MAX_WORD_DEPTH: usize = 8;
 const MAX_EDGES_PER_SPAN: usize = 64;
 
@@ -589,7 +589,9 @@ fn collect_candidates(
         emit(candidate(edge, kind, consumed_units_of(edge.end)));
     }
 
-    // 2. Top-K (up to 3) distinct WholeSentence / full-path beams from Viterbi.
+    // 2. Top-K (up to 6) distinct WholeSentence / full-path beams from Viterbi.
+    // Keep multiple full-span competitors even when beam #1 is a single dictionary word so
+    // both users and the Stage-2 neural reranker can choose between words and compound paths.
     let mut emitted_sentences = 0usize;
     for &path in &beams[target_node] {
         let whole = whole_sentence(lattice, beams, path, consumed_units_of(target_node));
@@ -600,11 +602,11 @@ fn collect_candidates(
         ) {
             continue;
         }
-        let is_multi_word = whole.kind == CandidateKind::WholeSentence;
+        let is_single_char = whole.consumed_syllables <= 1;
         if emit(whole) {
             emitted_sentences += 1;
             if emitted_sentences >= MAX_WHOLE_SENTENCES
-                || (!is_multi_word && emitted_sentences >= 1)
+                || (is_single_char && emitted_sentences >= 1)
             {
                 break;
             }

@@ -74,6 +74,8 @@ data class KeyboardUiState(
     val voiceRecording: Boolean = false,
     val voiceError: Boolean = false,
     val schemeHints: SchemeKeyHints? = null,
+    val aiModelActive: Boolean = false,
+    val aiPromotedText: String? = null,
 )
 
 sealed interface KeyboardAction {

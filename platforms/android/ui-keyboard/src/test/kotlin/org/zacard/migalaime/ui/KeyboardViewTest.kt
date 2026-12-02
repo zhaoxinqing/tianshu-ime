@@ -227,6 +227,13 @@ class KeyboardViewTest {
         assertTrue(view.keys.any { it.action == KeyboardAction.TogglePinyin })
         assertTrue(view.keys.any { it.action == KeyboardAction.OpenSettings })
         assertTrue(view.keys.any { it.action == KeyboardAction.DismissKeyboard })
+        assertFalse(view.keys.any { it.control == "ai_badge" })
+        view.render(KeyboardUiState(aiModelActive = true))
+        assertTrue(view.keys.any { it.control == "ai_badge" && it.aiHighlight })
+        val aiCand = Candidate("挂号", "gua hao", CandidateKind.Word, 2)
+        view.render(KeyboardUiState(Composition("guahao", candidates = listOf(aiCand)), aiModelActive = true, aiPromotedText = "挂号"))
+        assertTrue(view.keys.any { it.label == "挂号" && it.aiHighlight })
+        view.render(KeyboardUiState())
         val idleSide = view.keys.filter { it.gesture == Gesture.SideScroll }
         assertEquals(listOf("，", "。", "？", "！"), idleSide.map { it.label })
         val choices = listOf("guo", "hui", "huo", "kui", "kuo").map { PinyinChoice(0, it) }
