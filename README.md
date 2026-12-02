@@ -1,7 +1,21 @@
-# 天枢输入法（Tianshu IME · v1.2.1）
+# 天枢输入法（Tianshu IME · v1.2.3）
+
+> ### 💬 写在前面（纯小白 + AI 折腾出来的作品，求轻喷 & 欢迎大佬接力！）
+>
+> 先坦白交代：**作者本人是一个完全不懂代码的纯小白**，整个项目从头到尾都是靠 AI 写出来的。
+>
+> 做这个输入法的初衷特别简单——我自己一直习惯用**九宫格双拼**（而且希望能完全离线、不联网保护隐私），但在市面上找了一圈实在没找到趁手的方案，干脆自己瞎琢磨产品方向和功能点，一步步让 AI 帮我敲了出来。
+>
+> 因为完全不懂技术底层，里面的架构设计、代码写法乃至实现思路肯定有很多外行甚至不合理的地方，**恳请路过的各位大佬多包涵、手下留情不要喷 🙏**。开源出来一方面是分享给同样喜欢九宫格双拼的朋友，另一方面也真心**希望能有感兴趣的大神帮忙指点、提交 PR 或接力继续完善**！
+>
+> **📌 当前可用状态说明：**
+> - **Android 端**：目前日常打字、词库与离线语音**基本已经可以正常使用了**（可直接去 [Releases](https://github.com/zhaoxinqing/tianshu-ime/releases) 下载安装包体验）；
+> - **iOS 端**：虽然搭好了框架并能编译打包（见 `ios` 分支与 Releases），但**目前还存在一些问题有待修复和打磨**，非常欢迎熟悉 iOS 键盘扩展开发的大佬帮忙看看！
+
+---
 
 一款 **100% 零网络请求、零信息收集** 的纯本地双端输入法（**Android 首发验证 → iOS 共享内核跟进**）：
-- **跨端共享 Rust 核心引擎（`crates/migala-core`）**：九宫格天枢双拼（兼容米旮旯3映射，支持整句连打、顶部分字音节胶囊选音、超级简拼、中英混输、容错纠错、11 组模糊音、自动联想词），搭配 **Qwen3-0.6B 知识蒸馏超轻量 `Q4_0` 本地端侧模型（压缩包约 15 MB，零 GC `mmap` 推理 `< 4ms`）**，一套内核同时输出 Android JNI 与 iOS `XCFramework`。
+- **跨端共享 Rust 核心引擎（`crates/migala-core`）**：九宫格天枢双拼（兼容米旮旯3映射，搭载 33.3 万条现代白霜词库，支持整句连打、超级简拼、中英混输、容错纠错、11 组模糊音、自动联想词），搭配 **Qwen3-0.6B 知识蒸馏超轻量 `Q4_0` 本地端侧模型（压缩包约 19 MB，零 GC `mmap` 推理 `< 4ms`）**，一套内核同时输出 Android JNI 与 iOS `XCFramework`。
 - **端侧大模型离线语音输入**：基于 `sherpa-onnx`（主推 `SenseVoice-Small int8` + `Silero VAD`，兼容 `Whisper`），通过系统文件选择器纯离线导入通用模型包，支持短按 VAD 自动断句与长按松手即上屏。
 - **极简核心 + 扩展预留**：首版聚焦核心打字与离线语音，底层在 Rust 内核与平台 UI 层同步预留面板插件、候选过滤管线、语音后处理与单手/主题扩展接口；词库与配置双端互通。
 
@@ -46,7 +60,7 @@ printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 ./gradlew :app:assembleDebug
 ```
 
-APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，在宿主启用向导依次进入系统设置、选择米旮旯，再用测试沙盒体验普通文本、数字和密码输入。设置页可通过系统文件选择器导入或导出键位 JSON、备份或合并用户词库，以及管理离线语音模型。
+APK 位于 `platforms/android/app/build/outputs/apk/debug/app-debug.apk`。安装后，在宿主启用向导依次进入系统设置、启用并选择天枢输入法，再用测试沙盒体验普通文本、数字和密码输入。设置页可通过系统文件选择器导入或导出键位 JSON、备份或合并用户词库，以及管理离线语音与端侧语言模型。
 
 ### Android 测试与离线复现
 
@@ -77,6 +91,6 @@ CARGO_NET_OFFLINE=true ./gradlew --offline \
 本项目基于 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议发布。
 
 致谢以下优秀的开源项目与公开模型：
-- [rime-ice（雾凇拼音）](https://github.com/iDvel/rime-ice)（GPL-3.0）：现代中文词表与词频参考
+- [rime-frost（白霜拼音 / 白霜词库）](https://github.com/gaboolic/rime-frost) & [rime-ice（雾凇拼音）](https://github.com/iDvel/rime-ice)（GPL-3.0）：现代中文词表与 7.4 亿字语料归一化词频底座
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）：端侧离线语音识别与 Silero VAD 推理引擎
 - [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) & [uer/gpt2-distil-chinese-cluecorpussmall](https://huggingface.co/uer/gpt2-distil-chinese-cluecorpussmall)（Apache-2.0）：端侧超轻量口语语义模型的蒸馏教师与初始化底座
