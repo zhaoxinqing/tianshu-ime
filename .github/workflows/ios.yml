@@ -18,16 +18,16 @@ on:
         required: false
         default: ""
       with_sherpa_onnx:
-        description: "编译并内置 sherpa-onnx v2.0.3 (SenseVoice/Whisper ONNX 支持，约增加 6 分钟)"
+        description: "内置 sherpa-onnx v2.0.3 + ONNX Runtime 1.28.2（支持 SenseVoice-Small / Whisper 离线模型包）"
         required: false
         type: boolean
-        default: false
+        default: true
 
 jobs:
   build-ios:
-    name: Build Unsigned iOS IPA (macOS Apple Silicon)
+    name: Build Unsigned iOS IPA with ONNX (macOS Apple Silicon)
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -77,18 +77,47 @@ jobs:
           ./scripts/build_ios_xcframework.sh --ios-required
           (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
 
-      - name: Optionally build sherpa-onnx v2.0.3 iOS XCFramework
-        if: ${{ inputs.with_sherpa_onnx == true }}
-        run: ./scripts/fetch_sherpa_ios.sh --ios
+      - name: Cache sherpa-onnx v2.0.3 & ONNX Runtime 1.28.2 iOS arm64 binaries
+        if: ${{ inputs.with_sherpa_onnx != false }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            platforms/ios/third-party/libsherpa-onnx-ios-arm64.a
+            platforms/ios/third-party/onnxruntime.xcframework
+          key: sherpa-onnx-v2.0.3-ort-1.28.2-ios-arm64-v1
+
+      - name: Build sherpa-onnx v2.0.3 + ONNX Runtime 1.28.2 for iOS arm64
+        if: ${{ inputs.with_sherpa_onnx != false }}
+        run: ./scripts/fetch_sherpa_ios.sh --ios-device-only
 
       - name: Build unsigned Release iOS App & Extensions
         run: |
           HOST_EXTRA=""
-          if [ "${{ inputs.with_sherpa_onnx }}" = "true" ]; then
+          if [ "${{ inputs.with_sherpa_onnx }}" != "false" ]; then
             TP="$(pwd)/platforms/ios/third-party"
-            SHERPA_LIB="$TP/sherpa-onnx.xcframework/ios-arm64/SherpaOnnxC.framework/SherpaOnnxC"
+            SHERPA_LIB="$TP/libsherpa-onnx-ios-arm64.a"
             ORT_FW_DIR="$TP/onnxruntime.xcframework/ios-arm64"
-            HOST_EXTRA="-Wl,-force_load,$SHERPA_LIB -F$ORT_FW_DIR -framework onnxruntime -framework Foundation"
+            SHERPA_SYMS="
+              -Wl,-u,_SherpaOnnxCreateOfflineRecognizer
+              -Wl,-u,_SherpaOnnxDestroyOfflineRecognizer
+              -Wl,-u,_SherpaOnnxCreateOfflineStream
+              -Wl,-u,_SherpaOnnxDestroyOfflineStream
+              -Wl,-u,_SherpaOnnxAcceptWaveformOffline
+              -Wl,-u,_SherpaOnnxDecodeOfflineStream
+              -Wl,-u,_SherpaOnnxGetOfflineStreamResult
+              -Wl,-u,_SherpaOnnxDestroyOfflineRecognizerResult
+              -Wl,-u,_SherpaOnnxCreateVoiceActivityDetector
+              -Wl,-u,_SherpaOnnxDestroyVoiceActivityDetector
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorAcceptWaveform
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorEmpty
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorDetected
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorFront
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorPop
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorReset
+              -Wl,-u,_SherpaOnnxVoiceActivityDetectorFlush
+              -Wl,-u,_SherpaOnnxDestroySpeechSegment
+            "
+            HOST_EXTRA="$(echo $SHERPA_SYMS) $SHERPA_LIB -F$ORT_FW_DIR -framework onnxruntime -framework Accelerate -framework CoreML -framework Foundation -lbz2"
           fi
 
           xcodebuild build \
@@ -100,15 +129,22 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            STRIP_INSTALLED_PRODUCT=NO \
             MIGALA_HOST_EXTRA_LDFLAGS="$HOST_EXTRA"
 
-      - name: Verify zero-network APIs & audit compiled iOS Mach-O binaries
+      - name: Verify ONNX symbols & zero-network compliance across all Mach-O binaries
         run: |
           APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
           python3 scripts/verify_ios_zero_network.py \
             --binary "$APP_DIR/MigalaHostApp" \
             --binary "$APP_DIR/PlugIns/MigalaKeyboardExtension.appex/MigalaKeyboardExtension" \
             --binary "$APP_DIR/PlugIns/MigalaVoiceWidgetExtension.appex/MigalaVoiceWidgetExtension"
+
+          if [ "${{ inputs.with_sherpa_onnx }}" != "false" ]; then
+            COUNT=$(nm -gU "$APP_DIR/MigalaHostApp" | grep -c "_SherpaOnnx")
+            echo "Verified $COUNT global _SherpaOnnx symbols linked inside MigalaHostApp!"
+            test "$COUNT" -ge 18
+          fi
 
       - name: Package unsigned .ipa for Sideloadly / AltStore / SideStore
         run: |
@@ -117,15 +153,15 @@ jobs:
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR/Payload"
           cp -R "$APP_DIR" "$OUT_DIR/Payload/"
-          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.1-unsigned.ipa Payload)
+          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.1-onnx-unsigned.ipa Payload)
           (cd platforms/ios && zip -qry build/ipa-out/MigalaFFI.xcframework.zip MigalaFFI.xcframework)
           ls -lh "$OUT_DIR"
 
-      - name: Upload unsigned iOS IPA artifact
+      - name: Upload unsigned iOS IPA (with sherpa-onnx + ONNX Runtime)
         uses: actions/upload-artifact@v4
         with:
-          name: TianshuIME-iOS-v1.2.1-unsigned-ipa
-          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.1-unsigned.ipa
+          name: TianshuIME-iOS-v1.2.1-onnx-unsigned-ipa
+          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.1-onnx-unsigned.ipa
           if-no-files-found: error
 
       - name: Upload prebuilt MigalaFFI.xcframework
