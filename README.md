@@ -54,3 +54,12 @@ CARGO_NET_OFFLINE=true ./gradlew --offline \
 ```
 
 仅离线打包时，使用 `CARGO_NET_OFFLINE=true ./gradlew --offline :app:assembleDebug`，需已有标准 Gradle 和 Cargo 构建缓存。
+
+## 开源许可与致谢（License & Acknowledgements）
+
+本项目基于 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 协议发布。
+
+致谢以下优秀的开源项目与公开模型：
+- [rime-ice（雾凇拼音）](https://github.com/iDvel/rime-ice)（GPL-3.0）：现代中文词表与词频参考
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）：端侧离线语音识别与 Silero VAD 推理引擎
+- [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) & [uer/gpt2-distil-chinese-cluecorpussmall](https://huggingface.co/uer/gpt2-distil-chinese-cluecorpussmall)（Apache-2.0）：端侧超轻量口语语义模型的蒸馏教师与初始化底座

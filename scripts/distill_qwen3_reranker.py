@@ -5,7 +5,7 @@ Grouped INT4 (`Q4_0`, MGLMLM v2) Causal Chinese IME Language Model (`tianshu-qwe
 Run via uv on Apple Silicon (MPS) or CUDA/CPU:
   uv run --with torch --with transformers --with safetensors --with numpy \
     python3 scripts/distill_qwen3_reranker.py \
-    --output-zip /Users/zacardzhao/SynologyDrive/projects/migala-ime/releases/tianshu-qwen3-distil-q4.zip
+    --output-zip releases/tianshu-qwen3-distil-q4.zip
 """
 from __future__ import annotations
 

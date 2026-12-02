@@ -254,7 +254,10 @@ class TextRerankerTest {
     }
 
     @Test fun realChineseZipImportsPassesSelfTestDisambiguatesAndMeetsLatencyTarget() {
-        val releaseZip = File("/Users/zacardzhao/SynologyDrive/projects/migala-ime/releases/text-reranker-zh-int8.zip")
+        val releaseZip = System.getenv("MIGALA_RERANKER_ZIP")
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?: File("../../../releases/tianshu-qwen3-distil-q4.zip")
         if (!releaseZip.isFile) return
 
         val store = TextRerankerModels(temporary.newFolder())
