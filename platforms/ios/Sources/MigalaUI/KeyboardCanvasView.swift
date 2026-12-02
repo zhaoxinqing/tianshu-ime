@@ -3,6 +3,7 @@ import Foundation
 import MigalaCoreKit
 
 /// Platform-neutral preedit syllable segmentation helper shared by UIKit CoreGraphics renderer and unit tests.
+/// Matches Android `KeyboardView.updatePreeditDisplay` (`v1.2.2`).
 public enum PreeditFormatter {
     public struct Segment: Equatable, Sendable {
         public let text: String
@@ -16,31 +17,92 @@ public enum PreeditFormatter {
         }
     }
 
-    public static func buildSegments(for state: KeyboardUiState) -> [Segment] {
-        let comp = state.composition
-        guard comp.active else { return [] }
-        let rawParts = comp.preedit
-            .replacingOccurrences(of: "'", with: " ")
-            .split(separator: " ")
-            .map(String.init)
-        guard !rawParts.isEmpty else {
-            return [Segment(text: comp.preedit, locked: false, focused: true)]
+    public struct DisplayState: Equatable, Sendable {
+        public let segments: [Segment]
+        public let pendingInitialLabel: String
+
+        public init(segments: [Segment], pendingInitialLabel: String = "") {
+            self.segments = segments
+            self.pendingInitialLabel = pendingInitialLabel
         }
-        let focusedSlot = comp.focusSlot ?? 0
-        return rawParts.enumerated().map { idx, part in
-            let spelling = comp.locks[idx] ?? part
-            return Segment(
-                text: spelling,
-                locked: comp.locks[idx] != nil,
-                focused: idx == focusedSlot
-            )
+    }
+
+    public static func buildSegments(for state: KeyboardUiState, layout: KeyboardLayoutEngine = KeyboardLayoutEngine()) -> [Segment] {
+        buildDisplay(for: state, layout: layout).segments
+    }
+
+    public static func buildDisplay(for state: KeyboardUiState, layout: KeyboardLayoutEngine = KeyboardLayoutEngine()) -> DisplayState {
+        let comp = state.composition
+        guard comp.active else {
+            return DisplayState(segments: [], pendingInitialLabel: "")
+        }
+        let mode = state.settings.chineseMode
+        if mode == .t9Shuangpin {
+            var pairs: [[Int]] = []
+            var idx = 0
+            while idx < comp.digits.count {
+                let end = min(idx + 2, comp.digits.count)
+                pairs.append(Array(comp.digits[idx..<end]))
+                idx = end
+            }
+            let pending: Int? = (pairs.last?.count == 1) ? pairs.last?.first : nil
+            let completed = (pending == nil) ? pairs : Array(pairs.dropLast())
+            let bestReadingCand = comp.candidates.first(where: { $0.consumedSyllables >= completed.count && !completed.isEmpty })
+                ?? comp.candidates.first
+            let readings = (bestReadingCand?.pinyin ?? "").split(separator: " ").map(String.init)
+            let segments: [Segment] = completed.enumerated().map { i, _ in
+                let locked = comp.locks[i]
+                let reading = (i < readings.count && !readings[i].isEmpty) ? readings[i] : nil
+                let baseText = locked ?? reading ?? "…"
+                let isFocused = (comp.focusSlot ?? 0) == i
+                return Segment(text: baseText, locked: locked != nil, focused: isFocused)
+            }
+            let pendingLabel = pending.map { layout.initials(for: $0, state: state).joined(separator: "/") } ?? ""
+            return DisplayState(segments: segments, pendingInitialLabel: pendingLabel)
+        } else {
+            let topReading = (comp.candidates.first?.pinyin ?? "")
+                .split(separator: " ")
+                .map(String.init)
+                .filter { !$0.isEmpty }
+            if !topReading.isEmpty {
+                let segments: [Segment] = topReading.enumerated().map { idx, syl in
+                    let isLocked = comp.locks[idx] == syl
+                    let focused = (comp.focusSlot ?? 0) == idx && topReading.count > 1
+                    return Segment(text: syl, locked: isLocked, focused: focused)
+                }
+                return DisplayState(segments: segments, pendingInitialLabel: "")
+            }
+            let rawParts = comp.preedit
+                .replacingOccurrences(of: "'", with: " ")
+                .split(separator: " ")
+                .map(String.init)
+            if !rawParts.isEmpty {
+                let focusedSlot = comp.focusSlot ?? 0
+                let segments = rawParts.enumerated().map { idx, part in
+                    let spelling = comp.locks[idx] ?? part
+                    return Segment(
+                        text: spelling,
+                        locked: comp.locks[idx] != nil,
+                        focused: idx == focusedSlot && rawParts.count > 1
+                    )
+                }
+                return DisplayState(segments: segments, pendingInitialLabel: "")
+            }
+            if mode == .qwertyQuanpin && !comp.preedit.isEmpty {
+                return DisplayState(
+                    segments: [Segment(text: comp.preedit, locked: false, focused: false)],
+                    pendingInitialLabel: ""
+                )
+            }
+            return DisplayState(segments: [], pendingInitialLabel: "")
         }
     }
 }
 
-#if canImport(UIKit)
+#if canImport(UIKit) && os(iOS)
 import UIKit
 
+/// 1:1 visual & interaction counterpart to Android `KeyboardView.kt` (`v1.2.2`), rendered in pure CoreGraphics.
 public final class KeyboardCanvasView: UIView {
     public var onAction: ((KeyboardAction) -> Void)?
     public var onNextInputModeTouch: ((UIView, UIEvent) -> Void)?
@@ -60,6 +122,7 @@ public final class KeyboardCanvasView: UIView {
     private var gridOffset: CGFloat = 0
     private var preeditSegments: [PreeditFormatter.Segment] = []
     private var preeditSlotWidths: [CGFloat] = []
+    private var pendingInitialLabel: String = ""
 
     private final class ActivePress {
         let touch: UITouch
@@ -70,6 +133,7 @@ public final class KeyboardCanvasView: UIView {
         var consumed = false
         var heldVoice = false
         var heldSpaceVoice = false
+        var leftBounds = false
         var swipedUpSecondary = false
 
         init(touch: UITouch, key: LayoutKey, point: CGPoint) {
@@ -85,6 +149,7 @@ public final class KeyboardCanvasView: UIView {
     private var voiceHoldWorkItem: DispatchWorkItem?
     private var spaceVoiceWorkItem: DispatchWorkItem?
     private var candidateLongPressItem: DispatchWorkItem?
+    private var secondaryHoldWorkItem: DispatchWorkItem?
 
     public var toolbarMicFrame: CGRect? {
         keys.first(where: { $0.control == "toolbar_mic" })?.bounds
@@ -111,6 +176,8 @@ public final class KeyboardCanvasView: UIView {
 
         if oldState.voiceStatus == state.voiceStatus
             && oldState.voiceRecording == state.voiceRecording
+            && oldState.voiceError == state.voiceError
+            && oldState.voiceNeedsBootstrap == state.voiceNeedsBootstrap
             && oldState.composition == state.composition
             && oldState.predictions == state.predictions
             && !panelChanged
@@ -123,7 +190,10 @@ public final class KeyboardCanvasView: UIView {
             stripOffset = 0
             gridOffset = 0
         }
-        if oldState.composition.pinyinChoices != state.composition.pinyinChoices || oldState.composition.active != state.composition.active {
+        let parityChanged = (oldState.composition.digits.count % 2) != (state.composition.digits.count % 2)
+        if oldState.composition.pinyinChoices != state.composition.pinyinChoices
+            || oldState.composition.active != state.composition.active
+            || parityChanged {
             sideOffset = 0
         }
         if state.composition.candidates.isEmpty {
@@ -142,17 +212,30 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func recomputePreeditMetrics() {
-        preeditSegments = PreeditFormatter.buildSegments(for: uiState)
-        let font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        let display = PreeditFormatter.buildDisplay(for: uiState, layout: layoutEngine)
+        preeditSegments = display.segments
+        pendingInitialLabel = display.pendingInitialLabel
+
+        let font = UIFont.systemFont(ofSize: 12 * theme.fontScale, weight: .bold)
+        let pillPadX: CGFloat = 6.5
+        let multi = preeditSegments.count > 1
         preeditSlotWidths = preeditSegments.map { seg in
-            let textW = (seg.text as NSString).size(withAttributes: [.font: font]).width
-            return textW + (seg.focused ? 22 : 14)
+            let label: String
+            if seg.locked {
+                label = "✓\(seg.text)"
+            } else if seg.focused && multi {
+                label = "\(seg.text)▾"
+            } else {
+                label = seg.text
+            }
+            let textW = (label as NSString).size(withAttributes: [.font: font]).width
+            return max(32, textW + pillPadX * 2)
         }
     }
 
     private func rebuildKeys() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let candFont = UIFont.systemFont(ofSize: 17 * theme.fontScale, weight: .regular)
+        let candFont = UIFont.systemFont(ofSize: 18 * theme.fontScale, weight: .regular)
         keys = layoutEngine.build(
             panel: panel,
             width: bounds.width,
@@ -171,239 +254,934 @@ public final class KeyboardCanvasView: UIView {
         )
     }
 
-    // MARK: - CoreGraphics Drawing (Minimalist iOS Native Surfaces + 13-Bar Voice Panel)
+    // MARK: - Palette (`KeyboardView.kt` 1:1 Surface Tokens)
+
+    private struct Palette {
+        let dark: Bool
+        let background: UIColor
+        let foreground: UIColor
+        let accent: UIColor
+        let headerSurface: UIColor
+        let surface: UIColor
+        let controlSurface: UIColor
+        let hintSurface: UIColor
+        let pressed: UIColor
+        let selected: UIColor
+        let accentPill: UIColor
+        let aiPill: UIColor
+        let aiAccent: UIColor
+        let typoOrange: UIColor
+        let returnSurface: UIColor
+        let returnPressed: UIColor
+        let muted: UIColor
+        let voiceSurface: UIColor
+        let voiceErrorSurface: UIColor
+        let separator: UIColor
+        let candidateDivider: UIColor
+        let shadow: UIColor
+
+        init(theme: ImeThemeTokens) {
+            let fg = UIColor(hexString: theme.foreground)
+            var fr: CGFloat = 0, fgG: CGFloat = 0, fb: CGFloat = 0, fa: CGFloat = 0
+            fg.getRed(&fr, green: &fgG, blue: &fb, alpha: &fa)
+            let isDark = fr > 0.5
+            self.dark = isDark
+            self.background = UIColor(hexString: theme.background)
+            self.foreground = fg
+            let acc = UIColor(hexString: theme.accent)
+            self.accent = acc
+
+            let bgHex = theme.background.uppercased()
+            let isIos = (bgHex == "#D1D4DB" || bgHex == "#1C1C1E")
+
+            if isIos && isDark {
+                self.headerSurface = UIColor(hexString: "#242426")
+            } else if isIos && !isDark {
+                self.headerSurface = UIColor(hexString: "#D5D8DF")
+            } else if isDark {
+                self.headerSurface = UIColor(hexString: "#202228")
+            } else {
+                self.headerSurface = UIColor(hexString: "#F5F7FB")
+            }
+
+            if isIos && isDark {
+                self.surface = UIColor(hexString: "#48484A")
+            } else if isDark {
+                self.surface = UIColor(hexString: "#30333C")
+            } else {
+                self.surface = UIColor(hexString: "#FFFFFF")
+            }
+
+            if isIos && isDark {
+                self.controlSurface = UIColor(hexString: "#2C2C2E")
+            } else if isIos && !isDark {
+                self.controlSurface = UIColor(hexString: "#AEB3BE")
+            } else if isDark {
+                self.controlSurface = UIColor(hexString: "#242730")
+            } else {
+                self.controlSurface = UIColor(hexString: "#D6DCE6")
+            }
+
+            if isIos && isDark {
+                self.hintSurface = UIColor(hexString: "#262628")
+            } else if isIos && !isDark {
+                self.hintSurface = UIColor(hexString: "#C2C6D0")
+            } else if isDark {
+                self.hintSurface = UIColor(hexString: "#282B34")
+            } else {
+                self.hintSurface = UIColor(hexString: "#DCE2EB")
+            }
+
+            self.pressed = UIColor(hexString: isDark ? "#636366" : "#BCC1CC")
+            self.selected = UIColor(hexString: isDark ? "#3A3A3C" : "#E2E6EE")
+            self.accentPill = acc.withAlphaComponent(isDark ? (56.0 / 255.0) : (34.0 / 255.0))
+            self.aiPill = UIColor(hexString: isDark ? "#2E234E" : "#EDE9FE")
+            self.aiAccent = UIColor(hexString: isDark ? "#C4B5FD" : "#6D28D9")
+            self.typoOrange = UIColor(hexString: isDark ? "#FBBF24" : "#D97706")
+            self.returnSurface = acc
+
+            var ar: CGFloat = 0, ag: CGFloat = 0, ab: CGFloat = 0, aa: CGFloat = 0
+            acc.getRed(&ar, green: &ag, blue: &ab, alpha: &aa)
+            self.returnPressed = UIColor(red: ar * 0.82, green: ag * 0.82, blue: ab * 0.82, alpha: 1.0)
+
+            self.muted = UIColor(hexString: isDark ? "#98989F" : "#555962")
+            self.voiceSurface = UIColor(hexString: isDark ? "#FF453A" : "#FF3B30")
+            self.voiceErrorSurface = UIColor(hexString: isDark ? "#6B4B24" : "#8A5B1C")
+            self.separator = UIColor(hexString: isDark ? "#323236" : "#BEC3CE")
+            self.candidateDivider = UIColor(hexString: isDark ? "#38383C" : "#C5CAD4")
+            self.shadow = UIColor(hexString: theme.keyShadowColor)
+        }
+    }
+
+    // MARK: - CoreGraphics Drawing (`KeyboardView.onDraw` 1:1 Parity)
 
     public override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let bgColor = UIColor(hexString: theme.background)
-        let fgColor = UIColor(hexString: theme.foreground)
-        let accentColor = UIColor(hexString: theme.accent)
-        let keySurface = dark ? UIColor(hexString: "#48484A") : UIColor.white
-        let fnSurface = dark ? UIColor(hexString: "#2C2C2E") : UIColor(hexString: "#AEB3BE")
-        let pressedSurface = dark ? UIColor(hexString: "#636366") : UIColor(hexString: "#BCC1CC")
-        let mutedColor = dark ? UIColor(hexString: "#98989F") : UIColor(hexString: "#555962")
-        let aiPillColor = dark ? UIColor(hexString: "#2E234E") : UIColor(hexString: "#EDE9FE")
-        let aiTextColor = dark ? UIColor(hexString: "#C4B5FD") : UIColor(hexString: "#6D28D9")
-        let voiceRed = dark ? UIColor(hexString: "#FF453A") : UIColor(hexString: "#FF3B30")
+        let p = Palette(theme: theme)
 
-        ctx.setFillColor(bgColor.cgColor)
+        ctx.setFillColor(p.background.cgColor)
         ctx.fill(bounds)
 
-        // Preedit syllable capsules row
-        if uiState.voiceStatus.isEmpty && uiState.composition.active && !preeditSegments.isEmpty {
-            var px: CGFloat = 8
-            let pillFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-            for (idx, seg) in preeditSegments.enumerated() where idx < preeditSlotWidths.count {
-                let w = preeditSlotWidths[idx]
-                let pillRect = CGRect(x: px, y: 3, width: w, height: layoutEngine.preeditHeight - 6)
-                let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
-                if seg.focused {
-                    accentColor.withAlphaComponent(dark ? 0.28 : 0.16).setFill()
-                    pillPath.fill()
-                } else if seg.locked {
-                    fnSurface.withAlphaComponent(0.55).setFill()
-                    pillPath.fill()
-                }
-                let display = seg.focused ? "\(seg.text) ▾" : seg.text
-                let color = seg.focused ? accentColor : fgColor
-                drawCenteredText(display, in: pillRect, font: pillFont, color: color)
-                px += w + 4
-            }
+        let oneHanded = uiState.settings.oneHanded
+        let useOneHanded = oneHanded != .off && bounds.width >= 260
+        let activeLeft: CGFloat = (useOneHanded && oneHanded == .right) ? bounds.width * 0.18 : 0
+        let activeRight: CGFloat = (useOneHanded && oneHanded == .left) ? bounds.width * 0.82 : bounds.width
+
+        // Clean header strip (hidden during minimal voice mode for a unified clean canvas)
+        if uiState.voiceStatus.isEmpty {
+            ctx.setFillColor(p.headerSurface.cgColor)
+            ctx.fill(CGRect(x: activeLeft, y: 0, width: activeRight - activeLeft, height: layoutEngine.headerHeight))
+            ctx.setFillColor(p.separator.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 0.6))
+            ctx.fill(CGRect(x: activeLeft, y: layoutEngine.headerHeight - 0.6, width: activeRight - activeLeft, height: 0.6))
+        } else {
+            ctx.setFillColor(p.separator.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 0.6))
         }
 
-        // Immersive Voice Central Card (`天枢离线语音 · 免跳转`)
+        // Preedit syllable bar ONLY on 26-key FullPinyin (9-key T9 exposes pinyin in left column)
+        if panel == MigalaPanels.fullPinyin && uiState.composition.active && uiState.voiceStatus.isEmpty {
+            drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
+        }
+
+        // Minimal centered floating voice capsule (`v1.2.2`)
         if !uiState.voiceStatus.isEmpty {
-            drawImmersiveVoiceCard(
-                ctx: ctx,
-                fgColor: fgColor,
-                mutedColor: mutedColor,
-                cardSurface: keySurface,
-                accentColor: accentColor,
-                voiceRed: voiceRed
-            )
+            drawVoicePanel(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
-        // Render keys
+        // Render all keys & vector icons
         for key in keys {
-            if key.control.hasPrefix("preedit_slot_") { continue }
-            ctx.saveGState()
-            if let clip = key.clip {
-                ctx.clip(to: clip)
+            drawKey(ctx: ctx, key: key, p: p)
+        }
+
+        // Key press & swipe-up preview bubble (46x46pt)
+        if let cur = activePress {
+            let showLetterPopup = !uiState.privateInput
+                && (panel == MigalaPanels.english || panel == MigalaPanels.fullPinyin)
+                && !cur.leftBounds && !cur.consumed && isPopupLetter(cur.key)
+            let showSecondaryPopup = !uiState.privateInput && cur.swipedUpSecondary && cur.key.secondaryAction != nil
+            if showLetterPopup || showSecondaryPopup {
+                let popupText: String
+                if cur.swipedUpSecondary, case .text(let val, _) = cur.key.secondaryAction {
+                    popupText = val
+                } else {
+                    popupText = cur.key.label
+                }
+                let size: CGFloat = 46
+                let maxLeft = max(2, bounds.width - size - 2)
+                let left = min(max(cur.key.bounds.midX - size / 2, 2), maxLeft)
+                let top = max(2, cur.key.bounds.minY - size + 4)
+                let bubbleRect = CGRect(x: left, y: top, width: size, height: size)
+                UIBezierPath(roundedRect: bubbleRect.offsetBy(dx: 0, dy: 1.5), cornerRadius: 8).fill(with: p.shadow)
+                UIBezierPath(roundedRect: bubbleRect, cornerRadius: 8).fill(with: p.surface)
+                drawLabel(
+                    popupText,
+                    in: bubbleRect,
+                    size: 25,
+                    color: cur.swipedUpSecondary ? p.accent : p.foreground,
+                    bold: cur.swipedUpSecondary
+                )
             }
-            let isPressed = activePress?.key == key
-            if key.plain {
-                if key.aiHighlight {
-                    let pill = key.bounds.insetBy(dx: 3, dy: 5)
-                    UIBezierPath(roundedRect: pill, cornerRadius: 8).fill(with: aiPillColor)
-                } else if isPressed {
-                    let pill = key.bounds.insetBy(dx: 2, dy: 3)
-                    UIBezierPath(roundedRect: pill, cornerRadius: 6).fill(with: pressedSurface.withAlphaComponent(0.5))
-                }
-                let txtColor: UIColor
-                if key.aiHighlight {
-                    txtColor = aiTextColor
-                } else if key.accent {
-                    txtColor = accentColor
-                } else if key.mutedText {
-                    txtColor = mutedColor
-                } else {
-                    txtColor = fgColor
-                }
-                let weight: UIFont.Weight = (key.accent || key.aiHighlight) ? .semibold : .regular
-                let labelStr = key.aiHighlight && !key.label.contains("✦") ? "✦ \(key.label)" : key.label
-                drawCenteredText(labelStr, in: key.bounds, font: .systemFont(ofSize: 16 * theme.fontScale, weight: weight), color: txtColor)
-            } else {
-                let insetBounds = key.bounds.insetBy(dx: 3, dy: 3.5)
-                let corner = theme.keyCornerRadiusPt
-                // Subtle iOS keycap bottom shadow
-                let shadowRect = insetBounds.offsetBy(dx: 0, dy: 1.0)
-                UIBezierPath(roundedRect: shadowRect, cornerRadius: corner)
-                    .fill(with: UIColor(hexString: theme.keyShadowColor).withAlphaComponent(dark ? 0.45 : 0.35))
-
-                let fill: UIColor
-                let textColor: UIColor
-                if key.control == "return_key" && key.accent {
-                    fill = isPressed ? accentColor.withAlphaComponent(0.8) : accentColor
-                    textColor = .white
-                } else if key.control == "voice_panel_primary" || key.control == "voice_panel_bootstrap" {
-                    fill = uiState.voiceRecording ? voiceRed : accentColor
-                    textColor = .white
-                } else if !key.control.isEmpty && key.control != "space_key" {
-                    fill = isPressed ? pressedSurface : fnSurface
-                    textColor = key.accent ? accentColor : (key.mutedText ? mutedColor : fgColor)
-                } else {
-                    fill = isPressed ? pressedSurface : keySurface
-                    textColor = key.mutedText ? mutedColor : fgColor
-                }
-                UIBezierPath(roundedRect: insetBounds, cornerRadius: corner).fill(with: fill)
-
-                if !key.cornerHint.isEmpty {
-                    let cFont = UIFont.systemFont(ofSize: 9.5 * theme.fontScale, weight: .regular)
-                    let cSize = (key.cornerHint as NSString).size(withAttributes: [.font: cFont])
-                    let pt = CGPoint(x: insetBounds.maxX - cSize.width - 4.5, y: insetBounds.minY + 2.0)
-                    (key.cornerHint as NSString).draw(at: pt, withAttributes: [.font: cFont, .foregroundColor: mutedColor])
-                }
-
-                if key.hint.isEmpty {
-                    let fontSize: CGFloat = key.label.count > 2 ? 14.5 : 18.0
-                    drawCenteredText(
-                        key.label,
-                        in: insetBounds,
-                        font: .systemFont(ofSize: fontSize * theme.fontScale, weight: key.accent ? .semibold : .regular),
-                        color: textColor
-                    )
-                } else {
-                    let topRect = CGRect(x: insetBounds.minX, y: insetBounds.minY + 2, width: insetBounds.width, height: insetBounds.height * 0.56)
-                    let botRect = CGRect(x: insetBounds.minX + 2, y: insetBounds.minY + insetBounds.height * 0.52, width: insetBounds.width - 4, height: insetBounds.height * 0.44)
-                    drawCenteredText(key.label, in: topRect, font: .systemFont(ofSize: 16.5 * theme.fontScale, weight: .medium), color: textColor)
-                    drawCenteredText(key.hint, in: botRect, font: .systemFont(ofSize: 9.5 * theme.fontScale, weight: .regular), color: mutedColor)
-                }
-            }
-            ctx.restoreGState()
         }
     }
 
-    private func drawImmersiveVoiceCard(
-        ctx: CGContext,
-        fgColor: UIColor,
-        mutedColor: UIColor,
-        cardSurface: UIColor,
-        accentColor: UIColor,
-        voiceRed: UIColor
-    ) {
-        let cardTop = layoutEngine.headerHeight + 8
-        let cardBottom = max(cardTop + 60, bounds.height - 64)
-        let cardRect = CGRect(x: 12, y: cardTop, width: bounds.width - 24, height: cardBottom - cardTop)
-        UIBezierPath(roundedRect: cardRect, cornerRadius: 14).fill(with: cardSurface)
+    private func drawPreeditBar(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
+        let right = rightEdge - 10
+        var labelRight = right
+        if !pendingInitialLabel.isEmpty {
+            let font = UIFont.systemFont(ofSize: 11 * theme.fontScale, weight: .bold)
+            let measured = (pendingInitialLabel as NSString).size(withAttributes: [.font: font]).width
+            let pendingW = min(measured + 10, (rightEdge - leftEdge) * 0.45)
+            let pendingRect = CGRect(x: right - pendingW, y: 2, width: pendingW, height: layoutEngine.preeditHeight - 4)
+            UIBezierPath(roundedRect: pendingRect, cornerRadius: 6).fill(with: p.accentPill)
+            drawLabel(pendingInitialLabel, in: pendingRect, size: 11, color: p.accent, bold: true, shrink: true)
+            labelRight = pendingRect.minX - 6
+        } else if uiState.aiPromotedText != nil {
+            let tag = "✦ AI"
+            let font = UIFont.systemFont(ofSize: 10 * theme.fontScale, weight: .bold)
+            let tagW = (tag as NSString).size(withAttributes: [.font: font]).width + 8
+            let tagRect = CGRect(x: right - tagW, y: 2, width: tagW, height: layoutEngine.preeditHeight - 4)
+            UIBezierPath(roundedRect: tagRect, cornerRadius: 6).fill(with: p.aiPill)
+            drawLabel(tag, in: tagRect, size: 10, color: p.aiAccent, bold: true)
+            labelRight = tagRect.minX - 6
+        }
 
-        // Badge in upper-right of card
-        let badgeW: CGFloat = 118
-        let badgeRect = CGRect(x: cardRect.maxX - badgeW - 10, y: cardRect.minY + 8, width: badgeW, height: 20)
-        UIBezierPath(roundedRect: badgeRect, cornerRadius: 10).fill(with: accentColor.withAlphaComponent(0.12))
-        drawCenteredText(uiState.voiceEngineBadge, in: badgeRect, font: .systemFont(ofSize: 10, weight: .semibold), color: accentColor)
+        ctx.setFillColor(p.candidateDivider.cgColor)
+        ctx.fill(CGRect(x: leftEdge + 8, y: layoutEngine.preeditHeight - 0.6, width: max(0, rightEdge - leftEdge - 16), height: 0.6))
 
-        let cx = cardRect.midX
-        let waveCy = cardRect.minY + cardRect.height * 0.38
+        var x = leftEdge + 8
+        let gap: CGFloat = 4
+        let multi = preeditSegments.count > 1
+        let pillFont = UIFont.systemFont(ofSize: 12 * theme.fontScale, weight: .bold)
+
+        for (idx, seg) in preeditSegments.enumerated() {
+            if x >= labelRight { break }
+            let pillW = idx < preeditSlotWidths.count ? preeditSlotWidths[idx] : 34
+            let pillRight = min(x + pillW, labelRight)
+            if pillRight - x < 16 { break }
+            let pillRect = CGRect(x: x, y: 2.2, width: pillRight - x, height: layoutEngine.preeditHeight - 4.6)
+            let fill: UIColor = seg.focused ? p.accentPill : (seg.locked ? p.selected : p.controlSurface)
+            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 6)
+            path.fill(with: fill)
+            if seg.focused {
+                p.accent.setStroke()
+                path.lineWidth = 1.1
+                path.stroke()
+            }
+            let text: String
+            if seg.locked {
+                text = "✓\(seg.text)"
+            } else if seg.focused && multi {
+                text = "\(seg.text)▾"
+            } else {
+                text = seg.text
+            }
+            let txtColor = (seg.locked || seg.focused) ? p.accent : p.foreground
+            let size = (text as NSString).size(withAttributes: [.font: pillFont])
+            let tx = max(pillRect.minX + 3, pillRect.midX - size.width / 2)
+            let ty = pillRect.midY - size.height / 2
+            (text as NSString).draw(at: CGPoint(x: tx, y: ty), withAttributes: [.font: pillFont, .foregroundColor: txtColor])
+            x = pillRight + gap
+        }
+    }
+
+    private func drawVoicePanel(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
+        let availW = max(120, rightEdge - leftEdge)
+        let btnH = min(66, bounds.height * 0.34)
+        let btnTop = max(8, max(bounds.height - 14, btnH) - btnH)
+
+        // Compact centered floating voice status capsule (`v1.2.2` — no top bar text, no verbose subtitle)
+        let maxCardW: CGFloat = (uiState.voiceError || uiState.voiceNeedsBootstrap) ? 276 : 216
+        let cardW = min(min(max(availW - 56, 156), maxCardW), availW - 24)
+        let cardH = min(76, max(48, btnTop - 16))
+        let cx = (leftEdge + rightEdge) / 2.0
+        let cy = btnTop * 0.52
+        let cardRect = CGRect(x: cx - cardW / 2.0, y: cy - cardH / 2.0, width: cardW, height: cardH)
+
+        UIBezierPath(roundedRect: cardRect.offsetBy(dx: 0, dy: 1.0), cornerRadius: 18).fill(with: p.shadow)
+        UIBezierPath(roundedRect: cardRect, cornerRadius: 18).fill(with: p.surface)
+
+        let waveCy = cardRect.minY + cardH * 0.38
         if uiState.voiceRecording {
             let norm = min(max(CGFloat(uiState.voiceLevel) / 9000.0, 0.08), 1.0)
-            let weights: [CGFloat] = [0.28, 0.45, 0.62, 0.80, 0.94, 1.0, 0.86, 1.0, 0.90, 0.76, 0.58, 0.42, 0.26]
-            let barW: CGFloat = 3.6
-            let step: CGFloat = 8.4
+            let weights: [CGFloat] = [0.32, 0.54, 0.78, 0.96, 1.0, 0.94, 0.76, 0.52, 0.30]
+            let barW: CGFloat = 3.2
+            let step: CGFloat = 7.2
             let startX = cx - CGFloat(weights.count - 1) * step / 2.0
             for (i, w) in weights.enumerated() {
                 let x = startX + CGFloat(i) * step
-                let halfH = 3.5 + 16.0 * norm * w
-                let barRect = CGRect(x: x - barW / 2, y: waveCy - halfH, width: barW, height: halfH * 2)
-                UIBezierPath(roundedRect: barRect, cornerRadius: 1.8).fill(with: voiceRed)
+                let halfH = 2.8 + 10.5 * norm * w
+                let barRect = CGRect(x: x - barW / 2.0, y: waveCy - halfH, width: barW, height: halfH * 2.0)
+                UIBezierPath(roundedRect: barRect, cornerRadius: 1.6).fill(with: p.voiceSurface)
             }
         } else {
-            let circleRect = CGRect(x: cx - 18, y: waveCy - 18, width: 36, height: 36)
-            UIBezierPath(ovalIn: circleRect).fill(with: (uiState.voiceError ? voiceRed : accentColor).withAlphaComponent(0.15))
-            drawCenteredText("🎤", in: circleRect, font: .systemFont(ofSize: 18), color: uiState.voiceError ? voiceRed : accentColor)
+            let circleColor = uiState.voiceError ? p.voiceErrorSurface.withAlphaComponent(36.0 / 255.0) : p.accentPill
+            UIBezierPath(ovalIn: CGRect(x: cx - 13, y: waveCy - 13, width: 26, height: 26)).fill(with: circleColor)
+            drawMicrophone(ctx: ctx, bounds: CGRect(x: cx - 9, y: waveCy - 9, width: 18, height: 18), scale: 0.72, color: p.muted)
         }
 
-        let titleRect = CGRect(x: cardRect.minX + 14, y: cardRect.minY + cardRect.height * 0.58, width: cardRect.width - 28, height: 22)
-        drawCenteredText(
-            uiState.voiceStatus,
-            in: titleRect,
-            font: .systemFont(ofSize: 15.5, weight: .bold),
-            color: uiState.voiceError ? voiceRed : fgColor
+        let conciseStatus: String
+        if uiState.voiceError {
+            conciseStatus = uiState.voiceStatus
+        } else if uiState.voiceStatus.contains("松开") {
+            conciseStatus = "正在录音 · 松开上屏"
+        } else if uiState.voiceRecording {
+            conciseStatus = "正在录音…"
+        } else {
+            conciseStatus = uiState.voiceStatus
+        }
+        let statusRect = CGRect(
+            x: cardRect.minX + 12,
+            y: cardRect.minY + cardH * 0.60,
+            width: cardW - 24,
+            height: max(16, cardRect.maxY - 6 - (cardRect.minY + cardH * 0.60))
         )
-
-        let sub = uiState.voiceSubtitle.isEmpty ? "离线语音引擎本地内存处理 · 零网络传输" : uiState.voiceSubtitle
-        let subRect = CGRect(x: cardRect.minX + 14, y: titleRect.maxY + 1, width: cardRect.width - 28, height: 18)
-        drawCenteredText(sub, in: subRect, font: .systemFont(ofSize: 11.5, weight: .regular), color: mutedColor)
+        let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
+        drawLabel(conciseStatus, in: statusRect, size: 13.5, color: titleColor, bold: true, shrink: true)
     }
 
-    private func drawCenteredText(_ string: String, in rect: CGRect, font: UIFont, color: UIColor) {
-        guard !string.isEmpty, rect.width > 2, rect.height > 2 else { return }
-        var effectiveFont = font
-        var size = (string as NSString).size(withAttributes: [.font: effectiveFont])
-        if size.width > rect.width - 4 && effectiveFont.pointSize > 9 {
-            let scale = max(0.65, (rect.width - 4) / size.width)
-            effectiveFont = effectiveFont.withSize(effectiveFont.pointSize * scale)
-            size = (string as NSString).size(withAttributes: [.font: effectiveFont])
+    private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
+        if key.control.hasPrefix("preedit_slot_") { return }
+        var keyRect = key.bounds
+        let down = activePress.map {
+            !$0.leftBounds && $0.key.bounds == key.bounds && $0.key.action == key.action && $0.key.control == key.control
+        } ?? false
+
+        if key.control == "one_handed_expand" {
+            let circleRect = CGRect(x: keyRect.midX - 18, y: keyRect.midY - 18, width: 36, height: 36)
+            UIBezierPath(ovalIn: circleRect).fill(with: down ? p.pressed : p.controlSurface)
+            drawOneHandedExpandIcon(
+                ctx: ctx,
+                cx: keyRect.midX,
+                cy: keyRect.midY,
+                leftDock: uiState.settings.oneHanded == .left,
+                color: p.foreground
+            )
+            return
         }
-        let drawPt = CGPoint(
-            x: rect.minX + (rect.width - size.width) / 2.0,
-            y: rect.minY + (rect.height - size.height) / 2.0
+
+        if key.control == "voice_panel_primary"
+            || key.control == "voice_panel_bootstrap"
+            || key.control == "voice_panel_cancel"
+            || key.control == "voice_panel_back" {
+            let inset = keyRect.insetBy(dx: 3, dy: 3)
+            let r: CGFloat = 15
+            UIBezierPath(roundedRect: inset.offsetBy(dx: 0, dy: 1.2), cornerRadius: r).fill(with: p.shadow)
+            if key.control == "voice_panel_primary" || key.control == "voice_panel_bootstrap" {
+                let base = uiState.voiceRecording ? p.voiceSurface : p.returnSurface
+                UIBezierPath(roundedRect: inset, cornerRadius: r).fill(with: down ? p.returnPressed : base)
+                let primaryText: String
+                if key.control == "voice_panel_bootstrap" {
+                    primaryText = "一键激活"
+                } else if uiState.voiceRecording {
+                    primaryText = "■  说完了"
+                } else if uiState.voiceError {
+                    primaryText = "重新开始"
+                } else if uiState.voiceStatus.contains("识别") {
+                    primaryText = "正在识别…"
+                } else {
+                    primaryText = "说完了"
+                }
+                drawLabel(primaryText, in: inset, size: 17, color: .white, bold: true, shrink: true)
+            } else {
+                UIBezierPath(roundedRect: inset, cornerRadius: r).fill(with: down ? p.pressed : p.controlSurface)
+                drawLabel(key.label, in: inset, size: 16, color: p.foreground, bold: true, shrink: true)
+            }
+            return
+        }
+
+        let isSwitchAction: Bool
+        if case .switchPanel = key.action { isSwitchAction = true } else { isSwitchAction = false }
+        let isSelectCandidate: Bool
+        if case .select = key.action { isSelectCandidate = true } else { isSelectCandidate = false }
+        let isSelectPrediction: Bool
+        if case .selectPrediction = key.action { isSelectPrediction = true } else { isSelectPrediction = false }
+
+        let functionKey = key.gesture == .sideScroll
+            || key.action == .backspace
+            || key.action == .clear
+            || key.action == .voice
+            || key.action == .returnPanel
+            || isSwitchAction
+            || key.action == .pinyin("'")
+            || key.control == "shift"
+            || key.control.hasPrefix("tab")
+        let primaryReturn = (key.action == .enter && key.label != "换行")
+
+        ctx.saveGState()
+        if let clip = key.clip {
+            ctx.clip(to: clip)
+        }
+
+        if !key.plain {
+            let insetX: CGFloat = (key.control == "phrase_item") ? 2.0 : 2.6
+            let insetY: CGFloat = (key.control == "phrase_item") ? 2.0 : 3.2
+            keyRect = keyRect.insetBy(dx: insetX, dy: insetY)
+            let radius = theme.keyCornerRadiusPt
+            UIBezierPath(roundedRect: keyRect.offsetBy(dx: 0, dy: theme.keyShadowAlpha), cornerRadius: radius).fill(with: p.shadow)
+
+            let fill: UIColor
+            if key.action == .voice && uiState.voiceRecording {
+                fill = p.voiceSurface
+            } else if primaryReturn {
+                fill = down ? p.returnPressed : p.returnSurface
+            } else if down {
+                fill = p.pressed
+            } else if key.gesture == .sideScroll && key.accent {
+                fill = p.accentPill
+            } else if key.mutedText {
+                fill = p.hintSurface
+            } else if key.accent && functionKey {
+                fill = p.surface
+            } else if functionKey || key.action == .enter {
+                fill = p.controlSurface
+            } else {
+                fill = p.surface
+            }
+            UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: fill)
+        } else {
+            if key.control == "ai_badge" {
+                let pillRect = CGRect(x: keyRect.minX, y: keyRect.midY - 11, width: keyRect.width, height: 22)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 11).fill(with: down ? p.pressed : p.aiPill)
+            } else if key.control == "clipboard_paste" {
+                let pillRect = CGRect(x: keyRect.minX, y: keyRect.minY, width: keyRect.width + 22, height: keyRect.height)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 13).fill(with: down ? p.pressed : p.surface)
+            } else if key.control == "mode_icon" {
+                let iconBox = CGRect(x: keyRect.midX - 15, y: keyRect.midY - 15, width: 30, height: 30)
+                UIBezierPath(roundedRect: iconBox, cornerRadius: 8).fill(with: down ? p.pressed : p.accentPill)
+            } else if key.aiHighlight {
+                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 4
+                let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 8).fill(with: down ? p.pressed : p.aiPill)
+                keyRect = pillRect
+            } else if down || key.accent {
+                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 4
+                let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
+                let fill: UIColor
+                if down {
+                    fill = p.pressed
+                } else if isSelectCandidate || isSelectPrediction || key.control == "tool_one_handed" {
+                    fill = p.accentPill
+                } else {
+                    fill = p.selected
+                }
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 8).fill(with: fill)
+                keyRect = pillRect
+            }
+
+            if key.gesture == .stripScroll && !key.accent && !key.aiHighlight && !down {
+                ctx.setFillColor(p.candidateDivider.cgColor)
+                ctx.fill(CGRect(x: key.bounds.maxX - 0.7, y: key.bounds.midY - 6.5, width: 0.7, height: 13))
+            }
+            if key.control == "expand" || key.control == "clear_predictions" {
+                ctx.setFillColor(p.candidateDivider.cgColor)
+                ctx.fill(CGRect(x: key.bounds.minX, y: key.bounds.midY - 8, width: 0.7, height: 16))
+            }
+        }
+
+        // Warm orange underline on typo-rescued candidates (e.g. `gaun` -> `馆`)
+        if key.typoHighlight && isSelectCandidate {
+            let underRect = CGRect(x: keyRect.minX + 10, y: keyRect.maxY - 2.2, width: max(4, keyRect.width - 20), height: 1.6)
+            UIBezierPath(roundedRect: underRect, cornerRadius: 1).fill(with: p.typoOrange)
+        }
+
+        let textColor: UIColor
+        if primaryReturn {
+            textColor = .white
+        } else if key.plain && !uiState.voiceStatus.isEmpty {
+            textColor = .white
+        } else if key.mutedText {
+            textColor = p.muted
+        } else if key.control == "ai_badge" || key.aiHighlight {
+            textColor = p.aiAccent
+        } else if key.gesture == .sideScroll && key.accent {
+            textColor = p.accent
+        } else if key.plain && key.accent && (isSelectCandidate || isSelectPrediction || key.control == "clipboard_paste") {
+            textColor = p.accent
+        } else {
+            textColor = p.foreground
+        }
+
+        if key.hint.isEmpty {
+            if key.action == .voice {
+                if uiState.voiceRecording && (!key.plain || !uiState.voiceStatus.isEmpty) {
+                    let sq = CGRect(x: keyRect.midX - 5.5, y: keyRect.midY - 5.5, width: 11, height: 11)
+                    UIBezierPath(roundedRect: sq, cornerRadius: 2).fill(with: .white)
+                } else {
+                    let scale: CGFloat = key.plain ? 0.82 : 1.0
+                    drawMicrophone(ctx: ctx, bounds: keyRect, scale: scale, color: scale < 1.0 ? p.muted : p.foreground)
+                }
+            } else if key.control == "mode_icon" {
+                drawInputModeIcon(ctx: ctx, bounds: key.bounds, mode: uiState.settings.chineseMode, color: p.accent)
+            } else if key.control == "tool_phrases" {
+                drawPhrasesIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+            } else if key.control == "tool_edit" {
+                drawEditCursorIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+            } else if key.control == "tool_one_handed" {
+                drawOneHandedToolbarIcon(
+                    ctx: ctx,
+                    bounds: key.bounds,
+                    mode: uiState.settings.oneHanded,
+                    color: (key.accent || down) ? p.accent : p.muted
+                )
+            } else if key.plain && key.action == .openSettings && key.control != "ai_badge" {
+                drawSettingsIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+            } else if key.plain && key.action == .dismissKeyboard {
+                drawDismissKeyboardIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+            } else if key.control == "globe_switch" {
+                drawGlobeIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+            } else if key.plain && key.control == "expand" {
+                drawChevronIcon(ctx: ctx, bounds: key.bounds, up: expanded, color: down ? p.accent : p.muted)
+            } else if key.action == .backspace {
+                drawBackspaceIcon(ctx: ctx, bounds: keyRect, color: p.foreground)
+            } else {
+                let displayLabel: String
+                if key.aiHighlight && (isSelectCandidate || isSelectPrediction) {
+                    displayLabel = "✦ \(key.label)"
+                } else if key.gesture == .sideScroll && key.accent {
+                    displayLabel = "✓ \(key.label)"
+                } else {
+                    displayLabel = key.label
+                }
+
+                let fontSize: CGFloat
+                if key.control == "ai_badge" {
+                    fontSize = 10.5
+                } else if key.control == "clipboard_paste" {
+                    fontSize = 12
+                } else if key.control == "clipboard_dismiss" || key.control == "clear_predictions" {
+                    fontSize = 14
+                } else if key.control == "phrase_item" {
+                    fontSize = 14.5
+                } else if key.gesture == .sideScroll {
+                    fontSize = key.mutedText ? 13.5 : 14.5
+                } else if key.plain && (isSelectCandidate || isSelectPrediction) && key.bounds.height >= 40 {
+                    fontSize = 18
+                } else if key.plain {
+                    fontSize = 16.5
+                } else if key.action == .enter {
+                    fontSize = 16
+                } else if key.action == .clear || isSwitchAction || key.action == .returnPanel || key.action == .pinyin("'") {
+                    fontSize = 14
+                } else if key.control.hasPrefix("tab") {
+                    fontSize = 14
+                } else if (panel == MigalaPanels.english || panel == MigalaPanels.fullPinyin) && isPopupLetter(key) {
+                    fontSize = 21.5
+                } else {
+                    fontSize = 18
+                }
+
+                let isBold = key.action == .enter
+                    || (key.plain && (key.accent || key.aiHighlight))
+                    || (key.gesture == .sideScroll && !key.mutedText)
+                let canShrink = key.action == .enter
+                    || key.action == .clear
+                    || key.control.hasPrefix("tab")
+                    || key.gesture == .sideScroll
+                    || isSwitchAction
+                    || key.action == .pinyin("'")
+                let centered = key.control != "phrase_item" && key.control != "clipboard_paste"
+
+                drawLabel(
+                    displayLabel,
+                    in: keyRect,
+                    size: fontSize,
+                    color: textColor,
+                    centered: centered,
+                    bold: isBold,
+                    shrink: canShrink
+                )
+            }
+        } else {
+            let split = keyRect.midY + 4
+            let headingTop = key.cornerHint.isEmpty ? keyRect.minY : (keyRect.minY + 7)
+            let topBox = CGRect(x: keyRect.minX, y: headingTop, width: keyRect.width, height: max(10, split - headingTop))
+            let botBox = CGRect(x: keyRect.minX, y: split, width: keyRect.width, height: max(8, keyRect.maxY - split))
+            drawLabel(key.label, in: topBox, size: 18, color: textColor, shrink: true)
+            drawLabel(key.hint, in: botBox, size: 9.8, color: p.muted, shrink: true)
+        }
+
+        if !key.cornerHint.isEmpty {
+            let cFont = UIFont.systemFont(ofSize: 9.5 * theme.fontScale, weight: .regular)
+            let cSize = (key.cornerHint as NSString).size(withAttributes: [.font: cFont])
+            let pt = CGPoint(x: keyRect.maxX - cSize.width - 4.5, y: keyRect.minY + 1.8)
+            (key.cornerHint as NSString).draw(at: pt, withAttributes: [.font: cFont, .foregroundColor: p.muted])
+        }
+
+        ctx.restoreGState()
+    }
+
+    // MARK: - 1:1 Vector Icon Suite (`KeyboardView.kt` lines 790–997)
+
+    private func configureStroke(_ ctx: CGContext, color: UIColor, width: CGFloat) {
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(width)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+    }
+
+    private func drawInputModeIcon(ctx: CGContext, bounds: CGRect, mode: MigalaInputMode, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        switch mode {
+        case .t9Shuangpin:
+            let step: CGFloat = 4.6
+            let r: CGFloat = 1.35
+            ctx.setFillColor(color.cgColor)
+            for row in -1...1 {
+                for col in -1...1 {
+                    if row == 1 && col == 1 { continue }
+                    let x = cx + CGFloat(col) * step - 0.8
+                    let y = cy + CGFloat(row) * step
+                    ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                }
+            }
+            configureStroke(ctx, color: color, width: 1.25)
+            ctx.strokeEllipse(in: CGRect(x: cx + 3.2 - 2.2, y: cy + 4.4 - 2.2, width: 4.4, height: 4.4))
+            ctx.strokeEllipse(in: CGRect(x: cx + 5.8 - 2.2, y: cy + 4.4 - 2.2, width: 4.4, height: 4.4))
+
+        case .t9Quanpin:
+            let step: CGFloat = 4.8
+            let r: CGFloat = 1.55
+            for row in -1...1 {
+                for col in -1...1 {
+                    let x = cx + CGFloat(col) * step
+                    let y = cy + CGFloat(row) * step
+                    let cell = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+                    UIBezierPath(roundedRect: cell, cornerRadius: 0.7).fill(with: color)
+                }
+            }
+
+        case .qwertyQuanpin:
+            let frame = CGRect(x: cx - 8.5, y: cy - 6, width: 17, height: 12)
+            let outline = UIBezierPath(roundedRect: frame, cornerRadius: 2.4)
+            color.setStroke()
+            outline.lineWidth = 1.5
+            outline.stroke()
+
+            ctx.setFillColor(color.cgColor)
+            let dotR: CGFloat = 0.9
+            for i in -2...2 {
+                let x = cx + CGFloat(i) * 2.8
+                let y = cy - 2.6
+                ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
+            }
+            for i in -1...1 {
+                let x = cx + CGFloat(i) * 3.0
+                let y = cy + 0.1
+                ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
+            }
+            configureStroke(ctx, color: color, width: 1.5)
+            ctx.move(to: CGPoint(x: cx - 3.8, y: cy + 3.1))
+            ctx.addLine(to: CGPoint(x: cx + 3.8, y: cy + 3.1))
+            ctx.strokePath()
+        }
+    }
+
+    private func drawPhrasesIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let bubble = CGRect(x: cx - 7, y: cy - 6, width: 14, height: 10)
+        let path = UIBezierPath(roundedRect: bubble, cornerRadius: 3)
+        color.setStroke()
+        path.lineWidth = 1.5
+        path.stroke()
+
+        configureStroke(ctx, color: color, width: 1.5)
+        ctx.move(to: CGPoint(x: cx - 3.8, y: cy - 2.2))
+        ctx.addLine(to: CGPoint(x: cx + 3.8, y: cy - 2.2))
+        ctx.move(to: CGPoint(x: cx - 3.8, y: cy + 0.8))
+        ctx.addLine(to: CGPoint(x: cx + 1.5, y: cy + 0.8))
+        ctx.move(to: CGPoint(x: cx - 2.5, y: cy + 4))
+        ctx.addLine(to: CGPoint(x: cx - 4.5, y: cy + 7))
+        ctx.addLine(to: CGPoint(x: cx + 0.5, y: cy + 4))
+        ctx.strokePath()
+    }
+
+    private func drawEditCursorIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        configureStroke(ctx, color: color, width: 1.55)
+        ctx.move(to: CGPoint(x: cx, y: cy - 6.5))
+        ctx.addLine(to: CGPoint(x: cx, y: cy + 6.5))
+        ctx.move(to: CGPoint(x: cx - 2.4, y: cy - 6.5))
+        ctx.addLine(to: CGPoint(x: cx + 2.4, y: cy - 6.5))
+        ctx.move(to: CGPoint(x: cx - 2.4, y: cy + 6.5))
+        ctx.addLine(to: CGPoint(x: cx + 2.4, y: cy + 6.5))
+        ctx.move(to: CGPoint(x: cx - 4.5, y: cy - 3))
+        ctx.addLine(to: CGPoint(x: cx - 7.5, y: cy))
+        ctx.addLine(to: CGPoint(x: cx - 4.5, y: cy + 3))
+        ctx.move(to: CGPoint(x: cx + 4.5, y: cy - 3))
+        ctx.addLine(to: CGPoint(x: cx + 7.5, y: cy))
+        ctx.addLine(to: CGPoint(x: cx + 4.5, y: cy + 3))
+        ctx.strokePath()
+    }
+
+    private func drawOneHandedToolbarIcon(ctx: CGContext, bounds: CGRect, mode: OneHandedMode, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let outer = UIBezierPath(roundedRect: CGRect(x: cx - 7, y: cy - 5.5, width: 14, height: 11), cornerRadius: 2)
+        color.setStroke()
+        outer.lineWidth = 1.5
+        outer.stroke()
+
+        let shaded = color.withAlphaComponent(90.0 / 255.0)
+        switch mode {
+        case .left:
+            UIBezierPath(roundedRect: CGRect(x: cx - 5.5, y: cy - 4, width: 7, height: 8), cornerRadius: 1.2).fill(with: shaded)
+        case .right:
+            UIBezierPath(roundedRect: CGRect(x: cx - 1.5, y: cy - 4, width: 7, height: 8), cornerRadius: 1.2).fill(with: shaded)
+        case .off:
+            configureStroke(ctx, color: color, width: 1.5)
+            ctx.move(to: CGPoint(x: cx - 2.2, y: cy - 5.5))
+            ctx.addLine(to: CGPoint(x: cx - 2.2, y: cy + 5.5))
+            ctx.strokePath()
+        }
+    }
+
+    private func drawOneHandedExpandIcon(ctx: CGContext, cx: CGFloat, cy: CGFloat, leftDock: Bool, color: UIColor) {
+        configureStroke(ctx, color: color, width: 1.8)
+        let dir: CGFloat = leftDock ? 1 : -1
+        ctx.move(to: CGPoint(x: cx - 2.5 * dir, y: cy - 5))
+        ctx.addLine(to: CGPoint(x: cx + 2.5 * dir, y: cy))
+        ctx.addLine(to: CGPoint(x: cx - 2.5 * dir, y: cy + 5))
+        ctx.strokePath()
+    }
+
+    private func drawMicrophone(ctx: CGContext, bounds: CGRect, scale: CGFloat = 1.0, color: UIColor) {
+        let x = bounds.midX
+        let y = bounds.midY
+        let capsule = CGRect(x: x - 3.2 * scale, y: y - 9 * scale, width: 6.4 * scale, height: 10 * scale)
+        let capPath = UIBezierPath(roundedRect: capsule, cornerRadius: 3.2 * scale)
+        color.setStroke()
+        capPath.lineWidth = 1.6
+        capPath.stroke()
+
+        let arcPath = UIBezierPath(
+            arcCenter: CGPoint(x: x, y: y + 1 * scale),
+            radius: 6 * scale,
+            startAngle: 0,
+            endAngle: .pi,
+            clockwise: true
         )
-        (string as NSString).draw(at: drawPt, withAttributes: [
-            .font: effectiveFont,
+        arcPath.lineWidth = 1.6
+        arcPath.lineCapStyle = .round
+        arcPath.stroke()
+
+        configureStroke(ctx, color: color, width: 1.6)
+        ctx.move(to: CGPoint(x: x, y: y + 7 * scale))
+        ctx.addLine(to: CGPoint(x: x, y: y + 10 * scale))
+        ctx.move(to: CGPoint(x: x - 3 * scale, y: y + 10 * scale))
+        ctx.addLine(to: CGPoint(x: x + 3 * scale, y: y + 10 * scale))
+        ctx.strokePath()
+    }
+
+    private func drawSettingsIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        configureStroke(ctx, color: color, width: 1.55)
+        let halfW: CGFloat = 7
+        let ys: [CGFloat] = [cy - 4.6, cy, cy + 4.6]
+        let knobXs: [CGFloat] = [cx - 2.2, cx + 2.6, cx - 0.8]
+        let r: CGFloat = 1.85
+        for i in 0..<3 {
+            let y = ys[i]
+            let kx = knobXs[i]
+            ctx.move(to: CGPoint(x: cx - halfW, y: y))
+            ctx.addLine(to: CGPoint(x: kx - r, y: y))
+            ctx.move(to: CGPoint(x: kx + r, y: y))
+            ctx.addLine(to: CGPoint(x: cx + halfW, y: y))
+            ctx.strokePath()
+            ctx.strokeEllipse(in: CGRect(x: kx - r, y: y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private func drawDismissKeyboardIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let kbRect = CGRect(x: cx - 7, y: cy - 6, width: 14, height: 7.2)
+        let path = UIBezierPath(roundedRect: kbRect, cornerRadius: 2)
+        color.setStroke()
+        path.lineWidth = 1.55
+        path.stroke()
+
+        configureStroke(ctx, color: color, width: 1.55)
+        ctx.move(to: CGPoint(x: cx - 3.2, y: cy - 1.2))
+        ctx.addLine(to: CGPoint(x: cx + 3.2, y: cy - 1.2))
+        ctx.move(to: CGPoint(x: cx - 3.2, y: cy + 4.4))
+        ctx.addLine(to: CGPoint(x: cx, y: cy + 7.2))
+        ctx.addLine(to: CGPoint(x: cx + 3.2, y: cy + 4.4))
+        ctx.strokePath()
+    }
+
+    private func drawGlobeIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let r: CGFloat = 7.2
+        configureStroke(ctx, color: color, width: 1.45)
+        ctx.strokeEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
+        ctx.strokeEllipse(in: CGRect(x: cx - 3.3, y: cy - r, width: 6.6, height: r * 2))
+        ctx.move(to: CGPoint(x: cx - r, y: cy))
+        ctx.addLine(to: CGPoint(x: cx + r, y: cy))
+        ctx.strokePath()
+    }
+
+    private func drawChevronIcon(ctx: CGContext, bounds: CGRect, up: Bool, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let dx: CGFloat = 4.6
+        let dy: CGFloat = 2.5
+        configureStroke(ctx, color: color, width: 1.7)
+        if up {
+            ctx.move(to: CGPoint(x: cx - dx, y: cy + dy))
+            ctx.addLine(to: CGPoint(x: cx, y: cy - dy))
+            ctx.addLine(to: CGPoint(x: cx + dx, y: cy + dy))
+        } else {
+            ctx.move(to: CGPoint(x: cx - dx, y: cy - dy))
+            ctx.addLine(to: CGPoint(x: cx, y: cy + dy))
+            ctx.addLine(to: CGPoint(x: cx + dx, y: cy - dy))
+        }
+        ctx.strokePath()
+    }
+
+    private func drawBackspaceIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let cx = bounds.midX
+        let cy = bounds.midY
+        let left = cx - 9.2
+        let tip = cx - 4.2
+        let right = cx + 8.8
+        let halfH: CGFloat = 6.0
+
+        let poly = UIBezierPath()
+        poly.move(to: CGPoint(x: left, y: cy))
+        poly.addLine(to: CGPoint(x: tip, y: cy - halfH))
+        poly.addLine(to: CGPoint(x: right, y: cy - halfH))
+        poly.addLine(to: CGPoint(x: right, y: cy + halfH))
+        poly.addLine(to: CGPoint(x: tip, y: cy + halfH))
+        poly.close()
+        color.setStroke()
+        poly.lineWidth = 1.6
+        poly.lineJoinStyle = .round
+        poly.stroke()
+
+        let xCenter = cx + 2.0
+        let xHalf: CGFloat = 2.5
+        configureStroke(ctx, color: color, width: 1.6)
+        ctx.move(to: CGPoint(x: xCenter - xHalf, y: cy - xHalf))
+        ctx.addLine(to: CGPoint(x: xCenter + xHalf, y: cy + xHalf))
+        ctx.move(to: CGPoint(x: xCenter + xHalf, y: cy - xHalf))
+        ctx.addLine(to: CGPoint(x: xCenter - xHalf, y: cy + xHalf))
+        ctx.strokePath()
+    }
+
+    // MARK: - Typography Helper (`KeyboardView.drawLabel` Parity)
+
+    private func drawLabel(
+        _ label: String,
+        in bounds: CGRect,
+        size: CGFloat,
+        color: UIColor,
+        centered: Bool = true,
+        bold: Bool = false,
+        shrink: Bool = false
+    ) {
+        guard !label.isEmpty, bounds.width > 2, bounds.height > 2 else { return }
+        let pad: CGFloat = centered ? 6 : 12
+        let availWidth = max(0, bounds.width - pad)
+        let weight: UIFont.Weight = bold ? .bold : .regular
+        var font = UIFont.systemFont(ofSize: size * theme.fontScale, weight: weight)
+        var measured = (label as NSString).size(withAttributes: [.font: font])
+
+        if shrink && measured.width > availWidth && measured.width > 0 {
+            let factor = max(0.58, availWidth / measured.width)
+            font = UIFont.systemFont(ofSize: size * theme.fontScale * factor, weight: weight)
+            measured = (label as NSString).size(withAttributes: [.font: font])
+        }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = shrink ? .byClipping : .byTruncatingTail
+        paragraph.alignment = centered ? .center : .left
+
+        let drawRect: CGRect
+        if centered {
+            let w = min(measured.width + 2, bounds.width)
+            drawRect = CGRect(
+                x: bounds.midX - w / 2.0,
+                y: bounds.midY - measured.height / 2.0,
+                width: w,
+                height: measured.height
+            )
+        } else {
+            drawRect = CGRect(
+                x: bounds.minX + 8,
+                y: bounds.midY - measured.height / 2.0,
+                width: max(0, bounds.width - 12),
+                height: measured.height
+            )
+        }
+        (label as NSString).draw(in: drawRect, withAttributes: [
+            .font: font,
             .foregroundColor: color,
+            .paragraphStyle: paragraph,
         ])
     }
 
-    // MARK: - Multi-Touch Rollover, Cursor Slide & Spacebar Push-to-Talk
+    private func isPopupLetter(_ key: LayoutKey) -> Bool {
+        guard !key.plain, key.control.isEmpty, key.label.count == 1, let ch = key.label.first else {
+            return false
+        }
+        return ch.isASCII && ch.isLetter
+    }
+
+    private func isHoldableVoiceKey(_ key: LayoutKey?) -> Bool {
+        guard let key else { return false }
+        return key.action == .voice && key.control != "voice_panel_back"
+    }
+
+    // MARK: - Multi-Touch Rollover, Swipe-Up Secondary, Cursor Slide & Spacebar Push-to-Talk
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            // Multi-touch rollover: settle previous active thumb press immediately
-            if let existing = activePress {
-                finishPress(existing, at: existing.lastPoint, event: event)
-            }
             let pt = touch.location(in: self)
-            guard let hit = hitTestKey(at: pt) else { continue }
+            let hit = hitTestKey(at: pt)
+
+            if let existing = activePress {
+                if isHoldableVoiceKey(existing.key) || existing.heldSpaceVoice {
+                    if hit == nil || (hit?.action == nil && (hit?.control.isEmpty ?? true)) {
+                        return
+                    }
+                    cancelTimers()
+                    onAction?(.voiceCancel)
+                    activePress = nil
+                } else {
+                    finishPress(existing, at: existing.lastPoint, event: event)
+                }
+            }
+
+            guard let hit else { continue }
             if hit.action == .nextInputMode, let event {
                 onNextInputModeTouch?(self, event)
                 return
             }
 
-            triggerHaptic()
+            if hit.action != nil || !hit.control.isEmpty {
+                triggerHaptic()
+            }
             let press = ActivePress(touch: touch, key: hit, point: pt)
             activePress = press
             setNeedsDisplay()
 
             if hit.gesture == .backspace {
                 scheduleBackspaceRepeat()
-            } else if hit.action == .voice && !uiState.privateInput && !uiState.voiceRecording {
+            } else if isHoldableVoiceKey(hit) && !uiState.privateInput {
                 onAction?(.voiceDown)
                 scheduleVoiceHold(for: press)
             } else if hit.gesture == .cursorAndSpaceVoice && !uiState.privateInput && !uiState.composition.active && uiState.voiceStatus.isEmpty {
                 scheduleSpacebarPushToTalk(for: press)
             } else if case .select(_, let cand) = hit.action {
                 scheduleCandidateLongPress(candidate: cand, for: press)
+            } else if hit.gesture == .tap && hit.secondaryAction != nil {
+                scheduleSecondaryHold(for: press)
             }
         }
     }
@@ -413,12 +1191,11 @@ public final class KeyboardCanvasView: UIView {
         let pt = press.touch.location(in: self)
         let dx = pt.x - press.startPoint.x
         let dy = pt.y - press.startPoint.y
-        let stepDx = pt.x - press.lastPoint.x
-        let stepDy = pt.y - press.lastPoint.y
-        press.lastPoint = pt
 
-        if press.heldVoice || press.heldSpaceVoice {
-            if dx < -42 || dy < -48 {
+        if isHoldableVoiceKey(press.key) || press.heldSpaceVoice {
+            let swipeLeft = dx < -24 && abs(dx) > abs(dy)
+            let swipeUp = press.heldSpaceVoice && dy < -32 && abs(dy) > abs(dx)
+            if !press.consumed && (swipeLeft || swipeUp) {
                 press.consumed = true
                 cancelTimers()
                 onAction?(.voiceCancel)
@@ -428,50 +1205,82 @@ public final class KeyboardCanvasView: UIView {
             return
         }
 
+        if press.key.gesture == .tap {
+            if press.key.secondaryAction != nil && !press.consumed {
+                let swipeUp = dy < -20 && abs(dy) > abs(dx) * 1.15
+                if press.swipedUpSecondary != swipeUp {
+                    press.swipedUpSecondary = swipeUp
+                    if swipeUp {
+                        secondaryHoldWorkItem?.cancel()
+                        triggerHaptic()
+                    }
+                    setNeedsDisplay()
+                }
+                if swipeUp {
+                    press.leftBounds = false
+                    return
+                }
+            }
+            let margin = max(14, press.key.bounds.height * 0.45)
+            let forgiving = press.key.bounds.insetBy(dx: -margin, dy: -margin)
+            let inside = forgiving.contains(pt)
+            if press.leftBounds != !inside {
+                press.leftBounds = !inside
+                if press.leftBounds { secondaryHoldWorkItem?.cancel() }
+                setNeedsDisplay()
+            }
+            return
+        }
+
+        let stepDx = pt.x - press.lastPoint.x
+        let stepDy = pt.y - press.lastPoint.y
+
         switch press.key.gesture {
         case .sideScroll:
-            if abs(dy) > 8 {
+            if abs(dy) > 8 || press.dragged {
                 press.dragged = true
+                press.lastPoint = pt
                 sideOffset = min(max(sideOffset - stepDy, 0), layoutEngine.sideLimit)
                 rebuildKeys()
                 setNeedsDisplay()
             }
         case .stripScroll:
-            if abs(dx) > 8 {
+            if abs(dx) > 8 || press.dragged {
                 press.dragged = true
+                press.lastPoint = pt
                 cancelTimers()
                 stripOffset = min(max(stripOffset - stepDx, 0), layoutEngine.stripLimit)
                 rebuildKeys()
                 setNeedsDisplay()
             }
         case .gridScroll:
-            if abs(dy) > 8 {
+            if abs(dy) > 8 || press.dragged {
                 press.dragged = true
+                press.lastPoint = pt
                 cancelTimers()
                 gridOffset = min(max(gridOffset - stepDy, 0), layoutEngine.gridLimit)
                 rebuildKeys()
                 setNeedsDisplay()
             }
         case .cursorAndSpaceVoice:
-            if abs(dx) > 14 {
+            if abs(dx) > 10 || press.dragged {
                 press.dragged = true
                 cancelTimers()
-                let steps = Int(stepDx / 14.0)
+                let steps = Int((pt.x - press.lastPoint.x) / 13.0)
                 if steps != 0 {
+                    press.lastPoint.x += CGFloat(steps) * 13.0
                     onAction?(.cursor(steps))
                 }
             }
         case .backspace:
-            // Swipe left on Backspace clears entire active composition!
-            if dx < -32 && !press.consumed {
+            if dx < -28 && abs(dx) > abs(dy) && !press.consumed {
                 press.consumed = true
                 cancelTimers()
+                triggerHaptic(heavy: true)
                 onAction?(.clear)
             }
         case .tap:
-            if dy < -26, press.key.secondaryAction != nil {
-                press.swipedUpSecondary = true
-            }
+            break
         }
     }
 
@@ -483,7 +1292,7 @@ public final class KeyboardCanvasView: UIView {
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         cancelTimers()
-        if let press = activePress, (press.heldVoice || press.heldSpaceVoice) {
+        if let press = activePress, (isHoldableVoiceKey(press.key) || press.heldSpaceVoice), !press.consumed {
             onAction?(.voiceCancel)
         }
         activePress = nil
@@ -495,12 +1304,23 @@ public final class KeyboardCanvasView: UIView {
         activePress = nil
         defer { setNeedsDisplay() }
 
-        if press.heldVoice || press.heldSpaceVoice {
+        if press.heldSpaceVoice {
             if !press.consumed {
                 onAction?(.voiceRelease)
             }
             return
         }
+        if isHoldableVoiceKey(press.key) {
+            if !press.consumed {
+                if press.heldVoice {
+                    onAction?(.voiceRelease)
+                } else if !press.leftBounds {
+                    onAction?(.voice)
+                }
+            }
+            return
+        }
+
         guard !press.dragged, !press.consumed else { return }
 
         let key = press.key
@@ -508,6 +1328,7 @@ public final class KeyboardCanvasView: UIView {
             onAction?(sec)
             return
         }
+        guard !press.leftBounds else { return }
 
         if key.control == "expand" {
             expanded.toggle()
@@ -531,6 +1352,9 @@ public final class KeyboardCanvasView: UIView {
             symbolTab = idx
             rebuildKeys()
             return
+        }
+        if key.gesture == .backspace {
+            return // First backspace already dispatched in touchesBegan
         }
 
         if let action = key.action {
@@ -600,6 +1424,20 @@ public final class KeyboardCanvasView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450), execute: item)
     }
 
+    private func scheduleSecondaryHold(for press: ActivePress) {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.activePress === press, !press.dragged, !press.consumed, !press.leftBounds else { return }
+            guard let sec = press.key.secondaryAction else { return }
+            press.consumed = true
+            self.triggerHaptic(heavy: true)
+            self.onAction?(sec)
+            self.activePress = nil
+            self.setNeedsDisplay()
+        }
+        secondaryHoldWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(320), execute: item)
+    }
+
     private func cancelTimers() {
         backspaceTimer?.invalidate()
         backspaceTimer = nil
@@ -609,6 +1447,8 @@ public final class KeyboardCanvasView: UIView {
         spaceVoiceWorkItem = nil
         candidateLongPressItem?.cancel()
         candidateLongPressItem = nil
+        secondaryHoldWorkItem?.cancel()
+        secondaryHoldWorkItem = nil
     }
 
     private func triggerHaptic(heavy: Bool = false) {

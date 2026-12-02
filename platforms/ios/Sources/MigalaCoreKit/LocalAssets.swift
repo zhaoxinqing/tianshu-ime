@@ -357,7 +357,8 @@ public final class VoiceModelStore: @unchecked Sendable {
         if names == common.union(["encoder.int8.onnx", "decoder.int8.onnx"]) {
             return "Whisper"
         }
-        throw LocalAssetError.ioFailure("语音模型包文件不完整（需包含 tokens.txt、silero_vad.onnx 与 SenseVoice/Whisper int8 ONNX）")
+        let foundList = names.sorted().joined(separator: ", ")
+        throw LocalAssetError.ioFailure("语音模型 ZIP 文件不完整（已发现：[\(foundList)]；SenseVoice 需包含 model.int8.onnx、tokens.txt、silero_vad.onnx）")
     }
 
     private func availableUnlocked() -> [Model] {

@@ -65,10 +65,10 @@ public struct LayoutKey: Equatable, Sendable {
     }
 }
 
-/// Cross-platform pure CoreGraphics layout engine matching v1.2.1 `IosMinimal` geometry:
+/// Cross-platform pure CoreGraphics layout engine matching v1.2.2 `IosMinimal` geometry:
 /// - T9 Chinese (`t9_cn` — Shuangpin & Quanpin), 26-key Chinese (`qwerty_cn`), 26-key English (`qwerty_en`),
 ///   9-key Number (`num_pad`), 4-tab Symbols (`symbol_basic`), Edit Pad (`edit_pad`), Quick Phrases (`quick_phrases`),
-///   One-Handed 82% frame transformer, iOS `needsInputModeSwitchKey` (`🌐`), and Immersive Voice Panel!
+///   One-Handed 82% frame transformer, iOS `needsInputModeSwitchKey` (`🌐`), and Minimal Voice Panel!
 public final class KeyboardLayoutEngine {
     public static let defaultHeaderPt: CGFloat = 50
     public static let defaultBodyPt: CGFloat = 216
@@ -166,7 +166,6 @@ public final class KeyboardLayoutEngine {
         let offsetX = (useOneHanded && oneHanded == .right) ? (width - activeWidth) : 0
 
         if !state.voiceStatus.isEmpty {
-            buildToolbar(width: activeWidth, state: state)
             buildVoicePanel(width: activeWidth, height: height, state: state)
         } else {
             switch panel {
@@ -237,21 +236,21 @@ public final class KeyboardLayoutEngine {
         return keys
     }
 
-    // MARK: - Immersive Voice Panel (`天枢离线语音 · 免跳转`)
+    // MARK: - Minimal Floating Voice Panel (`v1.2.2`)
 
     private func buildVoicePanel(width: CGFloat, height: CGFloat, state: KeyboardUiState) {
-        let btnTop = max(height - 58 * pt, headerHeight + 24 * pt)
-        let btnBottom = max(height - 8 * pt, btnTop + 36 * pt)
-        let btnH = btnBottom - btnTop
+        let btnH = min(66 * pt, height * 0.34)
+        let btnBottom = max(height - 14 * pt, btnH)
+        let btnTop = max(btnBottom - btnH, 8 * pt)
         let pad = 10 * pt
-        let cancelRight = width * 0.28
+        let cancelRight = width * 0.285
         let primaryLeft = width * 0.30
         let primaryRight = width * 0.70
-        let backLeft = width * 0.72
+        let backLeft = width * 0.715
 
         keys.append(LayoutKey(
             label: "取消",
-            bounds: CGRect(x: pad, y: btnTop, width: cancelRight - pad, height: btnH),
+            bounds: CGRect(x: pad, y: btnTop, width: cancelRight - pad, height: btnBottom - btnTop),
             action: .voiceCancel,
             control: "voice_panel_cancel"
         ))
@@ -260,16 +259,15 @@ public final class KeyboardLayoutEngine {
             if state.voiceNeedsBootstrap {
                 keys.append(LayoutKey(
                     label: "一键激活",
-                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnH),
+                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnBottom - btnTop),
                     action: .voiceBootstrap,
                     control: "voice_panel_bootstrap",
                     accent: true
                 ))
             } else {
-                let primaryLabel = state.voiceRecording ? "说完了" : "🎤"
                 keys.append(LayoutKey(
-                    label: primaryLabel,
-                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnH),
+                    label: "🎤",
+                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnBottom - btnTop),
                     action: .voice,
                     control: "voice_panel_primary",
                     accent: true
@@ -279,7 +277,7 @@ public final class KeyboardLayoutEngine {
 
         keys.append(LayoutKey(
             label: "返回键盘",
-            bounds: CGRect(x: backLeft, y: btnTop, width: width - pad - backLeft, height: btnH),
+            bounds: CGRect(x: backLeft, y: btnTop, width: width - pad - backLeft, height: btnBottom - btnTop),
             action: state.voiceRecording ? .voice : .voiceCancel,
             control: "voice_panel_back"
         ))
@@ -425,6 +423,7 @@ public final class KeyboardLayoutEngine {
         stripOffset: CGFloat,
         gridOffset: CGFloat,
         preeditSlotWidths: [CGFloat],
+        showPreedit: Bool = false,
         gridLeft: CGFloat,
         candidateWidth: (String) -> CGFloat
     ) -> Bool {
@@ -433,19 +432,8 @@ public final class KeyboardLayoutEngine {
                 buildToolbar(width: width, state: state)
                 return false
             }
-            var stripLeft = 4 * pt
-            if state.allowChinese {
-                let iconW = 36 * pt
-                keys.append(LayoutKey(
-                    label: "\(state.settings.chineseMode.shortLabel) ▾",
-                    bounds: CGRect(x: 4 * pt, y: 3 * pt, width: iconW, height: headerHeight - 6 * pt),
-                    action: .togglePinyin,
-                    control: "mode_icon",
-                    accent: true,
-                    plain: true
-                ))
-                stripLeft = 6 * pt + iconW
-            }
+            // Clean full-width prediction strip (no left mode-switch icon clutter during predictions)
+            let stripLeft = 4 * pt
             let clearW = 36 * pt
             let stripRight = max(stripLeft, width - clearW - 2 * pt)
             let stripRect = CGRect(x: stripLeft, y: 0, width: stripRight - stripLeft, height: headerHeight)
@@ -486,8 +474,9 @@ public final class KeyboardLayoutEngine {
             return false
         }
 
-        // Per-syllable focus pills (`[zhong ▾] [guo]`)
-        if state.composition.active && !preeditSlotWidths.isEmpty {
+        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo]`) on 26-key FullPinyin only;
+        // 9-key T9 exposes pinyin directly in the left vertical column, giving candidates the full 50pt header height!
+        if showPreedit && state.composition.active && !preeditSlotWidths.isEmpty {
             var px = 8 * pt
             let gap = 4 * pt
             let maxRight = width - 58 * pt
@@ -507,7 +496,7 @@ public final class KeyboardLayoutEngine {
         }
 
         let candidates = state.composition.candidates
-        let candidateTop = state.composition.active ? preeditHeight : 0
+        let candidateTop = (showPreedit && state.composition.active) ? preeditHeight : 0
         let candidateH = headerHeight - candidateTop
         if !candidates.isEmpty {
             let edge = max(0, width - 42 * pt)
@@ -673,7 +662,7 @@ public final class KeyboardLayoutEngine {
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, gridLeft: x[1], candidateWidth: candidateWidth
+            preeditSlotWidths: preeditSlotWidths, showPreedit: false, gridLeft: x[1], candidateWidth: candidateWidth
         ) {
             return
         }
@@ -791,7 +780,7 @@ public final class KeyboardLayoutEngine {
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, gridLeft: 0, candidateWidth: candidateWidth
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: 0, candidateWidth: candidateWidth
         ) {
             return
         }
@@ -1032,6 +1021,7 @@ public final class KeyboardLayoutEngine {
                     bounds: CGRect(x: 6 * pt, y: y + 2 * pt, width: width - 12 * pt, height: itemH - 4 * pt),
                     action: .text(phrase),
                     gesture: .gridScroll,
+                    control: "phrase_item",
                     clip: viewport
                 ))
             }

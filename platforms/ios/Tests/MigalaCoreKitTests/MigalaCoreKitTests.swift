@@ -244,15 +244,38 @@ final class MigalaCoreKitTests: XCTestCase {
             width: 390,
             height: 266,
             state: renderedState,
+            preeditSlotWidths: [44, 44],
             candidateWidth: { CGFloat($0.count * 18 + 24) }
         )
-        // Dynamic Chinese return key becomes `确定` while composing!
+        // Dynamic Chinese return key becomes `确定` while composing, and 9-key T9 candidates get full 50pt height!
         XCTAssertEqual(t9Keys.first(where: { $0.control == "return_key" })?.label, "确定")
+        XCTAssertFalse(t9Keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }))
+        let firstT9Cand = t9Keys.first(where: { if case .select = $0.action { return true }; return false })
+        XCTAssertEqual(firstT9Cand?.bounds.minY, 0)
+        XCTAssertEqual(firstT9Cand?.bounds.height, 50)
 
         checkCommit = true
         coord.accept(.text(" ")) // Spacebar commits top candidate `中国`
         wait(for: [renderExpectation], timeout: 2.0)
         XCTAssertEqual(editor.before, "中国")
+
+        let predKeys = engine.build(
+            panel: renderedPanel,
+            width: 390,
+            height: 266,
+            state: renderedState,
+            candidateWidth: { CGFloat($0.count * 18 + 24) }
+        )
+        XCTAssertFalse(predKeys.contains(where: { $0.control == "mode_icon" }))
+        let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
+        XCTAssertEqual(firstPred?.bounds.minX, 4)
+
+        var voiceState = renderedState
+        voiceState.voiceStatus = "正在录音…"
+        voiceState.voiceRecording = true
+        let voiceKeys = engine.build(panel: renderedPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
+        XCTAssertFalse(voiceKeys.contains(where: { $0.control == "tool_settings" }))
+        XCTAssertEqual(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height, 66)
 
         // Secure password editor disables Chinese, clipboard, and voice!
         let passwordEditor = MockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))

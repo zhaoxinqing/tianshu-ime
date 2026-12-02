@@ -240,12 +240,51 @@ func runAllChecks() throws {
     verify(!preeditSegs.isEmpty, "Preedit segments built")
 
     let layout = KeyboardLayoutEngine()
-    let keys = layout.build(panel: latestPanel, width: 390, height: 266, state: latestState, candidateWidth: { CGFloat($0.count * 18 + 24) })
+    let keys = layout.build(
+        panel: latestPanel,
+        width: 390,
+        height: 266,
+        state: latestState,
+        preeditSlotWidths: [44, 44],
+        candidateWidth: { CGFloat($0.count * 18 + 24) }
+    )
     verify(keys.first(where: { $0.control == "return_key" })?.label == "确定", "Return key switches to 确定 during composition")
+    verify(!keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }), "9-key T9 omits top preedit capsules")
+    let topT9Cand = keys.first(where: { if case .select = $0.action { return true }; return false })
+    verify(topT9Cand?.bounds.minY == 0 && topT9Cand?.bounds.height == 50, "9-key T9 candidate occupies full 50pt header height")
+
+    let fullPinyinKeys = layout.build(
+        panel: MigalaPanels.fullPinyin,
+        width: 390,
+        height: 266,
+        state: latestState,
+        preeditSlotWidths: [44, 44],
+        candidateWidth: { CGFloat($0.count * 18 + 24) }
+    )
+    verify(fullPinyinKeys.contains(where: { $0.control == "preedit_slot_0" }), "26-key FullPinyin retains clickable preedit capsules")
 
     coord.accept(.text(" ")) // Spacebar commits top candidate
     Thread.sleep(forTimeInterval: 0.08)
     verify(editor.before == "中国", "Spacebar committed 中国")
+    verify(!latestState.predictions.isEmpty, "Post-commit predictions populated")
+
+    let predKeys = layout.build(
+        panel: latestPanel,
+        width: 390,
+        height: 266,
+        state: latestState,
+        candidateWidth: { CGFloat($0.count * 18 + 24) }
+    )
+    verify(!predKeys.contains(where: { $0.control == "mode_icon" || $0.control == "globe_switch" }), "Prediction bar omits mode/globe switch icons (Option A)")
+    let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
+    verify(firstPred?.bounds.minX == 4 && firstPred?.bounds.height == 50, "Predictions start cleanly at left edge (4pt) with full 50pt height")
+
+    var voiceState = latestState
+    voiceState.voiceStatus = "正在录音…"
+    voiceState.voiceRecording = true
+    let voiceKeys = layout.build(panel: latestPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
+    verify(!voiceKeys.contains(where: { $0.control == "tool_settings" || $0.control == "mode_icon" }), "v1.2.2 voice mode hides top toolbar")
+    verify(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height == 66, "v1.2.2 voice primary button enlarged to 66pt")
 
     // Password field blocks Chinese, clipboard, and voice
     let pwEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))

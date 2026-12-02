@@ -214,11 +214,13 @@ public enum SafeZipExtractor {
 
             let outChunkSize = 64 * 1024
             var outBuffer = [UInt8](repeating: 0, count: outChunkSize)
-            let compressedSlice = data.subdata(in: range)
 
-            try compressedSlice.withUnsafeBytes { rawIn in
-                var inPtr = UnsafeMutablePointer<Bytef>(mutating: rawIn.bindMemory(to: Bytef.self).baseAddress)
-                var remainingIn = compressedSlice.count
+            try data.withUnsafeBytes { rawArchive in
+                guard let archiveBase = rawArchive.bindMemory(to: Bytef.self).baseAddress else {
+                    throw SafeZipError.invalidArchive("Unreadable archive buffer")
+                }
+                var inPtr = UnsafeMutablePointer<Bytef>(mutating: archiveBase.advanced(by: range.lowerBound))
+                var remainingIn = range.count
 
                 while true {
                     let feed = min(remainingIn, 64 * 1024)
@@ -248,7 +250,7 @@ public enum SafeZipExtractor {
                     } while stream.avail_out == 0
 
                     let consumed = feed - Int(stream.avail_in)
-                    inPtr = inPtr?.advanced(by: consumed)
+                    inPtr = inPtr.advanced(by: consumed)
                     remainingIn -= consumed
                     if remainingIn == 0 && stream.avail_in == 0 {
                         break

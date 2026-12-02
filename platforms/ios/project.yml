@@ -27,8 +27,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime
         PRODUCT_NAME: MigalaHostApp
-        MARKETING_VERSION: 1.2.1
-        CURRENT_PROJECT_VERSION: 121
+        MARKETING_VERSION: 1.2.2
+        CURRENT_PROJECT_VERSION: 122
         SWIFT_VERSION: "5.10"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3 -lc++"
     dependencies:
@@ -64,8 +64,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.keyboard
         PRODUCT_NAME: MigalaKeyboardExtension
-        MARKETING_VERSION: 1.2.1
-        CURRENT_PROJECT_VERSION: 121
+        MARKETING_VERSION: 1.2.2
+        CURRENT_PROJECT_VERSION: 122
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
@@ -94,8 +94,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.voicewidget
         PRODUCT_NAME: MigalaVoiceWidgetExtension
-        MARKETING_VERSION: 1.2.1
-        CURRENT_PROJECT_VERSION: 121
+        MARKETING_VERSION: 1.2.2
+        CURRENT_PROJECT_VERSION: 122
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"

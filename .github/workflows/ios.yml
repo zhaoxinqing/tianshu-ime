@@ -157,15 +157,15 @@ jobs:
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR/Payload"
           cp -R "$APP_DIR" "$OUT_DIR/Payload/"
-          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.1-onnx-unsigned.ipa Payload)
+          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.2-onnx-unsigned.ipa Payload)
           (cd platforms/ios && zip -qry build/ipa-out/MigalaFFI.xcframework.zip MigalaFFI.xcframework)
           ls -lh "$OUT_DIR"
 
       - name: Upload unsigned iOS IPA (with sherpa-onnx + ONNX Runtime)
         uses: actions/upload-artifact@v4
         with:
-          name: TianshuIME-iOS-v1.2.1-onnx-unsigned-ipa
-          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.1-onnx-unsigned.ipa
+          name: TianshuIME-iOS-v1.2.2-onnx-unsigned-ipa
+          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.2-onnx-unsigned.ipa
           if-no-files-found: error
 
       - name: Upload prebuilt MigalaFFI.xcframework
