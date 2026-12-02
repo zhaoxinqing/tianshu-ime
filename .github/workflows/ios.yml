@@ -25,8 +25,8 @@ on:
 
 jobs:
   build-ios:
-    name: Build Unsigned iOS IPA with ONNX (macOS Apple Silicon)
-    runs-on: macos-15
+    name: Build Unsigned iOS IPA with ONNX (Xcode 16.4)
+    runs-on: macos-15-intel
     timeout-minutes: 40
 
     steps:
@@ -36,7 +36,7 @@ jobs:
       - name: Install Rust toolchain & iOS targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
       - name: Cache Cargo registry & build artifacts
         uses: Swatinem/rust-cache@v2
