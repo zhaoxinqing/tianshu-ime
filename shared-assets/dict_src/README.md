@@ -17,6 +17,7 @@ To regenerate TSVs, pass the four original data files to `scripts/prepare_starte
 
 | Source | Revision | File |
 | --- | --- | --- |
+| [gaboolic/rime-frost](https://github.com/gaboolic/rime-frost) | `2475577b85148c012a50305d2bd040179dccb283` | `cn_dicts/*.dict.yaml` (GPL-3.0) |
 | [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data) | `056e333e26926c3f532519264ec32a6c71aafed2` | `pinyin.txt` |
 | [mozillazg/phrase-pinyin-data](https://github.com/mozillazg/phrase-pinyin-data) | `99b9fa87503f6598c94dd7c083c170b71675410b` | `large_pinyin.txt` |
 | [fxsjy/jieba](https://github.com/fxsjy/jieba) | `67fa2e36e72f69d9134b8a1037b83fbb070b9775` | `jieba/dict.txt` |

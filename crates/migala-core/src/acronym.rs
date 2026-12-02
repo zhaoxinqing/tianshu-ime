@@ -131,14 +131,14 @@ impl LexiconAux {
                         *existing = (entry.id, entry.frequency);
                     }
                 }
-                None if log_p >= -13.8 => {
+                None if log_p >= -14.6 => {
                     word_hash_to_id.insert(h, (entry.id, entry.frequency));
                 }
                 None => {}
             }
 
             let syl_count = entry.syllables().len();
-            if !(2..=12).contains(&syl_count) || log_p < -13.8 {
+            if !(2..=12).contains(&syl_count) || log_p < -14.6 {
                 continue;
             }
 
