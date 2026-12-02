@@ -42,7 +42,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run Rust workspace & C-ABI parity tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --release --locked
 
       - name: Apply custom Bundle ID if requested
         if: ${{ inputs.bundle_id != '' }}
