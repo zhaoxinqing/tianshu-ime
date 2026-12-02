@@ -1,0 +1,692 @@
+import Foundation
+import MigalaCoreKit
+import MigalaJumpFreeVoice
+
+#if canImport(SwiftUI) && os(iOS)
+import AVFoundation
+import Speech
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+public struct ExportDocumentFile: FileDocument {
+    public static var readableContentTypes: [UTType] { [.data, .json, .plainText] }
+    public let data: Data
+
+    public init(data: Data) {
+        self.data = data
+    }
+
+    public init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    public func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+@MainActor
+public final class HostSettingsViewModel: ObservableObject {
+    public enum ImportKind: Identifiable {
+        case voiceModelZip
+        case rerankerModelZip
+        case customSchemeJson
+        case userDictTsv
+
+        public var id: String {
+            switch self {
+            case .voiceModelZip: return "voice_zip"
+            case .rerankerModelZip: return "reranker_zip"
+            case .customSchemeJson: return "scheme_json"
+            case .userDictTsv: return "dict_tsv"
+            }
+        }
+
+        public var allowedTypes: [UTType] {
+            switch self {
+            case .voiceModelZip, .rerankerModelZip: return [.zip, .archive, .data]
+            case .customSchemeJson: return [.json, .plainText, .data]
+            case .userDictTsv: return [.tabSeparatedText, .plainText, .data]
+            }
+        }
+    }
+
+    @Published public var settings: KeyboardSettings
+    @Published public var isKeyboardEnabled: Bool = false
+    @Published public var daemonState: VoiceDaemonState = VoiceDaemonState()
+    @Published public var installedVoiceModels: [VoiceModelStore.Model] = []
+    @Published public var activeVoiceModelId: String?
+    @Published public var activeReranker: TextRerankerModelStore.Model?
+    @Published public var rerankerDiagnosticText: String?
+    @Published public var currentSchemeName: String = "天枢双拼（默认）"
+    @Published public var bannerMessage: String?
+    @Published public var isBusy: Bool = false
+
+    @Published public var activeImporter: ImportKind?
+    @Published public var exportDocument: ExportDocumentFile?
+    @Published public var exportFilename: String = "export.dat"
+    @Published public var isExporting: Bool = false
+
+    public let container: AppGroupContainer
+    public let preferences: ImePreferences
+    public let assetStore: LocalAssetStore
+    public let voiceStore: VoiceModelStore
+    public let rerankerStore: TextRerankerModelStore
+    public let ipc: VoiceIpcBus
+
+    private var stateToken: UUID?
+
+    public init() {
+        let c = AppGroupContainer()
+        let p = ImePreferences()
+        self.container = c
+        self.preferences = p
+        self.settings = p.settings()
+        self.assetStore = LocalAssetStore(container: c) {
+            if let url = Bundle.main.url(forResource: "migala3", withExtension: "json"),
+               let str = try? String(contentsOf: url, encoding: .utf8) {
+                return str
+            }
+            return #"{"schemeId":"migala3","displayName":"天枢双拼","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
+        }
+        self.voiceStore = VoiceModelStore(root: c.voiceModelsRoot)
+        self.rerankerStore = TextRerankerModelStore(root: c.textRerankerModelsRoot)
+        self.ipc = VoiceIpcBus(container: c)
+
+        let bundledDict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
+        let bundledScheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
+        _ = try? c.ensureStaticAssetsInstalled(bundledDictURL: bundledDict, bundledSchemeURL: bundledScheme)
+
+        ensureDaemonInitialized()
+        voiceStore.recover()
+        refreshAll()
+
+        self.stateToken = DarwinNotifier.shared.observe(DarwinNotifier.voiceStateChanged) { [weak self] in
+            Task { @MainActor in
+                self?.daemonState = self?.ipc.readState() ?? VoiceDaemonState()
+            }
+        }
+    }
+
+    deinit {
+        if let t = stateToken {
+            DarwinNotifier.shared.removeObserver(name: DarwinNotifier.voiceStateChanged, token: t)
+        }
+    }
+
+    public func ensureDaemonInitialized() {
+        guard JumpFreeVoiceDaemon.shared == nil else { return }
+        #if canImport(ActivityKit)
+        let liveMgr: VoiceLiveActivityManaging? = SystemVoiceLiveActivityManager.shared
+        #else
+        let liveMgr: VoiceLiveActivityManaging? = nil
+        #endif
+        JumpFreeVoiceDaemon.shared = JumpFreeVoiceDaemon(
+            container: container,
+            preferences: preferences,
+            voiceStore: voiceStore,
+            ipc: ipc,
+            liveActivity: liveMgr
+        )
+    }
+
+    public func refreshAll() {
+        settings = preferences.settings()
+        daemonState = ipc.readState()
+        installedVoiceModels = voiceStore.available()
+        activeVoiceModelId = voiceStore.active()?.id
+        activeReranker = rerankerStore.active()
+        if let scheme = try? assetStore.currentScheme() {
+            currentSchemeName = scheme.usingFallback ? "\(scheme.name) · 自定义文件已损坏回退" : scheme.name
+        }
+        let bundlePrefix = Bundle.main.bundleIdentifier ?? "org.zacard.migalaime"
+        isKeyboardEnabled = UITextInputMode.activeInputModes.contains { mode in
+            guard let id = mode.value(forKey: "identifier") as? String else { return false }
+            return id.contains(bundlePrefix)
+        }
+    }
+
+    public func saveSettings() {
+        preferences.save(settings)
+    }
+
+    public func toggleVoiceStandby() {
+        if ipc.isDaemonWarm() {
+            JumpFreeVoiceDaemon.shared?.stopAll()
+            bannerMessage = "已关闭后台免跳转语音守护并释放麦克风"
+            refreshAll()
+            return
+        }
+        requestVoicePermissionsAndStartStandby()
+    }
+
+    public func requestVoicePermissionsAndStartStandby() {
+        ensureDaemonInitialized()
+        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
+            guard let self else { return }
+            guard micGranted else {
+                Task { @MainActor in
+                    self.bannerMessage = "未授予麦克风权限，请在系统设置中开启麦克风权限"
+                }
+                return
+            }
+            if self.settings.voiceEnginePreference != .sherpaOnly {
+                SFSpeechRecognizer.requestAuthorization { _ in
+                    self.startDaemonStandbyNow()
+                }
+            } else {
+                self.startDaemonStandbyNow()
+            }
+        }
+    }
+
+    private func startDaemonStandbyNow() {
+        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.bannerMessage = "免跳转语音守护已就绪！切回微信/备忘录等任意应用，点麦克风或长按空格即可直接说话上屏"
+                case .failure(let err):
+                    self.bannerMessage = "启动免跳转守护失败：\(err.localizedDescription)"
+                }
+                self.refreshAll()
+            }
+        }
+    }
+
+    public func handleIncomingURL(_ url: URL) {
+        guard url.scheme == "migalaime" else { return }
+        if url.host == "voice-daemon" {
+            requestVoicePermissionsAndStartStandby()
+        } else {
+            refreshAll()
+        }
+    }
+
+    public func handleImportedFile(kind: ImportKind, result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        isBusy = true
+        bannerMessage = nil
+        let vStore = self.voiceStore
+        let rStore = self.rerankerStore
+        let aStore = self.assetStore
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcomeMessage: String
+            do {
+                switch kind {
+                case .voiceModelZip:
+                    let model = try vStore.importArchive(at: url) { stagingDir in
+                        if SherpaOnnxCRuntime.isAvailable {
+                            let engine = SherpaOnnxAsrEngine()
+                            try engine.load(modelDirectory: stagingDir)
+                            try engine.selfTest()
+                            engine.close()
+                        }
+                    }
+                    outcomeMessage = "已成功导入并激活 \(model.family) 离线语音模型"
+                case .rerankerModelZip:
+                    let model = try rStore.importArchive(at: url)
+                    outcomeMessage = "已导入并校验文字重排模型：\(model.name)"
+                case .customSchemeJson:
+                    let scheme = try aStore.installScheme(from: url)
+                    outcomeMessage = "已应用自定义键位：\(scheme.name)"
+                case .userDictTsv:
+                    try aStore.restoreUserDictionary(from: url)
+                    outcomeMessage = "个人词库已校验并无损合并完成"
+                }
+            } catch {
+                outcomeMessage = "操作失败：\(error.localizedDescription)"
+            }
+            Task { @MainActor in
+                self?.isBusy = false
+                self?.bannerMessage = outcomeMessage
+                self?.refreshAll()
+            }
+        }
+    }
+
+    public func runRerankerDiagnostic() {
+        guard let model = activeReranker else { return }
+        isBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let diag = NeuralRerankerSession.runDiagnostic(model: model)
+            Task { @MainActor in
+                self?.isBusy = false
+                if let diag {
+                    let status = diag.passed ? "通过" : "异常"
+                    self?.rerankerDiagnosticText = String(
+                        format: "语义自检%@ · 耗时 %.2f ms ·「今天去医院→%@」(Δ%.2f) ·「参加下午的→%@」(Δ%.2f)",
+                        status, diag.latencyMs, diag.hospitalWinner, diag.hospitalMargin, diag.meetingWinner, diag.meetingMargin
+                    )
+                } else {
+                    self?.rerankerDiagnosticText = "模型诊断执行失败"
+                }
+            }
+        }
+    }
+
+    public func prepareSchemeExport() {
+        guard let scheme = try? assetStore.currentScheme(),
+              let data = scheme.json.data(using: .utf8) else {
+            bannerMessage = "导出键位失败"
+            return
+        }
+        exportDocument = ExportDocumentFile(data: data)
+        exportFilename = "migala3.json"
+        isExporting = true
+    }
+
+    public func prepareUserDictExport() {
+        do {
+            let bytes = try assetStore.backupUserDictionary()
+            exportDocument = ExportDocumentFile(data: bytes)
+            exportFilename = "backup.migala-userdict.tsv"
+            isExporting = true
+        } catch {
+            bannerMessage = "词库备份失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+public struct MigalaHostRootView: View {
+    @StateObject private var vm = HostSettingsViewModel()
+    @State private var sandboxNormal = ""
+    @State private var sandboxNumber = ""
+    @State private var sandboxPassword = ""
+    @State private var showFuzzySheet = false
+    @State private var showPhrasesSheet = false
+
+    public init() {}
+
+    public var body: some View {
+        NavigationStack {
+            List {
+                headerSection
+                if let banner = vm.bannerMessage {
+                    Section {
+                        Text(banner)
+                            .font(.subheadline)
+                            .foregroundStyle(.blue)
+                    }
+                }
+                setupWizardSection
+                jumpFreeVoiceSection
+                sandboxSection
+                neuralRerankerSection
+                keyboardPreferencesSection
+                crossPlatformAssetsSection
+            }
+            .navigationTitle("天枢输入法")
+            .onAppear { vm.refreshAll() }
+            .onOpenURL { url in vm.handleIncomingURL(url) }
+            .fileImporter(
+                isPresented: Binding(
+                    get: { vm.activeImporter != nil },
+                    set: { if !$0 { vm.activeImporter = nil } }
+                ),
+                allowedContentTypes: vm.activeImporter?.allowedTypes ?? [.data],
+                allowsMultipleSelection: false
+            ) { result in
+                if let kind = vm.activeImporter {
+                    vm.activeImporter = nil
+                    vm.handleImportedFile(kind: kind, result: result)
+                }
+            }
+            .fileExporter(
+                isPresented: $vm.isExporting,
+                document: vm.exportDocument,
+                contentType: .data,
+                defaultFilename: vm.exportFilename
+            ) { res in
+                if case .success = res {
+                    vm.bannerMessage = "文件已导出保存至「文件」"
+                }
+            }
+            .sheet(isPresented: $showFuzzySheet) {
+                FuzzyPinyinSettingsSheet(flags: $vm.settings.fuzzyFlags) {
+                    vm.saveSettings()
+                }
+            }
+            .sheet(isPresented: $showPhrasesSheet) {
+                QuickPhrasesSettingsSheet(phrases: $vm.settings.quickPhrases) {
+                    vm.saveSettings()
+                }
+            }
+        }
+    }
+
+    private var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("v1.2.1 · 100% 零网络请求")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.blue.opacity(0.14))
+                        .foregroundStyle(.blue)
+                        .clipShape(Capsule())
+                    Text("Rust 零 GC 内核")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.purple.opacity(0.14))
+                        .foregroundStyle(.purple)
+                        .clipShape(Capsule())
+                }
+                Text("纯本地九宫格天枢双拼 / 超级简拼 / Qwen3-0.6B 蒸馏语义重排 / 免跳转离线语音输入。开启「允许完全访问」仅用于键盘与本地语音引擎进程间通信，绝不联网。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var setupWizardSection: some View {
+        Section("1. 快速启用向导") {
+            HStack {
+                Image(systemName: vm.isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(vm.isKeyboardEnabled ? .green : .orange)
+                Text(vm.isKeyboardEnabled ? "已在系统键盘列表中启用天枢输入法" : "尚未启用：请前往「系统设置 → 通用 → 键盘」添加天枢输入法并开启「允许完全访问」")
+                    .font(.subheadline)
+            }
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                Label("打开 iOS 系统设置启用键盘", systemImage: "gearshape.fill")
+            }
+        }
+    }
+
+    private var jumpFreeVoiceSection: some View {
+        Section("2. 免跳转离线语音中心（不跳出聊天直接说话）") {
+            let warm = vm.ipc.isDaemonWarm()
+            HStack {
+                Circle()
+                    .fill(warm ? Color.green : Color.secondary.opacity(0.5))
+                    .frame(width: 10, height: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(warm ? "后台免跳转守护运行中（\(vm.daemonState.statusText)）" : "待机中（iOS 18+ 点击键盘麦克风可直接后台静默拉起）")
+                        .font(.subheadline.weight(.semibold))
+                    Text("在任意聊天框短按 🎤 连续听写，或直接长按「空格键」按住说话、松手即上屏")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Button {
+                vm.toggleVoiceStandby()
+            } label: {
+                Label(
+                    warm ? "关闭后台免跳转守护并释放麦克风" : "立即开启后台免跳转语音热待命（支持长按空格秒开）",
+                    systemImage: warm ? "stop.circle.fill" : "waveform.circle.fill"
+                )
+                .foregroundStyle(warm ? .red : .blue)
+            }
+
+            Picker("后台保活策略", selection: $vm.settings.voiceStandbyPolicy) {
+                ForEach(VoiceStandbyPolicy.allCases, id: \.self) { policy in
+                    Text(policy.displayName).tag(policy)
+                }
+            }
+            .onChange(of: vm.settings.voiceStandbyPolicy) { _ in vm.saveSettings() }
+
+            Picker("离线语音引擎", selection: $vm.settings.voiceEnginePreference) {
+                ForEach(VoiceEnginePreference.allCases, id: \.self) { pref in
+                    Text(pref.displayName).tag(pref)
+                }
+            }
+            .onChange(of: vm.settings.voiceEnginePreference) { _ in vm.saveSettings() }
+
+            ForEach(vm.installedVoiceModels, id: \.id) { model in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("\(model.family) 离线模型 (\(model.sizeBytes / (1024 * 1024)) MB)")
+                            .font(.subheadline.weight(.medium))
+                        Text(model.id.prefix(8))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if vm.activeVoiceModelId == model.id {
+                        Text("当前使用")
+                            .font(.caption.bold())
+                            .foregroundStyle(.green)
+                    } else {
+                        Button("启用") {
+                            try? vm.voiceStore.activate(id: model.id)
+                            vm.refreshAll()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button(role: .destructive) {
+                        try? vm.voiceStore.remove(id: model.id)
+                        vm.refreshAll()
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+
+            Button {
+                vm.activeImporter = .voiceModelZip
+            } label: {
+                Label("从「文件」导入 SenseVoice / Whisper 离线模型 ZIP", systemImage: "square.and.arrow.down")
+            }
+            .disabled(vm.isBusy)
+        }
+    }
+
+    private var sandboxSection: some View {
+        Section("3. 输入测试沙盒") {
+            TextField("普通文本（实测天枢双拼、逐字改音胶囊与免跳转语音）", text: $sandboxNormal)
+                .submitLabel(.search)
+            TextField("纯数字输入测试", text: $sandboxNumber)
+                .keyboardType(.decimalPad)
+            SecureField("密码安全框（自动禁用中文、AI、语音与词库学习）", text: $sandboxPassword)
+        }
+    }
+
+    private var neuralRerankerSection: some View {
+        Section("4. 本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
+            Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
+                .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
+
+            if let model = vm.activeReranker {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("已安装：\(model.name) (\(String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)) MB)")
+                        .font(.subheadline.weight(.medium))
+                    Text("架构：\(model.architecture) · 10ms 防闪烁同步窗口")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Button("运行语义消歧诊断自检（医院挂号 / 下午会议）") {
+                    vm.runRerankerDiagnostic()
+                }
+                .disabled(vm.isBusy)
+
+                if let diag = vm.rerankerDiagnosticText {
+                    Text(diag)
+                        .font(.caption)
+                        .foregroundStyle(.purple)
+                }
+                Button("移除文字重排模型释放空间", role: .destructive) {
+                    vm.rerankerStore.removeActive()
+                    vm.rerankerDiagnosticText = nil
+                    vm.refreshAll()
+                }
+            } else {
+                Text("尚未导入文字重排模型（当前使用内置二元语法与词频引擎）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                vm.activeImporter = .rerankerModelZip
+            } label: {
+                Label("导入 Qwen3 蒸馏 Q4_0 / INT8 文字重排模型 ZIP", systemImage: "cpu")
+            }
+            .disabled(vm.isBusy)
+        }
+    }
+
+    private var keyboardPreferencesSection: some View {
+        Section("5. 输入模式、主题与手感微调") {
+            Picker("中文输入模式", selection: $vm.settings.chineseMode) {
+                ForEach(MigalaInputMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .onChange(of: vm.settings.chineseMode) { _ in vm.saveSettings() }
+
+            Picker("键盘视觉主题", selection: $vm.settings.themePreset) {
+                ForEach(ImeThemePreset.allCases, id: \.self) { preset in
+                    Text(preset.displayName).tag(preset)
+                }
+            }
+            .onChange(of: vm.settings.themePreset) { _ in vm.saveSettings() }
+
+            Picker("单手模式", selection: $vm.settings.oneHanded) {
+                ForEach(OneHandedMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .onChange(of: vm.settings.oneHanded) { _ in vm.saveSettings() }
+
+            Toggle("显示按键双拼声韵母与符号助记", isOn: $vm.settings.showKeyHints)
+                .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }
+
+            Toggle("按键触感震动反馈", isOn: $vm.settings.haptics)
+                .onChange(of: vm.settings.haptics) { _ in vm.saveSettings() }
+
+            if vm.settings.haptics {
+                Picker("震动强度", selection: $vm.settings.hapticStrength) {
+                    Text("轻柔").tag(1)
+                    Text("标准").tag(2)
+                    Text("清脆").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: vm.settings.hapticStrength) { _ in vm.saveSettings() }
+            }
+
+            VStack(alignment: .leading) {
+                Text("键盘高度比例：\(vm.settings.heightPercent)%")
+                    .font(.subheadline)
+                Slider(
+                    value: Binding(
+                        get: { Double(vm.settings.heightPercent) },
+                        set: {
+                            vm.settings.heightPercent = Int($0.rounded())
+                            vm.saveSettings()
+                        }
+                    ),
+                    in: 75...130,
+                    step: 5
+                )
+            }
+
+            Button("配置 11 组拼音模糊音（已启用 \(vm.settings.fuzzyFlags.nonzeroBitCount) 组）") {
+                showFuzzySheet = true
+            }
+            Button("编辑常用短语（共 \(vm.settings.quickPhrases.count) 条）") {
+                showPhrasesSheet = true
+            }
+        }
+    }
+
+    private var crossPlatformAssetsSection: some View {
+        Section("6. 跨端词库备份与自定义键位（与 Android 100% 互通）") {
+            Text("当前键位方案：\(vm.currentSchemeName)")
+                .font(.subheadline)
+            Button("导入自定义双拼键位 JSON") { vm.activeImporter = .customSchemeJson }
+            Button("导出当前双拼键位 JSON") { vm.prepareSchemeExport() }
+            Button("恢复内置默认米旮旯3键位") {
+                try? vm.assetStore.resetToDefaultScheme()
+                vm.bannerMessage = "已恢复内置米旮旯3默认键位"
+                vm.refreshAll()
+            }
+            Divider()
+            Button("备份个人自学习词库 (.migala-userdict.tsv)") { vm.prepareUserDictExport() }
+            Button("导入并合并跨端备份词库 (.migala-userdict.tsv)") { vm.activeImporter = .userDictTsv }
+        }
+    }
+}
+
+private struct FuzzyPinyinSettingsSheet: View {
+    @Binding var flags: UInt32
+    let onCommit: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(FuzzyFlags.options.enumerated()), id: \.offset) { _, item in
+                    Toggle(
+                        item.label,
+                        isOn: Binding(
+                            get: { (flags & item.flag) != 0 },
+                            set: { on in
+                                if on { flags |= item.flag } else { flags &= ~item.flag }
+                                onCommit()
+                            }
+                        )
+                    )
+                }
+            }
+            .navigationTitle("模糊音配置")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct QuickPhrasesSettingsSheet: View {
+    @Binding var phrases: [String]
+    let onCommit: () -> Void
+    @State private var newPhrase = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("新增常用语") {
+                    HStack {
+                        TextField("输入常用回复短语…", text: $newPhrase)
+                        Button("添加") {
+                            let trimmed = newPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            phrases.insert(trimmed, at: 0)
+                            newPhrase = ""
+                            onCommit()
+                        }
+                    }
+                }
+                Section("已保存短语") {
+                    ForEach(phrases, id: \.self) { item in
+                        Text(item)
+                    }
+                    .onDelete { offsets in
+                        phrases.remove(atOffsets: offsets)
+                        onCommit()
+                    }
+                }
+            }
+            .navigationTitle("常用短语管理")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+#endif

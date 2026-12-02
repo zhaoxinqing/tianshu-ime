@@ -1,0 +1,108 @@
+name: MigalaIME
+options:
+  bundleIdPrefix: org.zacard
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+packages:
+  MigalaIOS:
+    path: .
+targets:
+  MigalaHostApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Apps/MigalaHostApp/MigalaHostApp.swift
+      - path: Apps/MigalaHostApp/PrivacyInfo.xcprivacy
+      - path: Resources/sys_dict.bin
+        optional: true
+      - path: Resources/migala3.json
+        optional: true
+    info:
+      path: Apps/MigalaHostApp/Info.plist
+    entitlements:
+      path: Apps/MigalaHostApp/MigalaHostApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime
+        PRODUCT_NAME: MigalaHostApp
+        MARKETING_VERSION: 1.2.1
+        CURRENT_PROJECT_VERSION: 121
+        SWIFT_VERSION: "5.10"
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3 -lc++"
+    dependencies:
+      - package: MigalaIOS
+        product: MigalaUI
+      - package: MigalaIOS
+        product: MigalaJumpFreeVoice
+      - package: MigalaIOS
+        product: MigalaCoreKit
+      - framework: MigalaFFI.xcframework
+        embed: false
+      - target: MigalaKeyboardExtension
+        embed: true
+      - target: MigalaVoiceWidgetExtension
+        embed: true
+
+  MigalaKeyboardExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Apps/MigalaKeyboardExtension/KeyboardExtensionEntry.swift
+      - path: Apps/MigalaKeyboardExtension/PrivacyInfo.xcprivacy
+      - path: Resources/sys_dict.bin
+        optional: true
+      - path: Resources/migala3.json
+        optional: true
+    info:
+      path: Apps/MigalaKeyboardExtension/Info.plist
+    entitlements:
+      path: Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.keyboard
+        PRODUCT_NAME: MigalaKeyboardExtension
+        MARKETING_VERSION: 1.2.1
+        CURRENT_PROJECT_VERSION: 121
+        SWIFT_VERSION: "5.10"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+    dependencies:
+      - package: MigalaIOS
+        product: MigalaUI
+      - package: MigalaIOS
+        product: MigalaJumpFreeVoice
+      - package: MigalaIOS
+        product: MigalaCoreKit
+      - framework: MigalaFFI.xcframework
+        embed: false
+
+  MigalaVoiceWidgetExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: Apps/MigalaVoiceWidgetExtension/MigalaVoiceLiveActivityWidget.swift
+      - path: Apps/MigalaVoiceWidgetExtension/PrivacyInfo.xcprivacy
+    info:
+      path: Apps/MigalaVoiceWidgetExtension/Info.plist
+    entitlements:
+      path: Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.voicewidget
+        PRODUCT_NAME: MigalaVoiceWidgetExtension
+        MARKETING_VERSION: 1.2.1
+        CURRENT_PROJECT_VERSION: 121
+        SWIFT_VERSION: "5.10"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        OTHER_LDFLAGS: "$(inherited) -lsqlite3"
+    dependencies:
+      - package: MigalaIOS
+        product: MigalaJumpFreeVoice
+      - package: MigalaIOS
+        product: MigalaCoreKit
+      - framework: MigalaFFI.xcframework
+        embed: false

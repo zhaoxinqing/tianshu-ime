@@ -1,13 +1,5 @@
+import CMigalaFFI
 import Foundation
-
-/// Swift C-ABI wrapper over `migala_ffi.h` for iOS `KeyboardExtension` & `HostApp`.
-/// Provides 3-mode decoding, Super Jianpin, Mixed CJK-English, Fuzzy Pinyin, Slot Focus,
-/// 10 ms Nova anti-flicker AI reranking, and AI-enhanced post-commit next-word predictions.
-public enum MigalaInputMode: Int32, CaseIterable, Sendable {
-    case t9Shuangpin = 0
-    case t9Quanpin = 1
-    case qwertyQuanpin = 2
-}
 
 public struct MigalaPredictionResult: Equatable, Sendable {
     public let predictions: [String]
@@ -19,75 +11,71 @@ public struct MigalaPredictionResult: Equatable, Sendable {
     }
 }
 
-/// C-ABI declarations matching `crates/migala-ffi/include/migala_ffi.h`.
-/// When linking `MigalaFFI.xcframework`, these bind directly to the static Rust symbols.
-@_silgen_name("migala_engine_open")
-private func c_migala_engine_open(
-    _ dict: UnsafePointer<CChar>,
-    _ user: UnsafePointer<CChar>,
-    _ scheme: UnsafePointer<CChar>?
-) -> UInt64
+public struct MigalaEngineSnapshot: Equatable, Sendable {
+    public let composition: Composition
+    public let action: String
+    public let committedText: String?
+    public let completedPhrase: String?
+    public let deferredReading: String?
 
-@_silgen_name("migala_engine_destroy")
-private func c_migala_engine_destroy(_ handle: UInt64)
+    public init(
+        composition: Composition,
+        action: String = "NoOp",
+        committedText: String? = nil,
+        completedPhrase: String? = nil,
+        deferredReading: String? = nil
+    ) {
+        self.composition = composition
+        self.action = action
+        self.committedText = committedText
+        self.completedPhrase = completedPhrase
+        self.deferredReading = deferredReading
+    }
+}
 
-@_silgen_name("migala_engine_set_mode")
-private func c_migala_engine_set_mode(_ handle: UInt64, _ mode: Int32) -> Int32
+private struct RawCandidateDTO: Decodable {
+    let text: String
+    let score: Float
+    let kind: CandidateKind
+    let consumed_syllables: Int
+    let pinyin: String
+    let pinned: Bool
+    let corrected: Bool
+    let user_boosted: Bool
+}
 
-@_silgen_name("migala_engine_set_fuzzy")
-private func c_migala_engine_set_fuzzy(_ handle: UInt64, _ flags: UInt32) -> Int32
+private struct RawPinyinCandidateDTO: Decodable {
+    let slot: Int
+    let spelling: String
+}
 
-@_silgen_name("migala_engine_focus_slot")
-private func c_migala_engine_focus_slot(_ handle: UInt64, _ slot: UInt32) -> Int32
+private struct RawLockTupleDTO: Decodable {
+    let slot: Int
+    let spelling: String
 
-@_silgen_name("migala_engine_set_context")
-private func c_migala_engine_set_context(_ handle: UInt64, _ context: UnsafePointer<CChar>?) -> Int32
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        self.slot = try container.decode(Int.self)
+        self.spelling = try container.decode(String.self)
+    }
+}
 
-@_silgen_name("migala_engine_input_key")
-private func c_migala_engine_input_key(_ handle: UInt64, _ scalar: UInt32) -> Int32
+private struct RawSnapshotDTO: Decodable {
+    let preedit: String
+    let digits: [Int]
+    let syllable_count: Int
+    let boundaries: [Int]?
+    let locks: [RawLockTupleDTO]
+    let focus_slot: Int?
+    let candidates: [RawCandidateDTO]
+    let pinyin_candidates: [RawPinyinCandidateDTO]
+    let action: String
+    let committed_text: String?
+    let completed_phrase: String?
+    let deferred_reading: String?
+}
 
-@_silgen_name("migala_engine_backspace")
-private func c_migala_engine_backspace(_ handle: UInt64) -> Int32
-
-@_silgen_name("migala_engine_clear")
-private func c_migala_engine_clear(_ handle: UInt64) -> Int32
-
-@_silgen_name("migala_engine_select_candidate")
-private func c_migala_engine_select_candidate(_ handle: UInt64, _ index: UInt32) -> Int32
-
-@_silgen_name("migala_engine_lock_syllable")
-private func c_migala_engine_lock_syllable(_ handle: UInt64, _ slot: UInt32, _ syllable: UnsafePointer<CChar>) -> Int32
-
-@_silgen_name("migala_engine_snapshot_json")
-private func c_migala_engine_snapshot_json(_ handle: UInt64) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("migala_engine_predict_json")
-private func c_migala_engine_predict_json(_ handle: UInt64, _ context: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("migala_reranker_open")
-private func c_migala_reranker_open(_ modelDir: UnsafePointer<CChar>) -> UInt64
-
-@_silgen_name("migala_reranker_destroy")
-private func c_migala_reranker_destroy(_ handle: UInt64)
-
-@_silgen_name("migala_reranker_score")
-private func c_migala_reranker_score(
-    _ handle: UInt64,
-    _ context: UnsafePointer<CChar>,
-    _ candidatesJson: UnsafePointer<CChar>
-) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("migala_reranker_predict")
-private func c_migala_reranker_predict(
-    _ handle: UInt64,
-    _ context: UnsafePointer<CChar>,
-    _ seedsJson: UnsafePointer<CChar>,
-    _ limit: UInt32
-) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("migala_string_free")
-private func c_migala_string_free(_ ptr: UnsafeMutablePointer<CChar>?)
-
+/// Swift C-ABI wrapper over `migala_ffi.h` (`CMigalaFFI`) for iOS `KeyboardExtension` & `HostApp`.
 public final class MigalaCoreBridge {
     private var engineHandle: UInt64 = 0
     private var rerankerHandle: UInt64 = 0
@@ -97,10 +85,10 @@ public final class MigalaCoreBridge {
             userDictPath.withCString { uPtr in
                 if let schemeJson {
                     return schemeJson.withCString { sPtr in
-                        c_migala_engine_open(dPtr, uPtr, sPtr)
+                        migala_engine_open(dPtr, uPtr, sPtr)
                     }
                 } else {
-                    return c_migala_engine_open(dPtr, uPtr, nil)
+                    return migala_engine_open(dPtr, uPtr, nil)
                 }
             }
         }
@@ -109,9 +97,13 @@ public final class MigalaCoreBridge {
     }
 
     deinit {
+        close()
+    }
+
+    public func close() {
         closeReranker()
         if engineHandle != 0 {
-            c_migala_engine_destroy(engineHandle)
+            migala_engine_destroy(engineHandle)
             engineHandle = 0
         }
     }
@@ -120,7 +112,7 @@ public final class MigalaCoreBridge {
     /// so `KeyboardExtension` stays comfortably below the 60 MB iOS Jetsam ceiling.
     public func closeReranker() {
         if rerankerHandle != 0 {
-            c_migala_reranker_destroy(rerankerHandle)
+            migala_reranker_destroy(rerankerHandle)
             rerankerHandle = 0
         }
     }
@@ -128,87 +120,283 @@ public final class MigalaCoreBridge {
     @discardableResult
     public func loadReranker(modelDir: String) -> Bool {
         closeReranker()
-        rerankerHandle = modelDir.withCString { c_migala_reranker_open($0) }
+        rerankerHandle = modelDir.withCString { migala_reranker_open($0) }
         return rerankerHandle != 0
     }
 
-    public func setMode(_ mode: MigalaInputMode) {
-        _ = c_migala_engine_set_mode(engineHandle, mode.rawValue)
+    @discardableResult
+    public func setMode(_ mode: MigalaInputMode) -> Bool {
+        migala_engine_set_mode(engineHandle, mode.rawValue) == 0
     }
 
-    public func setFuzzy(_ flags: UInt32) {
-        _ = c_migala_engine_set_fuzzy(engineHandle, flags)
+    @discardableResult
+    public func setFuzzy(_ flags: UInt32) -> Bool {
+        migala_engine_set_fuzzy(engineHandle, flags) == 0
     }
 
-    public func focusSlot(_ slot: Int) {
-        guard slot >= 0 else { return }
-        _ = c_migala_engine_focus_slot(engineHandle, UInt32(slot))
+    @discardableResult
+    public func focusSlot(_ slot: Int) -> Bool {
+        guard slot >= 0 else { return false }
+        return migala_engine_focus_slot(engineHandle, UInt32(slot)) == 0
     }
 
-    public func inputKey(_ ch: Character) {
-        guard let scalar = ch.unicodeScalars.first else { return }
-        _ = c_migala_engine_input_key(engineHandle, scalar.value)
-    }
-
-    public func backspace() {
-        _ = c_migala_engine_backspace(engineHandle)
-    }
-
-    public func clear() {
-        _ = c_migala_engine_clear(engineHandle)
-    }
-
-    public func selectCandidate(_ index: Int) {
-        guard index >= 0 else { return }
-        _ = c_migala_engine_select_candidate(engineHandle, UInt32(index))
-    }
-
-    public func lockSyllable(slot: Int, spelling: String) {
-        guard slot >= 0 else { return }
-        spelling.withCString { ptr in
-            _ = c_migala_engine_lock_syllable(engineHandle, UInt32(slot), ptr)
+    @discardableResult
+    public func setContext(_ context: String?) -> Bool {
+        if let context {
+            return context.withCString { migala_engine_set_context(engineHandle, $0) == 0 }
+        } else {
+            return migala_engine_set_context(engineHandle, nil) == 0
         }
+    }
+
+    @discardableResult
+    public func inputKey(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first else { return false }
+        return migala_engine_input_key(engineHandle, scalar.value) == 0
+    }
+
+    @discardableResult
+    public func inputKeyDeferred(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first else { return false }
+        return migala_engine_input_key_deferred(engineHandle, scalar.value) == 0
+    }
+
+    @discardableResult
+    public func inputPinyin(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first else { return false }
+        return migala_engine_input_pinyin(engineHandle, scalar.value) == 0
+    }
+
+    @discardableResult
+    public func checkpoint() -> Bool {
+        migala_engine_checkpoint(engineHandle) == 0
+    }
+
+    @discardableResult
+    public func settle(keep: Bool) -> Bool {
+        migala_engine_settle(engineHandle, keep) == 0
+    }
+
+    @discardableResult
+    public func backspace() -> Bool {
+        migala_engine_backspace(engineHandle) == 0
+    }
+
+    @discardableResult
+    public func clear() -> Bool {
+        migala_engine_clear(engineHandle) == 0
+    }
+
+    @discardableResult
+    public func refreshUserDictionary() -> Bool {
+        migala_engine_refresh_user_dict(engineHandle) == 0
+    }
+
+    @discardableResult
+    public func selectCandidate(_ index: Int) -> Bool {
+        guard index >= 0 else { return false }
+        return migala_engine_select_candidate(engineHandle, UInt32(index)) == 0
+    }
+
+    @discardableResult
+    public func selectCandidateDeferred(_ index: Int) -> Bool {
+        guard index >= 0 else { return false }
+        return migala_engine_select_candidate_deferred(engineHandle, UInt32(index)) == 0
+    }
+
+    @discardableResult
+    public func learn(word: String, pinyin: String) -> Bool {
+        word.withCString { wPtr in
+            pinyin.withCString { pPtr in
+                migala_engine_learn(engineHandle, wPtr, pPtr) == 0
+            }
+        }
+    }
+
+    @discardableResult
+    public func lockSyllable(slot: Int, spelling: String) -> Bool {
+        guard slot >= 0 else { return false }
+        return spelling.withCString { ptr in
+            migala_engine_lock_syllable(engineHandle, UInt32(slot), ptr) == 0
+        }
+    }
+
+    @discardableResult
+    public func pin(word: String, pinyin: String, value: Bool) -> Bool {
+        word.withCString { wPtr in
+            pinyin.withCString { pPtr in
+                migala_engine_pin(engineHandle, wPtr, pPtr, value) == 0
+            }
+        }
+    }
+
+    @discardableResult
+    public func block(word: String, pinyin: String, value: Bool) -> Bool {
+        word.withCString { wPtr in
+            pinyin.withCString { pPtr in
+                migala_engine_block(engineHandle, wPtr, pPtr, value) == 0
+            }
+        }
+    }
+
+    public func exportUserDictTsv() -> String? {
+        Self.takeOwnedString(migala_engine_export_tsv(engineHandle))
+    }
+
+    @discardableResult
+    public func importUserDictTsv(_ tsv: String) -> Bool {
+        tsv.withCString { migala_engine_import_tsv(engineHandle, $0) == 0 }
     }
 
     public func snapshotJson() -> String? {
-        takeOwnedString(c_migala_engine_snapshot_json(engineHandle))
+        Self.takeOwnedString(migala_engine_snapshot_json(engineHandle))
     }
 
-    /// Post-commit next-word predictions combining Stage-1 lexicon/bigrams with optional Stage-2 local GPT-2 LM.
+    public func snapshot() -> MigalaEngineSnapshot? {
+        guard let raw = snapshotJson(),
+              let data = raw.data(using: .utf8),
+              let dto = try? JSONDecoder().decode(RawSnapshotDTO.self, from: data) else {
+            return nil
+        }
+        var locks: [Int: String] = [:]
+        for item in dto.locks {
+            locks[item.slot] = item.spelling
+        }
+        let candidates = dto.candidates.map { c in
+            Candidate(
+                text: c.text,
+                pinyin: c.pinyin,
+                kind: c.kind,
+                consumedSyllables: c.consumed_syllables,
+                pinned: c.pinned,
+                score: c.score,
+                corrected: c.corrected,
+                userBoosted: c.user_boosted
+            )
+        }
+        let choices = dto.pinyin_candidates.map { PinyinChoice(slot: $0.slot, spelling: $0.spelling) }
+        let comp = Composition(
+            preedit: dto.preedit,
+            digits: dto.digits,
+            locks: locks,
+            candidates: candidates,
+            pinyinChoices: choices,
+            syllableCount: dto.syllable_count,
+            boundaries: dto.boundaries ?? [],
+            focusSlot: dto.focus_slot
+        )
+        return MigalaEngineSnapshot(
+            composition: comp,
+            action: dto.action,
+            committedText: dto.committed_text,
+            completedPhrase: dto.completed_phrase,
+            deferredReading: dto.deferred_reading
+        )
+    }
+
+    public func stage1Predictions(context: String?, limit: Int = 10) -> [String] {
+        let clamped = UInt32(max(1, min(limit, 24)))
+        let json: String?
+        if let context {
+            json = context.withCString { Self.takeOwnedString(migala_engine_predict_json(engineHandle, $0, clamped)) }
+        } else {
+            json = Self.takeOwnedString(migala_engine_predict_json(engineHandle, nil, clamped))
+        }
+        guard let json,
+              let data = json.data(using: .utf8),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    /// Post-commit next-word predictions combining Stage-1 lexicon/bigrams with optional Stage-2 local LM.
     public func predictNext(context: String, limit: Int = 10) -> MigalaPredictionResult {
         let clamped = UInt32(max(1, min(limit, 20)))
-        let stage1Json: String? = context.withCString { ctxPtr in
-            takeOwnedString(c_migala_engine_predict_json(engineHandle, ctxPtr, clamped))
-        }
-        guard let stage1Json,
-              let data = stage1Json.data(using: .utf8),
-              let seeds = (try? JSONSerialization.jsonObject(with: data)) as? [String],
-              !seeds.isEmpty else {
+        let seeds = stage1Predictions(context: context, limit: Int(clamped))
+        guard !seeds.isEmpty else {
             return MigalaPredictionResult(predictions: [], aiPromoted: false)
         }
-
-        guard rerankerHandle != 0 else {
+        guard rerankerHandle != 0,
+              let seedsData = try? JSONEncoder().encode(seeds),
+              let seedsJson = String(data: seedsData, encoding: .utf8) else {
             return MigalaPredictionResult(predictions: seeds, aiPromoted: false)
         }
+        return Self.predictWithReranker(handle: rerankerHandle, context: context, seedsJson: seedsJson, fallback: seeds, limit: clamped)
+    }
 
-        let aiJson: String? = context.withCString { ctxPtr in
-            stage1Json.withCString { seedsPtr in
-                takeOwnedString(c_migala_reranker_predict(rerankerHandle, ctxPtr, seedsPtr, clamped))
+    // MARK: - Static Standalone Utilities (Scheme Validation, UserDict Backup/Restore, Reranker Raw Handles)
+
+    public static func validateScheme(_ json: String) -> Bool {
+        json.withCString { migala_scheme_validate($0) == 0 }
+    }
+
+    public static func backupUserDict(path: String) -> String? {
+        path.withCString { takeOwnedString(migala_userdict_backup($0)) }
+    }
+
+    public static func restoreUserDict(path: String, tsv: String) -> Bool {
+        path.withCString { pPtr in
+            tsv.withCString { tPtr in
+                migala_userdict_restore(pPtr, tPtr) == 0
             }
         }
-        guard let aiJson,
+    }
+
+    public static func openReranker(modelDir: String) -> UInt64 {
+        modelDir.withCString { migala_reranker_open($0) }
+    }
+
+    public static func destroyReranker(_ handle: UInt64) {
+        if handle != 0 {
+            migala_reranker_destroy(handle)
+        }
+    }
+
+    public static func selfTestReranker(_ handle: UInt64) -> Bool {
+        guard handle != 0 else { return false }
+        return migala_reranker_self_test(handle) == 0
+    }
+
+    public static func scoreReranker(handle: UInt64, context: String, candidatesJson: String) -> String? {
+        guard handle != 0 else { return nil }
+        return context.withCString { cPtr in
+            candidatesJson.withCString { candPtr in
+                takeOwnedString(migala_reranker_score(handle, cPtr, candPtr))
+            }
+        }
+    }
+
+    public static func predictRerankerRaw(handle: UInt64, context: String, seedsJson: String, limit: Int) -> String? {
+        guard handle != 0 else { return nil }
+        let clamped = UInt32(max(1, min(limit, 24)))
+        return context.withCString { cPtr in
+            seedsJson.withCString { sPtr in
+                takeOwnedString(migala_reranker_predict(handle, cPtr, sPtr, clamped))
+            }
+        }
+    }
+
+    private static func predictWithReranker(
+        handle: UInt64,
+        context: String,
+        seedsJson: String,
+        fallback: [String],
+        limit: UInt32
+    ) -> MigalaPredictionResult {
+        guard let aiJson = predictRerankerRaw(handle: handle, context: context, seedsJson: seedsJson, limit: Int(limit)),
               let aiData = aiJson.data(using: .utf8),
               let obj = (try? JSONSerialization.jsonObject(with: aiData)) as? [String: Any],
               let preds = obj["predictions"] as? [String] else {
-            return MigalaPredictionResult(predictions: seeds, aiPromoted: false)
+            return MigalaPredictionResult(predictions: fallback, aiPromoted: false)
         }
         let promoted = (obj["promoted"] as? Bool) ?? false
         return MigalaPredictionResult(predictions: preds, aiPromoted: promoted)
     }
 
-    private func takeOwnedString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
+    private static func takeOwnedString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
         guard let raw else { return nil }
-        defer { c_migala_string_free(raw) }
+        defer { migala_string_free(raw) }
         return String(cString: raw)
     }
 }

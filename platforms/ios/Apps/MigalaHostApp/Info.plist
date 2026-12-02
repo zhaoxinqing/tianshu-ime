@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>天枢输入法</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.2.1</string>
+    <key>CFBundleVersion</key>
+    <string>121</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>MigalaAppGroupIdentifier</key>
+    <string>group.org.zacard.migalaime</string>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>天枢输入法仅在本地端侧内存中采集音频并离线转写文字，100% 零网络传输、不落盘录音。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>当未导入外部 SenseVoice 模型时，天枢输入法可调用 iOS 本地端侧离线语音识别引擎，全程零联网。</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>org.zacard.migalaime.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>migalaime</string>
+            </array>
+        </dict>
+    </array>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+</dict>
+</plist>

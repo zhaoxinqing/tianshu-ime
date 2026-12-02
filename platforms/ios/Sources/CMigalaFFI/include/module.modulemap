@@ -1,0 +1,4 @@
+module CMigalaFFI [system] {
+    header "cmigala_ffi.h"
+    export *
+}

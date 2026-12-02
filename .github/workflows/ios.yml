@@ -1,0 +1,136 @@
+name: Build iOS IPA & Zero-Network Audit
+
+on:
+  push:
+    branches:
+      - ios
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - ios
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "自定义 Bundle ID 前缀（留空默认 org.zacard.migalaime）"
+        required: false
+        default: ""
+      with_sherpa_onnx:
+        description: "编译并内置 sherpa-onnx v2.0.3 (SenseVoice/Whisper ONNX 支持，约增加 6 分钟)"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA (macOS Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust workspace & C-ABI parity tests
+        run: cargo test --workspace --locked
+
+      - name: Apply custom Bundle ID if requested
+        if: ${{ inputs.bundle_id != '' }}
+        run: |
+          python3 - "${{ inputs.bundle_id }}" "group.${{ inputs.bundle_id }}" <<'PY'
+          import pathlib, plistlib, re, sys
+          bundle_id, group_id = sys.argv[1], sys.argv[2]
+          ios_dir = pathlib.Path("platforms/ios")
+          for p in list(ios_dir.glob("Apps/*/*.plist")) + list(ios_dir.glob("Apps/*/*.entitlements")):
+              with p.open("rb") as fp:
+                  data = plistlib.load(fp)
+              changed = False
+              if "MigalaAppGroupIdentifier" in data:
+                  data["MigalaAppGroupIdentifier"] = group_id
+                  changed = True
+              if "com.apple.security.application-groups" in data:
+                  data["com.apple.security.application-groups"] = [group_id]
+                  changed = True
+              if changed:
+                  with p.open("wb") as fp:
+                      plistlib.dump(data, fp, sort_keys=False)
+          pbx = ios_dir / "MigalaIME.xcodeproj" / "project.pbxproj"
+          txt = pbx.read_text(encoding="utf-8")
+          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+\.keyboard;", f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}.keyboard;", txt)
+          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+\.voicewidget;", f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}.voicewidget;", txt)
+          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;\s]+;", lambda m: m.group(0) if (".keyboard" in m.group(0) or ".voicewidget" in m.group(0)) else f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id};", txt)
+          pbx.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Build MigalaFFI.xcframework & run Swift verification suite
+        run: |
+          ./scripts/build_ios_xcframework.sh --ios-required
+          (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
+
+      - name: Optionally build sherpa-onnx v2.0.3 iOS XCFramework
+        if: ${{ inputs.with_sherpa_onnx == true }}
+        run: ./scripts/fetch_sherpa_ios.sh --ios
+
+      - name: Build unsigned Release iOS App & Extensions
+        run: |
+          HOST_EXTRA=""
+          if [ "${{ inputs.with_sherpa_onnx }}" = "true" ]; then
+            TP="$(pwd)/platforms/ios/third-party"
+            SHERPA_LIB="$TP/sherpa-onnx.xcframework/ios-arm64/SherpaOnnxC.framework/SherpaOnnxC"
+            ORT_FW_DIR="$TP/onnxruntime.xcframework/ios-arm64"
+            HOST_EXTRA="-Wl,-force_load,$SHERPA_LIB -F$ORT_FW_DIR -framework onnxruntime -framework Foundation"
+          fi
+
+          xcodebuild build \
+            -project platforms/ios/MigalaIME.xcodeproj \
+            -scheme MigalaHostApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath platforms/ios/build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            MIGALA_HOST_EXTRA_LDFLAGS="$HOST_EXTRA"
+
+      - name: Verify zero-network APIs & audit compiled iOS Mach-O binaries
+        run: |
+          APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
+          python3 scripts/verify_ios_zero_network.py \
+            --binary "$APP_DIR/MigalaHostApp" \
+            --binary "$APP_DIR/PlugIns/MigalaKeyboardExtension.appex/MigalaKeyboardExtension" \
+            --binary "$APP_DIR/PlugIns/MigalaVoiceWidgetExtension.appex/MigalaVoiceWidgetExtension"
+
+      - name: Package unsigned .ipa for Sideloadly / AltStore / SideStore
+        run: |
+          APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
+          OUT_DIR="platforms/ios/build/ipa-out"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR/Payload"
+          cp -R "$APP_DIR" "$OUT_DIR/Payload/"
+          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.1-unsigned.ipa Payload)
+          (cd platforms/ios && zip -qry build/ipa-out/MigalaFFI.xcframework.zip MigalaFFI.xcframework)
+          ls -lh "$OUT_DIR"
+
+      - name: Upload unsigned iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TianshuIME-iOS-v1.2.1-unsigned-ipa
+          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.1-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload prebuilt MigalaFFI.xcframework
+        uses: actions/upload-artifact@v4
+        with:
+          name: MigalaFFI-xcframework
+          path: platforms/ios/build/ipa-out/MigalaFFI.xcframework.zip
+          if-no-files-found: error

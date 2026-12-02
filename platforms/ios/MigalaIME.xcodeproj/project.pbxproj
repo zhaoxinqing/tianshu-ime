@@ -1,0 +1,540 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* MigalaHostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* MigalaHostApp.swift */; };
+		A10000020000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* PrivacyInfo.xcprivacy */; };
+		A10000030000000000000001 /* sys_dict.bin in Resources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* sys_dict.bin */; };
+		A10000040000000000000001 /* migala3.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* migala3.json */; };
+		A10000050000000000000001 /* MigalaUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000010000000000000001 /* MigalaUI */; };
+		A10000060000000000000001 /* MigalaJumpFreeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000001 /* MigalaJumpFreeVoice */; };
+		A10000070000000000000001 /* MigalaCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000030000000000000001 /* MigalaCoreKit */; };
+		A10000080000000000000001 /* MigalaFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* MigalaFFI.xcframework */; };
+		A10000090000000000000001 /* MigalaKeyboardExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A20000210000000000000001 /* MigalaKeyboardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A100000A0000000000000001 /* MigalaVoiceWidgetExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A20000220000000000000001 /* MigalaVoiceWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+
+		A10000110000000000000001 /* KeyboardExtensionEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* KeyboardExtensionEntry.swift */; };
+		A10000120000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* PrivacyInfo.xcprivacy */; };
+		A10000130000000000000001 /* sys_dict.bin in Resources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* sys_dict.bin */; };
+		A10000140000000000000001 /* migala3.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* migala3.json */; };
+		A10000150000000000000001 /* MigalaUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000040000000000000001 /* MigalaUI */; };
+		A10000160000000000000001 /* MigalaJumpFreeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A50000050000000000000001 /* MigalaJumpFreeVoice */; };
+		A10000170000000000000001 /* MigalaCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000060000000000000001 /* MigalaCoreKit */; };
+		A10000180000000000000001 /* MigalaFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* MigalaFFI.xcframework */; };
+
+		A10000210000000000000001 /* MigalaVoiceLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* MigalaVoiceLiveActivityWidget.swift */; };
+		A10000220000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* PrivacyInfo.xcprivacy */; };
+		A10000230000000000000001 /* MigalaJumpFreeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A50000070000000000000001 /* MigalaJumpFreeVoice */; };
+		A10000240000000000000001 /* MigalaCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000080000000000000001 /* MigalaCoreKit */; };
+		A10000250000000000000001 /* MigalaFFI.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* MigalaFFI.xcframework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A30000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A80000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A60000020000000000000001;
+			remoteInfo = MigalaKeyboardExtension;
+		};
+		A30000020000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A80000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A60000030000000000000001;
+			remoteInfo = MigalaVoiceWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A40000010000000000000001 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A10000090000000000000001 /* MigalaKeyboardExtension.appex in Embed App Extensions */,
+				A100000A0000000000000001 /* MigalaVoiceWidgetExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A20000010000000000000001 /* MigalaHostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/MigalaHostApp/MigalaHostApp.swift; sourceTree = "<group>"; };
+		A20000020000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Apps/MigalaHostApp/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A20000030000000000000001 /* KeyboardExtensionEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/MigalaKeyboardExtension/KeyboardExtensionEntry.swift; sourceTree = "<group>"; };
+		A20000040000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Apps/MigalaKeyboardExtension/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A20000050000000000000001 /* MigalaVoiceLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Apps/MigalaVoiceWidgetExtension/MigalaVoiceLiveActivityWidget.swift; sourceTree = "<group>"; };
+		A20000060000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Apps/MigalaVoiceWidgetExtension/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A20000100000000000000001 /* sys_dict.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = Resources/sys_dict.bin; sourceTree = "<group>"; };
+		A20000110000000000000001 /* migala3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Resources/migala3.json; sourceTree = "<group>"; };
+		A20000120000000000000001 /* MigalaFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = MigalaFFI.xcframework; sourceTree = "<group>"; };
+		A20000200000000000000001 /* MigalaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MigalaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000210000000000000001 /* MigalaKeyboardExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MigalaKeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000220000000000000001 /* MigalaVoiceWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MigalaVoiceWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A41000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000050000000000000001 /* MigalaUI in Frameworks */,
+				A10000060000000000000001 /* MigalaJumpFreeVoice in Frameworks */,
+				A10000070000000000000001 /* MigalaCoreKit in Frameworks */,
+				A10000080000000000000001 /* MigalaFFI.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A41000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000150000000000000001 /* MigalaUI in Frameworks */,
+				A10000160000000000000001 /* MigalaJumpFreeVoice in Frameworks */,
+				A10000170000000000000001 /* MigalaCoreKit in Frameworks */,
+				A10000180000000000000001 /* MigalaFFI.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A41000030000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000230000000000000001 /* MigalaJumpFreeVoice in Frameworks */,
+				A10000240000000000000001 /* MigalaCoreKit in Frameworks */,
+				A10000250000000000000001 /* MigalaFFI.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A70000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000001 /* MigalaHostApp.swift */,
+				A20000020000000000000001 /* PrivacyInfo.xcprivacy */,
+				A20000030000000000000001 /* KeyboardExtensionEntry.swift */,
+				A20000040000000000000001 /* PrivacyInfo.xcprivacy */,
+				A20000050000000000000001 /* MigalaVoiceLiveActivityWidget.swift */,
+				A20000060000000000000001 /* PrivacyInfo.xcprivacy */,
+				A20000100000000000000001 /* sys_dict.bin */,
+				A20000110000000000000001 /* migala3.json */,
+				A20000120000000000000001 /* MigalaFFI.xcframework */,
+				A70000020000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A70000020000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000200000000000000001 /* MigalaHostApp.app */,
+				A20000210000000000000001 /* MigalaKeyboardExtension.appex */,
+				A20000220000000000000001 /* MigalaVoiceWidgetExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A60000010000000000000001 /* MigalaHostApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A90000020000000000000001 /* Build configuration list for PBXNativeTarget "MigalaHostApp" */;
+			buildPhases = (
+				A42000010000000000000001 /* Sources */,
+				A41000010000000000000001 /* Frameworks */,
+				A43000010000000000000001 /* Resources */,
+				A40000010000000000000001 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A31000010000000000000001 /* PBXTargetDependency */,
+				A31000020000000000000001 /* PBXTargetDependency */,
+			);
+			name = MigalaHostApp;
+			packageProductDependencies = (
+				A50000010000000000000001 /* MigalaUI */,
+				A50000020000000000000001 /* MigalaJumpFreeVoice */,
+				A50000030000000000000001 /* MigalaCoreKit */,
+			);
+			productName = MigalaHostApp;
+			productReference = A20000200000000000000001 /* MigalaHostApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A60000020000000000000001 /* MigalaKeyboardExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A90000030000000000000001 /* Build configuration list for PBXNativeTarget "MigalaKeyboardExtension" */;
+			buildPhases = (
+				A42000020000000000000001 /* Sources */,
+				A41000020000000000000001 /* Frameworks */,
+				A43000020000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MigalaKeyboardExtension;
+			packageProductDependencies = (
+				A50000040000000000000001 /* MigalaUI */,
+				A50000050000000000000001 /* MigalaJumpFreeVoice */,
+				A50000060000000000000001 /* MigalaCoreKit */,
+			);
+			productName = MigalaKeyboardExtension;
+			productReference = A20000210000000000000001 /* MigalaKeyboardExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		A60000030000000000000001 /* MigalaVoiceWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A90000040000000000000001 /* Build configuration list for PBXNativeTarget "MigalaVoiceWidgetExtension" */;
+			buildPhases = (
+				A42000030000000000000001 /* Sources */,
+				A41000030000000000000001 /* Frameworks */,
+				A43000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MigalaVoiceWidgetExtension;
+			packageProductDependencies = (
+				A50000070000000000000001 /* MigalaJumpFreeVoice */,
+				A50000080000000000000001 /* MigalaCoreKit */,
+			);
+			productName = MigalaVoiceWidgetExtension;
+			productReference = A20000220000000000000001 /* MigalaVoiceWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A80000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1540;
+				LastUpgradeCheck = 1540;
+			};
+			buildConfigurationList = A90000010000000000000001 /* Build configuration list for PBXProject "MigalaIME" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				zh_CN,
+			);
+			mainGroup = A70000010000000000000001;
+			packageReferences = (
+				A51000010000000000000001 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = A70000020000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A60000010000000000000001 /* MigalaHostApp */,
+				A60000020000000000000001 /* MigalaKeyboardExtension */,
+				A60000030000000000000001 /* MigalaVoiceWidgetExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A43000010000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000020000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+				A10000030000000000000001 /* sys_dict.bin in Resources */,
+				A10000040000000000000001 /* migala3.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A43000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000120000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+				A10000130000000000000001 /* sys_dict.bin in Resources */,
+				A10000140000000000000001 /* migala3.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A43000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000220000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A42000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000010000000000000001 /* MigalaHostApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A42000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000110000000000000001 /* KeyboardExtensionEntry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A42000030000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000210000000000000001 /* MigalaVoiceLiveActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A31000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A60000020000000000000001 /* MigalaKeyboardExtension */;
+			targetProxy = A30000010000000000000001 /* PBXContainerItemProxy */;
+		};
+		A31000020000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A60000030000000000000001 /* MigalaVoiceWidgetExtension */;
+			targetProxy = A30000020000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		AA0000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.10;
+			};
+			name = Debug;
+		};
+		AA0000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.10;
+			};
+			name = Release;
+		};
+		AA0000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaHostApp/MigalaHostApp.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaHostApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				OTHER_LDFLAGS = "$(inherited) -lc++ $(MIGALA_HOST_EXTRA_LDFLAGS)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaHostApp/MigalaHostApp.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaHostApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				OTHER_LDFLAGS = "$(inherited) -lc++ $(MIGALA_HOST_EXTRA_LDFLAGS)";
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AA0000050000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaKeyboardExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.keyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000060000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaKeyboardExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.keyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		AA0000070000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaVoiceWidgetExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.voicewidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000080000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements;
+				CURRENT_PROJECT_VERSION = 121;
+				INFOPLIST_FILE = Apps/MigalaVoiceWidgetExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.voicewidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A90000010000000000000001 /* Build configuration list for PBXProject "MigalaIME" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000010000000000000001 /* Debug */,
+				AA0000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A90000020000000000000001 /* Build configuration list for PBXNativeTarget "MigalaHostApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000030000000000000001 /* Debug */,
+				AA0000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A90000030000000000000001 /* Build configuration list for PBXNativeTarget "MigalaKeyboardExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000050000000000000001 /* Debug */,
+				AA0000060000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A90000040000000000000001 /* Build configuration list for PBXNativeTarget "MigalaVoiceWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000070000000000000001 /* Debug */,
+				AA0000080000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A51000010000000000000001 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A50000010000000000000001 /* MigalaUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaUI;
+		};
+		A50000020000000000000001 /* MigalaJumpFreeVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaJumpFreeVoice;
+		};
+		A50000030000000000000001 /* MigalaCoreKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaCoreKit;
+		};
+		A50000040000000000000001 /* MigalaUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaUI;
+		};
+		A50000050000000000000001 /* MigalaJumpFreeVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaJumpFreeVoice;
+		};
+		A50000060000000000000001 /* MigalaCoreKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaCoreKit;
+		};
+		A50000070000000000000001 /* MigalaJumpFreeVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaJumpFreeVoice;
+		};
+		A50000080000000000000001 /* MigalaCoreKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A51000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = MigalaCoreKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A80000010000000000000001 /* Project object */;
+}

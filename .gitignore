@@ -22,11 +22,17 @@ captures/
 .idea/
 *.iml
 
-# iOS / Xcode
+# iOS / Xcode / SwiftPM
 DerivedData/
 xcuserdata/
 *.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
 build/
+/platforms/ios/.build/
+/platforms/ios/.swiftpm/
+/platforms/ios/MigalaFFI.xcframework/
+/platforms/ios/third-party/
+/platforms/ios/Resources/
 
 # OS & Temp
 .DS_Store

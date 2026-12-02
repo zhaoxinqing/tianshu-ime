@@ -7,8 +7,25 @@
 
 ## 文档索引
 - [项目开发文档（PRD 与跨端技术架构规格 v1.1）](docs/项目开发文档.md)
+- [iOS 客户端架构与免跳转离线语音构建指南](platforms/ios/README.md)
 - [Android 离线语音模型与设备验收](docs/android-m3-voice.md)
 - [Android 本地备份、键位与 Release 签名](docs/android-m4-local-assets.md)
+
+## iOS 本地构建与测试（免跳转离线语音）
+
+iOS 端共享同一套 `crates/migala-core` 原生内核与离线资产（`sys_dict.bin`、`migala3.json`、`.migala-userdict.tsv`、`SenseVoice-Small int8` 模型包），并通过 **`AudioRecordingIntent` + 灵动岛 `LiveActivity` + 隐私门控后台热待命 + App Group / Darwin 通知** 实现**不跳转离开聊天界面的离线语音输入**（支持短按 `🎤` 连续 VAD 听写与长按「空格键」按住说话松手即上屏）。
+
+```sh
+# 1. 编译宿主静态库并执行 Swift 全量核心与免跳转语音测试 + 零联网静态审计
+./scripts/build_ios_xcframework.sh --host-only
+(cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
+python3 scripts/verify_ios_zero_network.py
+
+# 2. 在安装完整 Xcode 的环境中打包 MigalaFFI.xcframework 并打开工程
+./scripts/build_ios_xcframework.sh --ios-required
+./scripts/fetch_sherpa_ios.sh --ios
+open platforms/ios/MigalaIME.xcodeproj
+```
 
 ## Android 本地构建
 

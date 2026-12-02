@@ -71,6 +71,54 @@ fn ffi_typing_lifecycle_and_invalid_handles() {
 }
 
 #[test]
+fn ffi_qwerty_pinyin_scheme_validation_and_userdict_backup() {
+    let storage = tempfile::tempdir().unwrap();
+    let dict = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    let scheme_file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/schemes/migala3.json");
+    let scheme_json = CString::new(std::fs::read_to_string(scheme_file).unwrap()).unwrap();
+    assert_eq!(unsafe { migala_scheme_validate(scheme_json.as_ptr()) }, 0);
+    let bad_scheme = CString::new("{\"invalid\":true}").unwrap();
+    assert_eq!(unsafe { migala_scheme_validate(bad_scheme.as_ptr()) }, -1);
+
+    let dict_c = CString::new(dict.to_str().unwrap()).unwrap();
+    let user_c = CString::new(storage.path().join("ios_user.sqlite3").to_str().unwrap()).unwrap();
+    let id = unsafe { migala_engine_open(dict_c.as_ptr(), user_c.as_ptr(), scheme_json.as_ptr()) };
+    assert_ne!(id, 0);
+    assert_eq!(migala_engine_set_mode(id, 2), 0); // QwertyQuanpin
+    for ch in "zhongguo".chars() {
+        assert_eq!(migala_engine_input_pinyin(id, ch as u32), 0);
+    }
+    let snap: serde_json::Value =
+        serde_json::from_str(&read(migala_engine_snapshot_json(id))).unwrap();
+    assert_eq!(snap["candidates"][0]["text"], "中国");
+    assert_eq!(migala_engine_select_candidate(id, 0), 0);
+
+    let ctx = CString::new("今天去医院").unwrap();
+    let pred_json = read(unsafe { migala_engine_predict_json(id, ctx.as_ptr(), 8) });
+    let preds: Vec<String> = serde_json::from_str(&pred_json).unwrap();
+    assert!(!preds.is_empty());
+
+    let backup = read(unsafe { migala_userdict_backup(user_c.as_ptr()) });
+    assert!(backup.contains("中国"));
+    let backup_c = CString::new(backup).unwrap();
+    let user2_c = CString::new(storage.path().join("ios_user2.sqlite3").to_str().unwrap()).unwrap();
+    assert_eq!(
+        unsafe { migala_userdict_restore(user2_c.as_ptr(), backup_c.as_ptr()) },
+        0
+    );
+    assert_eq!(migala_engine_refresh_user_dict(id), 0);
+    migala_engine_destroy(id);
+}
+
+#[test]
+fn ios_cmigala_header_matches_canonical_ffi_header() {
+    let canonical = include_str!("../include/migala_ffi.h");
+    let ios_copy = include_str!("../../../platforms/ios/Sources/CMigalaFFI/include/cmigala_ffi.h");
+    assert_eq!(canonical, ios_copy);
+}
+
+#[test]
 fn exact_jni_symbol_and_signature_parity() {
     let kotlin = include_str!("../../../platforms/android/core-spi/src/main/kotlin/org/zacard/migalaime/spi/MigalaNative.kt");
     let rust = include_str!("../src/jni_bridge.rs");

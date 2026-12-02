@@ -190,6 +190,42 @@ pub extern "C" fn migala_engine_input_key(id: u64, scalar: u32) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn migala_engine_input_key_deferred(id: u64, scalar: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            let ch = char::from_u32(scalar).ok_or_else(|| invalid("invalid Unicode scalar"))?;
+            engine.input_key_deferred(ch)?;
+            Ok(())
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_input_pinyin(id: u64, scalar: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            let ch = char::from_u32(scalar).ok_or_else(|| invalid("invalid Unicode scalar"))?;
+            engine.input_pinyin_letter(ch)?;
+            Ok(())
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_checkpoint(id: u64) -> i32 {
+    status(guarded(|| {
+        with_engine(id, MigalaEngine::checkpoint_composition)
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_settle(id: u64, keep: bool) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| engine.settle_composition(keep))
+    }))
+}
+
+#[no_mangle]
 pub extern "C" fn migala_engine_backspace(id: u64) -> i32 {
     status(guarded(|| with_engine(id, MigalaEngine::backspace)))
 }
@@ -205,9 +241,40 @@ pub extern "C" fn migala_engine_clear(id: u64) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn migala_engine_refresh_user_dict(id: u64) -> i32 {
+    status(guarded(|| {
+        with_engine(id, MigalaEngine::refresh_user_dictionary)
+    }))
+}
+
+#[no_mangle]
 pub extern "C" fn migala_engine_select_candidate(id: u64, index: u32) -> i32 {
     status(guarded(|| {
         with_engine(id, |engine| engine.select_candidate(index as usize))
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_select_candidate_deferred(id: u64, index: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            engine.select_candidate_deferred(index as usize)
+        })
+    }))
+}
+
+/// # Safety
+/// Non-null strings must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_learn(
+    id: u64,
+    word: *const c_char,
+    pinyin: *const c_char,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| unsafe {
+            engine.user_dict().learn(text(word)?, text(pinyin)?, 1)
+        })
     }))
 }
 
@@ -274,6 +341,41 @@ pub extern "C" fn migala_engine_export_tsv(id: u64) -> *mut c_char {
 pub unsafe extern "C" fn migala_engine_import_tsv(id: u64, tsv: *const c_char) -> i32 {
     status(guarded(|| {
         with_engine(id, |engine| engine.import_tsv(unsafe { text(tsv)? }))
+    }))
+}
+
+/// # Safety
+/// Non-null `scheme_json` must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_scheme_validate(scheme_json: *const c_char) -> i32 {
+    status(guarded(|| {
+        ShuangpinSchemeLoader::from_json(unsafe { text(scheme_json)? })?;
+        Ok(())
+    }))
+}
+
+/// # Safety
+/// Non-null `user_path` must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_userdict_backup(user_path: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let path = unsafe { text(user_path)? };
+        Ok(owned_string(UserDict::open(path).and_then(|u| u.export_tsv())))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// Non-null `user_path` and `tsv` must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_userdict_restore(
+    user_path: *const c_char,
+    tsv: *const c_char,
+) -> i32 {
+    status(guarded(|| {
+        let path = unsafe { text(user_path)? };
+        let body = unsafe { text(tsv)? };
+        UserDict::open(path)?.merge_tsv(body)
     }))
 }
 
