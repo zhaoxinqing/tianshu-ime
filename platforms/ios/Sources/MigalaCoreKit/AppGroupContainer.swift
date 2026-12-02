@@ -170,13 +170,23 @@ public final class AppGroupContainer: @unchecked Sendable {
             } else {
                 let srcSize = (try? fm.attributesOfItem(atPath: bundledDictURL.path)[.size] as? UInt64) ?? 0
                 let dstSize = (try? fm.attributesOfItem(atPath: sysDictURL.path)[.size] as? UInt64) ?? 0
-                needInstall = srcSize > 0 && srcSize != dstSize
+                if srcSize > 0 && srcSize != dstSize {
+                    needInstall = true
+                } else {
+                    needInstall = Self.readDictHeaderTag(bundledDictURL) != Self.readDictHeaderTag(sysDictURL)
+                }
             }
             if needInstall {
                 try atomicCopy(from: bundledDictURL, to: sysDictURL)
             }
         }
         return sysDictURL
+    }
+
+    private static func readDictHeaderTag(_ url: URL) -> Data? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        return try? fh.read(upToCount: 64)
     }
 
     public func atomicWrite(_ data: Data, to destination: URL) throws {

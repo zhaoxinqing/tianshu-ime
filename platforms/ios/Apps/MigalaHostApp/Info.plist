@@ -16,10 +16,12 @@
     <string>TianshuIME</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.2</string>
+    <string>1.2.3</string>
     <key>CFBundleVersion</key>
-    <string>122</string>
+    <string>123</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MigalaAppGroupIdentifier</key>
