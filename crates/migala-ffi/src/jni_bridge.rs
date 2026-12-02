@@ -297,6 +297,28 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_snapshotNative
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_predictNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    context: JString,
+    limit: jint,
+) -> jstring {
+    let ctx_res = if context.is_null() {
+        Ok(None)
+    } else {
+        java_text(&mut env, &context).map(Some)
+    };
+    java_string(&mut env, || {
+        let ctx = ctx_res?;
+        with_engine(id as u64, |engine| {
+            let list = engine.predict_next(ctx.as_deref(), (limit as usize).clamp(1, 24))?;
+            Ok(serde_json::to_string(&list)?)
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_pinNative(
     mut env: JNIEnv,
     _: JObject,
@@ -400,5 +422,25 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion
         let ctx = ctx?;
         let cands = cands?;
         with_reranker(id as u64, |lm| score_reranker(lm, &ctx, &cands))
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_predictRerankerNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    context: JString,
+    seeds_json: JString,
+    limit: jint,
+) -> jstring {
+    let ctx = java_text(&mut env, &context);
+    let seeds = java_text(&mut env, &seeds_json);
+    java_string(&mut env, || {
+        let ctx = ctx?;
+        let seeds = seeds?;
+        with_reranker(id as u64, |lm| {
+            predict_reranker(lm, &ctx, &seeds, limit as usize)
+        })
     })
 }

@@ -156,6 +156,18 @@ impl StaticDictionary {
         let index = partition(0..count, |i| key(record(i)) < (from, to));
         (index < count && key(record(index)) == (from, to)).then(|| u16_at(record(index), 8))
     }
+
+    pub fn bigrams_from(&self, from: u32) -> impl Iterator<Item = (u32, u16)> + '_ {
+        let bytes = &self.mmap[self.sections.bigrams.clone()];
+        let record = move |i: usize| &bytes[i * BIGRAM_LEN..(i + 1) * BIGRAM_LEN];
+        let count = bytes.len() / BIGRAM_LEN;
+        let start = partition(0..count, |i| u32_at(record(i), 0) < from);
+        let end = partition(start..count, |i| u32_at(record(i), 0) <= from);
+        (start..end).map(move |i| {
+            let rec = record(i);
+            (u32_at(rec, 4), u16_at(rec, 8))
+        })
+    }
 }
 
 fn partition(mut range: Range<usize>, mut predicate: impl FnMut(usize) -> bool) -> usize {

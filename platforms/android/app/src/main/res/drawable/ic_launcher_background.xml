@@ -5,29 +5,30 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- iOS Minimalist White Porcelain Gradient Backdrop -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="linear"
-                android:startX="12"
-                android:startY="8"
-                android:endX="98"
-                android:endY="102">
-                <item android:offset="0.0" android:color="#1D63ED" />
-                <item android:offset="0.52" android:color="#3343DB" />
-                <item android:offset="1.0" android:color="#5128C4" />
+                android:startX="18"
+                android:startY="6"
+                android:endX="90"
+                android:endY="104">
+                <item android:offset="0.0" android:color="#FFFFFF" />
+                <item android:offset="0.58" android:color="#F4F6FA" />
+                <item android:offset="1.0" android:color="#E4E9F2" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Subtle top-left radial glow -->
+    <!-- Soft top-center porcelain sheen -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:type="radial"
-                android:centerX="30"
-                android:centerY="26"
-                android:gradientRadius="62">
-                <item android:offset="0.0" android:color="#38FFFFFF" />
+                android:centerX="54"
+                android:centerY="20"
+                android:gradientRadius="64">
+                <item android:offset="0.0" android:color="#80FFFFFF" />
                 <item android:offset="1.0" android:color="#00FFFFFF" />
             </gradient>
         </aapt:attr>

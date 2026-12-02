@@ -29,8 +29,8 @@ internal data class Key(
 )
 
 const val KEYBOARD_HEADER_DP = 50
-const val KEYBOARD_BODY_DP = 216
-private const val PREEDIT_DP = 18
+const val KEYBOARD_BODY_DP = 194
+private const val PREEDIT_DP = 24
 
 internal class KeyboardLayout(private val dp: Float) {
     private val keys = mutableListOf<Key>()
@@ -144,13 +144,25 @@ internal class KeyboardLayout(private val dp: Float) {
 
     private fun buildToolbar(width: Float, state: KeyboardUiState) {
         if (state.voiceStatus.isNotEmpty()) {
-            val cancelWidth = 42 * dp
+            val btnW = 38 * dp
+            val top = 3 * dp
+            val bottom = headerHeight - 3 * dp
+            var right = width - 6 * dp
             keys += Key(
                 "✕",
-                RectF(width - cancelWidth - 8 * dp, 6 * dp, width - 8 * dp, headerHeight - 6 * dp),
+                RectF(right - btnW, top, right, bottom),
                 KeyboardAction.VoiceCancel,
                 plain = true,
             )
+            right -= btnW + 2 * dp
+            if (!state.privateInput) {
+                keys += Key(
+                    "🎤",
+                    RectF(right - btnW, top, right, bottom),
+                    KeyboardAction.Voice,
+                    plain = true,
+                )
+            }
             return
         }
         val padX = 5 * dp
@@ -263,16 +275,74 @@ internal class KeyboardLayout(private val dp: Float) {
         stripOffset: Float,
         gridOffset: Float,
         preeditSlotWidths: List<Float>,
+        gridLeft: Float = 0f,
         candidateWidth: (String) -> Float,
     ): Boolean {
-        if (state.voiceStatus.isNotEmpty() || (!state.composition.active && state.composition.candidates.isEmpty())) {
+        if (state.voiceStatus.isNotEmpty()) {
             buildToolbar(width, state)
             return false
         }
-        // Clickable per-syllable preedit hitboxes so user can tap any syllable to re-select its pinyin!
+        // Post-commit Next-Word Prediction bar (`自动联想词`) when idle after committing Chinese text
+        if (!state.composition.active && state.composition.candidates.isEmpty()) {
+            if (state.predictions.isEmpty()) {
+                buildToolbar(width, state)
+                return false
+            }
+            var stripLeft = 4 * dp
+            if (state.allowChinese) {
+                val iconW = 36 * dp
+                keys += Key(
+                    "${state.settings.chineseMode.shortLabel} ▾",
+                    RectF(4 * dp, 3 * dp, 4 * dp + iconW, headerHeight - 3 * dp),
+                    KeyboardAction.TogglePinyin,
+                    control = "mode_icon",
+                    plain = true,
+                    accent = true,
+                )
+                stripLeft = 6 * dp + iconW
+            }
+            val clearW = 36 * dp
+            val stripRight = (width - clearW - 2 * dp).coerceAtLeast(stripLeft)
+            val strip = RectF(stripLeft, 0f, stripRight, headerHeight)
+            val widths = state.predictions.mapIndexed { idx, word ->
+                val extra = if (idx == 0 && state.aiPromotedText == word) 14 * dp else 0f
+                (candidateWidth(word) + extra).coerceIn(44 * dp, maxOf(44 * dp, stripRight - stripLeft))
+            }
+            stripLimit = (widths.sum() - (stripRight - stripLeft)).coerceAtLeast(0f)
+            var left = stripLeft - stripOffset.coerceIn(0f, stripLimit)
+            state.predictions.forEachIndexed { idx, word ->
+                val right = left + widths[idx]
+                val promoted = idx == 0 && state.aiPromotedText == word
+                if (right > stripLeft && left < stripRight) {
+                    keys += Key(
+                        word,
+                        RectF(left, 0f, right, headerHeight),
+                        KeyboardAction.SelectPrediction(word),
+                        gesture = Gesture.StripScroll,
+                        accent = idx == 0 && !promoted,
+                        plain = true,
+                        aiHighlight = promoted,
+                        clip = strip,
+                    )
+                }
+                left = right
+            }
+            keys += Key(
+                "×",
+                RectF(stripRight, 0f, width, headerHeight),
+                KeyboardAction.Clear,
+                control = "clear_predictions",
+                plain = true,
+                mutedText = true,
+            )
+            return false
+        }
+        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo] [ren]`) so user can tap ANY character's
+        // syllable to switch the left pinyin column and re-select that character's pinyin!
         if (state.composition.active && preeditSlotWidths.isNotEmpty()) {
-            var px = 10 * dp
-            val maxRight = width - 64 * dp
+            var px = 8 * dp
+            val gap = 4 * dp
+            val maxRight = width - 58 * dp
             preeditSlotWidths.forEachIndexed { idx, w ->
                 if (px < maxRight && w > 0f) {
                     val right = (px + w).coerceAtMost(maxRight)
@@ -283,7 +353,7 @@ internal class KeyboardLayout(private val dp: Float) {
                         control = "preedit_slot_$idx",
                         plain = true,
                     )
-                    px = right
+                    px = right + gap
                 }
             }
         }
@@ -334,16 +404,17 @@ internal class KeyboardLayout(private val dp: Float) {
             )
         }
         if (expanded && candidates.isNotEmpty()) {
-            val viewport = RectF(0f, headerHeight, width, height)
+            val viewport = RectF(gridLeft, headerHeight, width, height)
+            val availW = (width - gridLeft).coerceAtLeast(1f)
             val cellHeight = 42 * dp
-            val columns = (width / (84 * dp)).toInt().coerceAtLeast(1)
-            val cellWidth = width / columns
+            val columns = (availW / (76 * dp)).toInt().coerceAtLeast(1)
+            val cellWidth = availW / columns
             gridLimit = ((candidates.size + columns - 1) / columns * cellHeight - viewport.height()).coerceAtLeast(0f)
             candidates.forEachIndexed { index, candidate ->
                 val y = headerHeight + index / columns * cellHeight - gridOffset.coerceIn(0f, gridLimit)
                 val promoted = index == 0 && state.aiPromotedText == candidate.text
                 if (y + cellHeight > headerHeight && y < height) {
-                    val left = index % columns * cellWidth
+                    val left = gridLeft + index % columns * cellWidth
                     keys += Key(
                         candidate.text,
                         RectF(left, y, left + cellWidth, y + cellHeight),
@@ -395,17 +466,15 @@ internal class KeyboardLayout(private val dp: Float) {
         preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ) {
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
-        val x = floatArrayOf(0f, .145f, .395f, .645f, .87f, 1f).map { it * width }
+        // Widened side columns: Left 17.5%, Center 3×21.0% = 63.0%, Right (Backspace/Clear/Return) 19.5%!
+        val x = floatArrayOf(0f, .175f, .385f, .595f, .805f, 1f).map { it * width }
         val composition = state.composition
         val isT9Quanpin = state.settings.chineseMode == ChineseInputMode.T9Quanpin
 
-        // Bug #1 & #2 Fix:
-        // 1) Whenever `pinyinChoices` has options (even on odd digits >= 3 or when all slots are locked!),
-        //    keep them clickable so per-syllable pinyin selection NEVER fails or disappears!
-        // 2) Always pad to >= 4 slots so the left column NEVER collapses or leaves empty holes!
+        // Render left pinyin/punctuation column BEFORE checking `expanded`, so even when the user taps
+        // `∨` to expand the candidate grid, the left pinyin column stays visible and scrollable!
         val rawSide: List<SideItem> = when {
             composition.digits.isEmpty() -> punctuation.map { SideItem(it, KeyboardAction.Text(it)) }
             composition.pinyinChoices.isNotEmpty() -> {
@@ -425,6 +494,8 @@ internal class KeyboardLayout(private val dp: Float) {
             }
         }
         sideKeys(padSideToFour(rawSide), x[1], top, row * 4, sideOffset, 4)
+
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, gridLeft = x[1], candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
@@ -482,7 +553,7 @@ internal class KeyboardLayout(private val dp: Float) {
         )
         keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
-        if (!state.privateInput) keys += Key("🎤", cell(4, 1), KeyboardAction.Voice)
+        keys += Key("清空", cell(4, 1), KeyboardAction.Clear, control = "clear_key")
         keys += Key(state.enterLabel, cell(4, 2, 2), KeyboardAction.Enter, accent = true)
     }
 
@@ -497,7 +568,7 @@ internal class KeyboardLayout(private val dp: Float) {
         preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ) {
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, gridLeft = 0f, candidateWidth = candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
         val unit = width / 10f
@@ -532,10 +603,10 @@ internal class KeyboardLayout(private val dp: Float) {
             add(Key("123", RectF(), KeyboardAction.Switch(Panels.Number)) to 1.15f)
             add(Key("符", RectF(), KeyboardAction.Switch(Panels.Symbols)) to .85f)
             add(Key("中 / 英", RectF(), KeyboardAction.Switch(Panels.English)) to 1.25f)
-            add(Key("空格", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.45f)
+            add(Key("空格", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.2f)
             add(Key("，", RectF(), KeyboardAction.Text("，"), secondaryAction = KeyboardAction.Text(",")) to .8f)
             add(Key("。", RectF(), KeyboardAction.Text("。"), secondaryAction = KeyboardAction.Text(".")) to .8f)
-            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.7f)
+            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.95f)
         }
         weightedRow(bottom, width, top + 3 * row, height)
     }
@@ -571,9 +642,9 @@ internal class KeyboardLayout(private val dp: Float) {
             add(Key("符", RectF(), KeyboardAction.Switch(Panels.Symbols)) to .8f)
             if (state.allowChinese) add(Key("中 / 英", RectF(), KeyboardAction.Switch(Panels.Chinese)) to 1.15f)
             add(Key(",", RectF(), KeyboardAction.Text(",")) to .8f)
-            add(Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.6f)
+            add(Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.35f)
             add(Key(".", RectF(), KeyboardAction.Text(".")) to .8f)
-            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.7f)
+            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.95f)
         }
         weightedRow(bottom, width, top + 3 * row, height)
     }
@@ -583,8 +654,8 @@ internal class KeyboardLayout(private val dp: Float) {
         val top = headerHeight
         val bodyHeight = (height - top).coerceAtLeast(0f)
         val row = bodyHeight / 4f
-        val side = width * .16f
-        val center = width * .22f
+        val side = width * .18f
+        val center = width * .205f
         sideKeys(math.map { SideItem(it, KeyboardAction.Text(if (it == "−") "-" else it)) }, side, top, bodyHeight, sideOffset, 5)
         "1234567890.@".forEachIndexed { i, char ->
             val x = side + (i % 3) * center

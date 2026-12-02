@@ -109,7 +109,7 @@ class MainActivity : Activity() {
             setTextColor(primaryText)
             setPadding(dp(4), dp(4), dp(4), dp(2))
         })
-        content.addView(text("零联网权限 · 纯离线中文九宫格双拼 / 全拼 / AI 语义重排", 13.5f).apply {
+        content.addView(text("v1.2.0 · 零联网权限 · 纯离线九宫格双拼 / 超级简拼 / Qwen3 蒸馏 AI", 13.5f).apply {
             setTextColor(secondaryText)
             setPadding(dp(4), 0, dp(4), dp(14))
         })
@@ -123,7 +123,7 @@ class MainActivity : Activity() {
             card.addView(styledButton("1. 在系统设置中启用", primary = true) {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
             })
-            chooseInputMethod = styledButton("2. 选择米旮旯输入法", primary = false) {
+            chooseInputMethod = styledButton("2. 选择天枢输入法", primary = false) {
                 inputMethods.showInputMethodPicker()
             }
             card.addView(chooseInputMethod)
@@ -131,7 +131,7 @@ class MainActivity : Activity() {
 
         // 2. Sandbox Card
         content.addView(card("输入测试沙盒") { card ->
-            card.addView(text("支持九宫格米旮旯3双拼（8146→中国）、九宫格全拼与 26 键全拼。试试先输入「今天去医院」再打「guahao」验证 AI 语义重排。", 13.5f).apply {
+            card.addView(text("支持九宫格天枢双拼（支持顶部点选任意字胶囊逐字改拼音）、九宫格全拼与 26 键全拼。试试输入「今天去医院」体验 AI 自动联想与语义重排。", 13.5f).apply {
                 setTextColor(secondaryText)
             })
             card.addView(field("普通文本（可在此实测打字与 AI 重排）", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))
@@ -275,7 +275,7 @@ class MainActivity : Activity() {
             addAssetButton(card, "导入键位 JSON") { pickLocalAsset(LocalAssetOperations.Action.ImportScheme) }
             addAssetButton(card, "导出当前键位 JSON") { pickLocalAsset(LocalAssetOperations.Action.ExportScheme) }
             addAssetButton(card, "恢复默认键位") {
-                AlertDialog.Builder(this).setTitle("恢复米旮旯3默认键位？")
+                AlertDialog.Builder(this).setTitle("恢复天枢默认双拼键位？")
                     .setMessage("将移除当前自定义方案，下次打开键盘时生效。")
                     .setPositiveButton("恢复") { _, _ -> if (!localAssets.resetScheme()) assetBusy() }
                     .setNegativeButton("取消", null).show()
@@ -315,7 +315,7 @@ class MainActivity : Activity() {
 
         // 7. Privacy Card
         content.addView(card("隐私声明") { card ->
-            card.addView(text("米旮旯输入法彻底移除了联网权限。键位、词库学习与离线 AI 重排全部在本机完成，不上传任何按键或文本。仅主动触发离线语音时才申请麦克风权限；密码框自动停用中文、AI 与语音。", 13.5f).apply {
+            card.addView(text("天枢输入法彻底移除了联网权限。键位、词库学习与离线 AI 重排全部在本机完成，不上传任何按键或文本。仅主动触发离线语音时才申请麦克风权限；密码框自动停用中文、AI 与语音。", 13.5f).apply {
                 setTextColor(secondaryText)
             })
         })
@@ -629,7 +629,7 @@ class MainActivity : Activity() {
         val selected = current?.let(ComponentName::unflattenFromString) == component
         enabledStatus.text = if (enabled) "✓ 系统状态 · 已启用" else "○ 系统状态 · 未启用"
         enabledStatus.setTextColor(if (enabled) accentColor else secondaryText)
-        selectedStatus.text = if (selected) "✓ 当前输入法 · 米旮旯" else "○ 当前输入法 · 其他"
+        selectedStatus.text = if (selected) "✓ 当前输入法 · 天枢输入法" else "○ 当前输入法 · 其他"
         selectedStatus.setTextColor(if (selected) accentColor else secondaryText)
         chooseInputMethod.isEnabled = enabled
     }

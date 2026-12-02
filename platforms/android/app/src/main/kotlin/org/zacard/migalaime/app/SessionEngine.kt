@@ -2,6 +2,7 @@ package org.zacard.migalaime.app
 
 import android.content.Context
 import android.os.Build
+import org.json.JSONArray
 import org.json.JSONObject
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
@@ -43,6 +44,7 @@ internal interface SessionEngine : Closeable {
     fun pin(candidate: Candidate)
     fun block(candidate: Candidate)
     fun snapshot(): EngineSnapshot
+    fun predictNext(context: String?, limit: Int = 10): List<String> = emptyList()
 }
 
 internal class NativeSessionEngine(
@@ -66,6 +68,10 @@ internal class NativeSessionEngine(
     override fun pin(candidate: Candidate) = native.pin(candidate.text, candidate.pinyin, !candidate.pinned)
     override fun block(candidate: Candidate) = native.block(candidate.text, candidate.pinyin, true)
     override fun snapshot() = parseSnapshot(native.snapshotJson())
+    override fun predictNext(context: String?, limit: Int): List<String> = runCatching {
+        val arr = JSONArray(native.predictJson(context, limit))
+        List(arr.length()) { arr.getString(it) }
+    }.getOrDefault(emptyList())
     override fun close() = native.close()
 
     companion object {

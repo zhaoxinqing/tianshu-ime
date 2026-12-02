@@ -75,6 +75,7 @@ internal class InputSessionCoordinator(
         val safeClip = clipboardSnippet?.takeIf { !bridge.route.privateInput && bridge.route.allowLearning }
         state = state.copy(
             composition = Composition(),
+            predictions = emptyList(),
             enterLabel = bridge.route.enterLabel,
             allowChinese = bridge.route.allowChinese,
             privateInput = bridge.route.privateInput,
@@ -101,7 +102,7 @@ internal class InputSessionCoordinator(
         allowAiVolatile = false
         editor?.detach()
         editor = null
-        state = state.copy(composition = Composition(), aiPromotedText = null, clipboardSuggestion = null)
+        state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null, clipboardSuggestion = null)
         publish()
         resetEngine(token, clearContext = true)
     }
@@ -187,7 +188,7 @@ internal class InputSessionCoordinator(
         reranker?.cancelPending()
         if (clearContext) rollingContext = ""
         editor?.discardComposition()
-        state = state.copy(composition = Composition(), aiPromotedText = null)
+        state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
         publish()
         resetEngine(token, clearContext)
     }
@@ -255,6 +256,44 @@ internal class InputSessionCoordinator(
                 }
             }
             KeyboardAction.Voice -> if (!bridge.route.privateInput) voice()
+            is KeyboardAction.SelectPrediction -> {
+                if (state.composition.active) return
+                val text = action.text
+                if (text.isEmpty()) return
+                val result = bridge.commit(text)
+                if (result.blocked || result == EditorActionBridge.CommitResult.Unconfirmed) {
+                    state = state.copy(predictions = emptyList(), aiPromotedText = null)
+                    publish()
+                    reportCommitIssue(result)
+                    return
+                }
+                if (bridge.route.allowLearning && !bridge.route.privateInput) {
+                    val nextCtx = (rollingContext + text).takeLast(MAX_ROLLING_CONTEXT)
+                    rollingContext = nextCtx
+                    submit { token ->
+                        val native = prepareEngine(token)
+                        native.setContext(nextCtx)
+                        Effect(composition = Composition(), predictContext = nextCtx)
+                    }
+                } else {
+                    rollingContext = ""
+                    state = state.copy(predictions = emptyList(), aiPromotedText = null)
+                    publish()
+                }
+            }
+            KeyboardAction.Clear -> {
+                if (!state.composition.active) {
+                    // One-tap clear of post-commit predictions (`一键清空联想词`)
+                    if (state.predictions.isNotEmpty() || state.aiPromotedText != null) {
+                        compositionRevision.incrementAndGet()
+                        reranker?.cancelPending()
+                        state = state.copy(predictions = emptyList(), aiPromotedText = null)
+                        publish()
+                    }
+                    return
+                }
+                submit { token -> ChineseAction(action, prepareEngine(token)).apply() }
+            }
             else -> {
                 // Auto-hide clipboard banner once user begins typing
                 if (state.clipboardSuggestion != null && (action is KeyboardAction.Digit || action is KeyboardAction.Pinyin || action is KeyboardAction.Text)) {
@@ -378,6 +417,31 @@ internal class InputSessionCoordinator(
                         aiPromoted = syncOutcome.candidates.firstOrNull()?.text?.takeIf { syncOutcome.promoted },
                     )
                 }
+            } else if (stage1Comp != null && !stage1Comp.active && effect.direct == null &&
+                (effect.commit != null || effect.predictContext != null)
+            ) {
+                // Post-commit next-word predictions (Stage-1 lexicon/bigrams + Stage-2 local GPT-2 LM)!
+                val nextCtx = effect.predictContext
+                    ?: (rollingContextVolatile + effect.commit.orEmpty()).takeLast(MAX_ROLLING_CONTEXT)
+                val seeds = engine?.predictNext(nextCtx, 10).orEmpty()
+                if (seeds.isNotEmpty() && allowAiVolatile && reranker != null) {
+                    val syncPred = reranker.predictWithSyncWindow(nextCtx, seeds, limit = 10, syncBudgetMs = 10L) { _, latePred ->
+                        postToUi {
+                            applyLateAsyncPrediction(token, compRev, nextCtx, latePred)
+                        }
+                    }
+                    if (syncPred != null && generation == token && compositionRevision.get() == compRev) {
+                        effect = effect.copy(
+                            predictions = syncPred.predictions,
+                            aiPromoted = syncPred.predictions.firstOrNull()?.takeIf { syncPred.promoted },
+                        )
+                    } else {
+                        effect = effect.copy(predictions = seeds)
+                    }
+                } else {
+                    reranker?.cancelPending()
+                    effect = effect.copy(predictions = seeds)
+                }
             } else if (stage1Comp != null) {
                 reranker?.cancelPending()
             }
@@ -435,6 +499,24 @@ internal class InputSessionCoordinator(
         }
     }
 
+    private fun applyLateAsyncPrediction(
+        token: Long,
+        expectedRev: Long,
+        expectedContext: String,
+        outcome: NeuralRerankerSession.PredictionOutcome,
+    ) {
+        val bridge = editor ?: return
+        if (closed || generation != token || activeUiCompRev != expectedRev || compositionRevision.get() != expectedRev) return
+        if (state.composition.active || state.predictions.isEmpty() || rollingContext != expectedContext) return
+        if (!state.settings.neuralRerankEnabled) return
+        state = state.copy(
+            predictions = outcome.predictions,
+            aiPromotedText = outcome.predictions.firstOrNull()?.takeIf { outcome.promoted },
+            aiModelActive = isAiActiveFor(bridge),
+        )
+        publish()
+    }
+
     private fun settleCommit(token: Long, effect: Effect, result: EditorActionBridge.CommitResult) {
         if (closed) return
         worker.execute {
@@ -469,7 +551,7 @@ internal class InputSessionCoordinator(
             if (generation != token) return@postToUi
             reranker?.cancelPending()
             editor?.discardComposition()
-            state = state.copy(composition = Composition(), aiPromotedText = null)
+            state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
             publish()
             reportEngineError()
         }
@@ -518,14 +600,26 @@ internal class InputSessionCoordinator(
             } else if (!state.composition.active) bridge.startComposition()
             val activeAi = isAiActiveFor(bridge)
             allowAiVolatile = activeAi
+            val nextPredictions = if (!it.active && effect.direct == null && bridge.route.allowLearning && !bridge.route.privateInput) {
+                effect.predictions
+            } else {
+                emptyList()
+            }
             state = state.copy(
                 composition = it,
+                predictions = nextPredictions,
                 aiPromotedText = effect.aiPromoted,
                 aiModelActive = activeAi,
             )
             publish()
         }
-        effect.direct?.let { deliverDirect(bridge, it) }
+        effect.direct?.let {
+            if (state.predictions.isNotEmpty() || state.aiPromotedText != null) {
+                state = state.copy(predictions = emptyList(), aiPromotedText = null)
+                publish()
+            }
+            deliverDirect(bridge, it)
+        }
     }
 
     private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
@@ -609,6 +703,8 @@ internal class InputSessionCoordinator(
         val candidate: Boolean = false,
         val checkpoint: Boolean = false,
         val aiPromoted: String? = null,
+        val predictions: List<String> = emptyList(),
+        val predictContext: String? = null,
     )
 
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {

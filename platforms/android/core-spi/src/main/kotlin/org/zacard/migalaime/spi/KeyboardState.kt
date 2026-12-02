@@ -12,7 +12,7 @@ object Panels {
 }
 
 enum class ChineseInputMode(val nativeCode: Int, val displayName: String, val shortLabel: String) {
-    T9Shuangpin(0, "九宫格米旮旯3双拼", "米旮旯3"),
+    T9Shuangpin(0, "九宫格天枢双拼", "天枢双拼"),
     T9Quanpin(1, "九宫格全拼", "九宫全拼"),
     QwertyQuanpin(2, "26键全拼", "26全拼");
 
@@ -138,6 +138,7 @@ data class SchemeKeyHints(val digits: List<Row>) {
 
 data class KeyboardUiState(
     val composition: Composition = Composition(),
+    val predictions: List<String> = emptyList(),
     val settings: KeyboardSettings = KeyboardSettings(),
     val enterLabel: String = "↵",
     val allowChinese: Boolean = true,
@@ -162,6 +163,7 @@ sealed interface KeyboardAction {
     data class Digit(val value: Int) : KeyboardAction
     data class Text(val value: String, val cursorInsidePair: Boolean = false) : KeyboardAction
     data class Select(val index: Int, val candidate: Candidate) : KeyboardAction
+    data class SelectPrediction(val text: String) : KeyboardAction
     data class Lock(val choice: PinyinChoice) : KeyboardAction
     data class FocusSlot(val index: Int) : KeyboardAction
     data class Pin(val candidate: Candidate) : KeyboardAction

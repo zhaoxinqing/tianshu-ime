@@ -4,9 +4,10 @@ use std::{
 };
 
 use crate::{
+    acronym::LexiconAux,
     dictionary::{log_probability, StaticDictionary},
     english,
-    full_pinyin::{build_qwerty_dag, build_t9_quanpin_dag, SyllableEdge},
+    full_pinyin::{build_qwerty_dag, build_t9_quanpin_dag, char_to_t9, SyllableEdge},
     fuzzy::FuzzyConfig,
     session::{CommittedSegment, InputMode},
     user_dict::{now, pinyin_text},
@@ -72,6 +73,7 @@ pub(crate) fn decode(
     session: &InputSession,
     scheme: &ShuangpinScheme,
     dictionary: &StaticDictionary,
+    aux: &LexiconAux,
     user_cache: &UserCache,
     last_committed_static_id: Option<u32>,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
@@ -109,6 +111,9 @@ pub(crate) fn decode(
                 filter_pos,
                 None,
             )?;
+            if session.span_locks.is_empty() && session.boundaries.is_empty() {
+                inject_t9_super_jianpin(&session.digits, dictionary, aux, user_cache, &mut results);
+            }
             inject_t9_english(&session.digits, &mut results);
             Ok((results, pinyin))
         }
@@ -134,6 +139,15 @@ pub(crate) fn decode(
                 filter_pos,
                 Some((&session.letters, &session.boundaries, &session.span_locks)),
             )?;
+            if session.span_locks.is_empty() && session.boundaries.is_empty() {
+                inject_qwerty_super_jianpin(
+                    &session.letters,
+                    dictionary,
+                    aux,
+                    user_cache,
+                    &mut results,
+                );
+            }
             inject_qwerty_english(&session.letters, &session.raw_letters, &mut results);
             Ok((results, pinyin))
         }
@@ -305,8 +319,160 @@ fn decode_shuangpin(
     let mut results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
         (node_end * 2).min(session.digits.len())
     });
+    promote_shuangpin_per_char_selection(session, dictionary, user_cache, size, &mut results);
     inject_t9_english(&session.digits, &mut results);
     Ok((results, pinyin_candidates))
+}
+
+/// Multi-syllable Shuangpin UX enhancement:
+/// 1) Prevents 8 whole-sentence combinations from crowding out prefix words & single characters:
+///    when `size >= 3` (or when `slot == 0` is locked/focused), keeps only the top 2 whole-sentence
+///    guesses at `#1..#2` and immediately surfaces 2-char prefixes + 1st-syllable single chars at `#3+`
+///    so progressive character-by-character selection is always visible without scrolling!
+/// 2) When the user focuses or locks a non-zero syllable capsule `target_k > 0` (e.g. fixing the 2nd or
+///    3rd character of a multi-char name/phrase), synthesizes in-place single-character substitution
+///    full-sentence candidates right at `#2..#6` (e.g. `张伟人` -> `张伟仁 / 张伟任 / 张伟忍`)!
+fn promote_shuangpin_per_char_selection(
+    session: &InputSession,
+    dictionary: &StaticDictionary,
+    user_cache: &UserCache,
+    size: usize,
+    results: &mut Vec<Candidate>,
+) {
+    if size < 2 || results.is_empty() {
+        return;
+    }
+    let total_units = session.digits.len();
+    let completed = total_units / 2;
+
+    // Part A: If user actively focused or locked a non-zero completed slot `k > 0`, generate
+    // in-place single-char substitutions for slot `k` on top of the best full-span sentence!
+    if let Some(target_k) = session
+        .last_edited_slot
+        .or(session.focus_slot)
+        .filter(|&k| k > 0 && k < completed)
+    {
+        if let Some(base) = results
+            .iter()
+            .find(|c| {
+                c.segment.consumed_units == total_units
+                    && c.segment.syllables.len() == size
+                    && c.text.chars().count() == size
+            })
+            .cloned()
+        {
+            let target_syl = session
+                .locks
+                .iter()
+                .find(|&&(idx, _)| idx == target_k)
+                .map(|&(_, id)| id)
+                .unwrap_or(base.segment.syllables[target_k]);
+            let base_chars: Vec<char> = base.text.chars().collect();
+            let r = dictionary.advance(0..dictionary.len(), 0, target_syl);
+            let exact_end = dictionary.exact_end(r.clone(), 1);
+            let mut variants: Vec<Candidate> = Vec::new();
+            for entry in dictionary.range(r.start..exact_end).take(8) {
+                let mut entry_chars = entry.word.chars();
+                let (Some(rep_ch), None) = (entry_chars.next(), entry_chars.next()) else {
+                    continue;
+                };
+                if rep_ch == base_chars[target_k] {
+                    continue;
+                }
+                let py_single = target_syl.spelling();
+                if is_user_blocked(user_cache, target_syl, entry.word, py_single) {
+                    continue;
+                }
+                let mut new_chars = base_chars.clone();
+                new_chars[target_k] = rep_ch;
+                let new_text: String = new_chars.into_iter().collect();
+                let mut new_syls = base.segment.syllables.clone();
+                new_syls[target_k] = target_syl;
+                let new_py = pinyin_text(new_syls.iter().copied());
+                variants.push(Candidate {
+                    text: new_text,
+                    pinyin: new_py,
+                    score: base.score - 0.5,
+                    kind: CandidateKind::WholeSentence,
+                    consumed_syllables: size,
+                    pinned: false,
+                    corrected: false,
+                    user_boosted: false,
+                    segment: CommittedSegment {
+                        text: String::new(),
+                        syllables: new_syls,
+                        last_static_id: None,
+                        consumed_units: total_units,
+                    },
+                });
+                if variants.len() >= 5 {
+                    break;
+                }
+            }
+            let mut inserted = 0usize;
+            for var in variants {
+                if results.iter().any(|c| c.text == var.text) {
+                    continue;
+                }
+                let pos = (1 + inserted).min(results.len());
+                results.insert(pos, var);
+                inserted += 1;
+            }
+        }
+    }
+
+    // Part B: Surface prefix words & 1st-syllable single characters right behind the top 2~3
+    // whole-sentence candidates so the user is NEVER trapped in 8+ full-sentence combinations!
+    let slot0_explicit =
+        session.last_edited_slot == Some(0) || session.locks.iter().any(|&(idx, _)| idx == 0);
+    if size < 3 && !slot0_explicit {
+        return;
+    }
+
+    let keep_full = 2usize;
+    let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
+    let mut deferred_full: Vec<Candidate> = Vec::new();
+    let mut prefixes: Vec<Candidate> = Vec::new();
+    let mut singles: Vec<Candidate> = Vec::new();
+    let mut others: Vec<Candidate> = Vec::new();
+
+    for cand in results.drain(..) {
+        if cand.pinned && head.len() < 4 {
+            head.push(cand);
+        } else if cand.segment.consumed_units == total_units {
+            if head.len() < keep_full {
+                head.push(cand);
+            } else {
+                deferred_full.push(cand);
+            }
+        } else if cand.kind == CandidateKind::Prefix {
+            prefixes.push(cand);
+        } else if cand.kind == CandidateKind::Character {
+            singles.push(cand);
+        } else {
+            others.push(cand);
+        }
+    }
+
+    results.extend(head);
+    if slot0_explicit {
+        // User explicitly locked/focused syllable 0 -> put top 5 single chars right at #3!
+        let take_singles = singles.len().min(5);
+        results.extend(singles.drain(..take_singles));
+        let take_prefixes = prefixes.len().min(3);
+        results.extend(prefixes.drain(..take_prefixes));
+    } else {
+        // Multi-char input (3+ syllables) -> put top 2 prefix phrases + top 4 single chars right at #3..#8!
+        let take_prefixes = prefixes.len().min(2);
+        results.extend(prefixes.drain(..take_prefixes));
+        let take_singles = singles.len().min(4);
+        results.extend(singles.drain(..take_singles));
+    }
+    // Keep remaining full-span candidates, prefixes, and characters accessible in expanded grid
+    results.extend(deferred_full);
+    results.extend(prefixes);
+    results.extend(singles);
+    results.extend(others);
 }
 
 #[allow(clippy::type_complexity)]
@@ -485,6 +651,241 @@ fn inject_t9_english(digits: &[u8], results: &mut Vec<Candidate>) {
         };
         let pos = (insert_at + offset).min(results.len());
         results.insert(pos, cand);
+    }
+}
+
+fn is_user_blocked(user_cache: &UserCache, first: SyllableId, word: &str, pinyin: &str) -> bool {
+    user_cache.get(&first).is_some_and(|rows| {
+        rows.iter()
+            .any(|(uw, _)| uw.blocked && uw.word == word && uw.pinyin == pinyin)
+    })
+}
+
+fn inject_qwerty_super_jianpin(
+    letters: &str,
+    dictionary: &StaticDictionary,
+    aux: &LexiconAux,
+    user_cache: &UserCache,
+    results: &mut Vec<Candidate>,
+) {
+    let total = letters.len();
+    if !(2..=12).contains(&total) {
+        return;
+    }
+
+    let mut extras: Vec<Candidate> = Vec::new();
+
+    // 1. UserDict personal multi-syllable acronym matches
+    if !user_cache.is_empty() {
+        for rows in user_cache.values() {
+            for (uw, ids) in rows {
+                if uw.blocked || (uw.frequency == 0 && !uw.pinned) || ids.len() < 2 {
+                    continue;
+                }
+                if ids.len() == total
+                    && ids
+                        .iter()
+                        .zip(letters.as_bytes().iter())
+                        .all(|(sid, &ch)| sid.spelling().as_bytes().first() == Some(&ch))
+                {
+                    extras.push(Candidate {
+                        text: uw.word.clone(),
+                        pinyin: uw.pinyin.clone(),
+                        score: -6.5 + uw.user_boost(now()),
+                        kind: CandidateKind::Word,
+                        consumed_syllables: ids.len(),
+                        pinned: uw.pinned,
+                        corrected: false,
+                        user_boosted: true,
+                        segment: CommittedSegment {
+                            text: String::new(),
+                            syllables: ids.clone(),
+                            last_static_id: None,
+                            consumed_units: total,
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. StaticDictionary O(1) Super Jianpin index (`aq` -> 安全, `da` -> 答案, `ylsf` -> 一路顺风)
+    for &id in aux.qwerty_ids(letters) {
+        let Some(entry) = dictionary.entry(id as usize) else {
+            continue;
+        };
+        let syls: Vec<SyllableId> = entry.syllables().collect();
+        let Some(&first_syl) = syls.first() else {
+            continue;
+        };
+        let py = pinyin_text(syls.iter().copied());
+        if is_user_blocked(user_cache, first_syl, entry.word, &py) {
+            continue;
+        }
+        extras.push(Candidate {
+            text: entry.word.to_owned(),
+            pinyin: py,
+            score: calibrated_static_score(entry.frequency, syls.len()) - 1.2,
+            kind: CandidateKind::Word,
+            consumed_syllables: syls.len(),
+            pinned: false,
+            corrected: false,
+            user_boosted: false,
+            segment: CommittedSegment {
+                text: String::new(),
+                syllables: syls,
+                last_static_id: Some(entry.id),
+                consumed_units: total,
+            },
+        });
+    }
+
+    if extras.is_empty() {
+        return;
+    }
+
+    // Keep genuine exact full-pinyin head (e.g. `da` -> `#1 大`, then `#2 答案`; `aq` -> `#1 安全`)
+    let exact_front = results
+        .iter()
+        .take_while(|c| {
+            c.segment.consumed_units == total && !c.corrected && c.consumed_syllables < total
+        })
+        .count();
+    let insert_base = if exact_front > 0 && results[0].consumed_syllables == 1 {
+        1
+    } else {
+        exact_front.min(2)
+    };
+
+    let mut inserted = 0usize;
+    for cand in extras {
+        if results
+            .iter()
+            .any(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
+        {
+            continue;
+        }
+        let pos = (insert_base + inserted).min(results.len());
+        results.insert(pos, cand);
+        inserted += 1;
+        if inserted >= 4 {
+            break;
+        }
+    }
+}
+
+fn inject_t9_super_jianpin(
+    digits: &[u8],
+    dictionary: &StaticDictionary,
+    aux: &LexiconAux,
+    user_cache: &UserCache,
+    results: &mut Vec<Candidate>,
+) {
+    let total = digits.len();
+    if !(2..=12).contains(&total) || digits.iter().any(|&d| !(2..=9).contains(&d)) {
+        return;
+    }
+
+    let mut extras: Vec<Candidate> = Vec::new();
+
+    // 1. UserDict multi-syllable T9 acronym matches
+    if !user_cache.is_empty() {
+        for rows in user_cache.values() {
+            for (uw, ids) in rows {
+                if uw.blocked
+                    || (uw.frequency == 0 && !uw.pinned)
+                    || ids.len() != total
+                    || total < 2
+                {
+                    continue;
+                }
+                if ids
+                    .iter()
+                    .zip(digits.iter())
+                    .all(|(sid, &d)| sid.spelling().chars().next().and_then(char_to_t9) == Some(d))
+                {
+                    extras.push(Candidate {
+                        text: uw.word.clone(),
+                        pinyin: uw.pinyin.clone(),
+                        score: -6.5 + uw.user_boost(now()),
+                        kind: CandidateKind::Word,
+                        consumed_syllables: ids.len(),
+                        pinned: uw.pinned,
+                        corrected: false,
+                        user_boosted: true,
+                        segment: CommittedSegment {
+                            text: String::new(),
+                            syllables: ids.clone(),
+                            last_static_id: None,
+                            consumed_units: total,
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. StaticDictionary O(1) T9 Super Jianpin index (`9573` -> 一路顺风, `2497` -> 不好意思, `7496` -> 人工智能)
+    for &id in aux.t9_ids(digits) {
+        let Some(entry) = dictionary.entry(id as usize) else {
+            continue;
+        };
+        let syls: Vec<SyllableId> = entry.syllables().collect();
+        let Some(&first_syl) = syls.first() else {
+            continue;
+        };
+        let py = pinyin_text(syls.iter().copied());
+        if is_user_blocked(user_cache, first_syl, entry.word, &py) {
+            continue;
+        }
+        extras.push(Candidate {
+            text: entry.word.to_owned(),
+            pinyin: py,
+            score: calibrated_static_score(entry.frequency, syls.len()) - 1.2,
+            kind: CandidateKind::Word,
+            consumed_syllables: syls.len(),
+            pinned: false,
+            corrected: false,
+            user_boosted: false,
+            segment: CommittedSegment {
+                text: String::new(),
+                syllables: syls,
+                last_static_id: Some(entry.id),
+                consumed_units: total,
+            },
+        });
+    }
+
+    if extras.is_empty() {
+        return;
+    }
+
+    // Preserve genuine single-entry full-pinyin matches (e.g. `4664` -> 工/公, `9473` -> 紫色),
+    // while letting 4-char idioms / phrases take top slots ahead of accidental partial-jianpin splits!
+    let exact_lexical_front = results
+        .iter()
+        .take_while(|c| {
+            c.segment.consumed_units == total
+                && c.consumed_syllables.saturating_mul(2) <= total
+                && matches!(c.kind, CandidateKind::Character | CandidateKind::Word)
+        })
+        .count()
+        .min(2);
+
+    let mut inserted = 0usize;
+    for cand in extras {
+        if results
+            .iter()
+            .any(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
+        {
+            continue;
+        }
+        let pos = (exact_lexical_front + inserted).min(results.len());
+        results.insert(pos, cand);
+        inserted += 1;
+        if inserted >= 5 {
+            break;
+        }
     }
 }
 

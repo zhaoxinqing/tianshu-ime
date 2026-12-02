@@ -281,10 +281,14 @@ pub(crate) fn build_t9_quanpin_dag(
 }
 
 fn is_initial_letter(b: u8) -> bool {
+    // Support both consonant initials (b..z) and zero-initial vowels (a/e/o) for Super Jianpin
+    // (e.g. `aq` -> 安全, `aw` -> 安慰, `ey` -> 恶意, `et` -> 儿童).
     matches!(
         b,
-        b'b' | b'c'
+        b'a' | b'b'
+            | b'c'
             | b'd'
+            | b'e'
             | b'f'
             | b'g'
             | b'h'
@@ -293,6 +297,7 @@ fn is_initial_letter(b: u8) -> bool {
             | b'l'
             | b'm'
             | b'n'
+            | b'o'
             | b'p'
             | b'q'
             | b'r'

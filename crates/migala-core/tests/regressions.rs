@@ -774,4 +774,140 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
     e.set_mode(InputMode::T9Shuangpin);
     input(&mut e, "9434");
     assert!(e.snapshot().candidates.iter().any(|c| c.text == "WiFi"));
+
+    // 7. Super Jianpin (26-key zero-initial `aq` -> `安全`, exact collision `da` -> `#1 大` + `答案`, `ylsf` -> `一路顺风`)
+    e.set_mode(InputMode::QwertyQuanpin);
+    e.clear();
+    input(&mut e, "aq");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(3)
+            .any(|c| c.text == "安全"),
+        "aq should decode to 安全 via zero-initial super jianpin: {:?}",
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .map(|c| &c.text)
+            .collect::<Vec<_>>()
+    );
+
+    e.clear();
+    input(&mut e, "da");
+    assert_eq!(e.snapshot().candidates[0].text, "大");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .any(|c| c.text == "答案"),
+        "da should preserve #1 大 and also expose super jianpin 答案"
+    );
+
+    e.clear();
+    input(&mut e, "ylsf");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(3)
+            .any(|c| c.text == "一路顺风"),
+        "ylsf should surface 一路顺风"
+    );
+
+    // 8. 9-key T9 Super Jianpin (`9476444` -> `中华人民共和国`, `7777` -> `实事求是`, `2497` -> `不好意思`, `9573` -> `亚历山大`)
+    e.set_mode(InputMode::T9Quanpin);
+    e.clear();
+    input(&mut e, "9476444");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .any(|c| c.text == "中华人民共和国"),
+        "T9 9476444 should surface 中华人民共和国: {:?}",
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .map(|c| &c.text)
+            .collect::<Vec<_>>()
+    );
+
+    e.clear();
+    input(&mut e, "7777");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .any(|c| c.text == "实事求是"),
+        "T9 7777 should surface 实事求是: {:?}",
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .map(|c| &c.text)
+            .collect::<Vec<_>>()
+    );
+
+    e.clear();
+    input(&mut e, "2497");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .any(|c| c.text == "不好意思"),
+        "T9 2497 should surface 不好意思"
+    );
+
+    // 9. Post-commit Next-Word Predictions (`predict_next`)
+    e.clear();
+    let preds_hosp = e.predict_next(Some("今天去医院"), 8).unwrap();
+    assert!(
+        preds_hosp.iter().any(|w| w == "挂号" || w == "看病"),
+        "expected hospital predictions, got {preds_hosp:?}"
+    );
+    let preds_zh = e.predict_next(Some("中华"), 8).unwrap();
+    assert!(
+        preds_zh.iter().any(|w| w == "人民共和国" || w == "民族"),
+        "expected phrase continuation for 中华, got {preds_zh:?}"
+    );
+    assert!(
+        e.predict_next(Some("你好。"), 8).unwrap().is_empty(),
+        "predictions must stay empty after punctuation"
+    );
+
+    // 10. Multi-character Shuangpin per-syllable pinyin selection & single-char / in-place substitution
+    e.set_mode(InputMode::T9Shuangpin);
+    e.clear();
+    // Type 3 syllables: 85(zhang) + 98(wei) + 43(ren)
+    input(&mut e, "859843");
+    // Even before locking, top visible candidates must include single characters / prefixes (not 8 whole sentences!)
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(8)
+            .any(|c| c.kind == migala_core::CandidateKind::Character
+                || c.kind == migala_core::CandidateKind::Prefix),
+        "3+ char shuangpin must surface prefix/single-char options right in the top 8"
+    );
+    // Focus the 3rd syllable (`slot = 2`) and lock `ren` -> surfaces in-place 3rd-char replacements!
+    e.focus_syllable(2).unwrap();
+    assert_eq!(e.snapshot().focus_slot, Some(2));
+    e.lock_syllable(2, "ren").unwrap();
+    let cands_slot2 = &e.snapshot().candidates;
+    assert!(
+        cands_slot2
+            .iter()
+            .take(7)
+            .filter(|c| c.consumed_syllables == 3)
+            .count()
+            >= 2,
+        "focusing/locking slot 2 should synthesize in-place 3rd-char substitution candidates"
+    );
 }

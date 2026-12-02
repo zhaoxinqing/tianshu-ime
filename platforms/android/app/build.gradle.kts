@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.2.0"
     }
     if (releaseSigningFile.isPresent) {
         val signingFile = File(releaseSigningFile.get())

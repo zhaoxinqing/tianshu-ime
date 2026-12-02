@@ -121,16 +121,20 @@ internal class TextRerankerModels(private val root: File) {
     private data class Manifest(val modelId: String, val name: String, val architecture: String)
 
     private fun readManifest(directory: File): Manifest {
-        val required = setOf("manifest.json", "vocab.txt", "model.int8.mglm")
         val present = directory.listFiles().orEmpty().filter { it.isFile && it.length() > 0 }.map { it.name }.toSet()
-        require(present.containsAll(required)) { "Incomplete text reranker model package" }
+        val hasWeight = "model.q4.mglm" in present || "model.int8.mglm" in present
+        require("manifest.json" in present && "vocab.txt" in present && hasWeight) {
+            "Incomplete text reranker model package"
+        }
         val json = JSONObject(directory.resolve("manifest.json").readText(Charsets.UTF_8))
         val version = json.optInt("version", 0)
         val arch = json.optString("architecture", "")
         val quant = json.optString("quantization", "")
         val modelId = json.optString("modelId", "").trim()
         val name = json.optString("name", "").trim()
-        require(version == 1 && arch == "gpt2-causal-int8" && quant == "int8" && modelId.isNotEmpty() && name.isNotEmpty()) {
+        val validV1 = version == 1 && arch == "gpt2-causal-int8" && quant == "int8" && "model.int8.mglm" in present
+        val validV2 = version == 2 && arch in setOf("tianshu-qwen3-distil-q4", "gpt2-causal-q4") && quant == "q4_0" && "model.q4.mglm" in present
+        require((validV1 || validV2) && modelId.isNotEmpty() && name.isNotEmpty()) {
             "Unsupported text reranker manifest"
         }
         return Manifest(modelId, name, arch)
@@ -195,6 +199,7 @@ internal class TextRerankerModels(private val root: File) {
             "manifest.json" to 64L * 1024,
             "vocab.txt" to 4L * 1024 * 1024,
             "model.int8.mglm" to MAX_ARCHIVE,
+            "model.q4.mglm" to MAX_ARCHIVE,
         )
 
         fun defaultValidate(directory: File) {

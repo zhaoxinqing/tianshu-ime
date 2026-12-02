@@ -225,7 +225,16 @@ fn real_chinese_int8_reranker_semantic_disambiguation_and_latency() {
     lm.rerank("今天去医院", &mut stage1);
     assert_eq!(stage1[0].text, "挂号");
 
-    // 4. Latency benchmark: 6 competing candidates (cached context & uncached context)
+    // 5. AI-enhanced Next-Word Prediction (`predict_next`): generative + contextual reranking
+    let (ai_preds, _promoted) =
+        lm.predict_next("今天去医院", &["的", "了", "挂号", "看病", "检查"], 6);
+    eprintln!("AI predict_next('今天去医院'): {ai_preds:?}");
+    assert!(
+        ai_preds.iter().take(3).any(|w| w == "挂号" || w == "看病"),
+        "AI predict_next should promote contextually coherent hospital continuations to top-3: {ai_preds:?}"
+    );
+
+    // 6. Latency benchmark: 6 competing candidates (cached context & uncached context)
     let _ = lm.score_candidates("今天去医院", &hosp_cands);
     let t0 = Instant::now();
     let _ = lm.score_candidates("今天去医院", &hosp_cands);

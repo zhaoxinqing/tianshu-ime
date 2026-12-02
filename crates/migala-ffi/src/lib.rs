@@ -314,6 +314,44 @@ fn score_reranker(lm: &NeuralLm, context: &str, candidates_json: &str) -> Result
     Ok(serde_json::to_string(&scores)?)
 }
 
+fn predict_reranker(
+    lm: &NeuralLm,
+    context: &str,
+    seeds_json: &str,
+    limit: usize,
+) -> Result<String> {
+    let seeds: Vec<String> = serde_json::from_str(seeds_json)?;
+    let refs: Vec<&str> = seeds.iter().map(String::as_str).collect();
+    let (predictions, promoted) = lm.predict_next(context, &refs, limit.clamp(1, 24));
+    Ok(serde_json::json!({
+        "predictions": predictions,
+        "promoted": promoted,
+    })
+    .to_string())
+}
+
+/// # Safety
+/// Non-null `context` must be valid NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_predict_json(
+    id: u64,
+    context: *const c_char,
+    limit: u32,
+) -> *mut c_char {
+    guarded(|| {
+        let ctx_opt = if context.is_null() {
+            None
+        } else {
+            Some(unsafe { text(context)? })
+        };
+        Ok(owned_string(with_engine(id, |engine| {
+            let list = engine.predict_next(ctx_opt, (limit as usize).clamp(1, 24))?;
+            Ok(serde_json::to_string(&list)?)
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
 /// # Safety
 /// `model_dir` must be a valid NUL-terminated UTF-8 path to an immutable unpacked model directory.
 #[no_mangle]
@@ -347,6 +385,25 @@ pub unsafe extern "C" fn migala_reranker_score(
         let cands = unsafe { text(candidates_json)? };
         Ok(owned_string(with_reranker(id, |lm| {
             score_reranker(lm, ctx, cands)
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `context` and `seeds_json` must be valid NUL-terminated UTF-8 strings for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_reranker_predict(
+    id: u64,
+    context: *const c_char,
+    seeds_json: *const c_char,
+    limit: u32,
+) -> *mut c_char {
+    guarded(|| {
+        let ctx = unsafe { text(context)? };
+        let seeds = unsafe { text(seeds_json)? };
+        Ok(owned_string(with_reranker(id, |lm| {
+            predict_reranker(lm, ctx, seeds, limit as usize)
         })))
     })
     .unwrap_or(ptr::null_mut())

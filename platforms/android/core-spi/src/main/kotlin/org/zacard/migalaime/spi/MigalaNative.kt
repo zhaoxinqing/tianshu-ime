@@ -23,6 +23,8 @@ class MigalaNative private constructor() : Closeable {
         }
         fun scoreReranker(handle: Long, context: String, candidatesJson: String): String =
             checkNotNull(scoreRerankerNative(handle, context, candidatesJson))
+        fun predictReranker(handle: Long, context: String, seedsJson: String, limit: Int = 10): String =
+            checkNotNull(predictRerankerNative(handle, context, seedsJson, limit))
 
         private external fun validateSchemeNative(json: String): Int
         private external fun backupUserDictNative(path: String): String?
@@ -31,6 +33,7 @@ class MigalaNative private constructor() : Closeable {
         private external fun destroyRerankerNative(id: Long)
         private external fun selfTestRerankerNative(id: Long): Int
         private external fun scoreRerankerNative(id: Long, context: String, candidatesJson: String): String?
+        private external fun predictRerankerNative(id: Long, context: String, seedsJson: String, limit: Int): String?
 
         /** Use a private dictionary file and install updates by atomic rename. */
         fun open(dictPath: String, userDictPath: String, schemeJson: String? = null): MigalaNative {
@@ -59,6 +62,7 @@ class MigalaNative private constructor() : Closeable {
     fun selectCandidateDeferred(index: Int) = checked(selectDeferredNative(id(), index))
     fun learnCommittedPhrase(word: String, pinyin: String) = checked(learnNative(id(), word, pinyin))
     fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
+    fun predictJson(context: String?, limit: Int = 10): String = checkNotNull(predictNative(id(), context, limit))
     fun pin(word: String, pinyin: String, pinned: Boolean) = checked(pinNative(id(), word, pinyin, pinned))
     fun block(word: String, pinyin: String, blocked: Boolean) = checked(blockNative(id(), word, pinyin, blocked))
     fun exportTsv(): String = checkNotNull(exportNative(id()))
@@ -91,6 +95,7 @@ class MigalaNative private constructor() : Closeable {
     private external fun selectDeferredNative(id: Long, index: Int): Int
     private external fun learnNative(id: Long, word: String, pinyin: String): Int
     private external fun snapshotNative(id: Long): String?
+    private external fun predictNative(id: Long, context: String?, limit: Int): String?
     private external fun pinNative(id: Long, word: String, pinyin: String, value: Boolean): Int
     private external fun blockNative(id: Long, word: String, pinyin: String, value: Boolean): Int
     private external fun exportNative(id: Long): String?

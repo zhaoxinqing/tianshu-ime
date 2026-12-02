@@ -85,6 +85,18 @@ class TextRerankerTest {
         assertEquals(second, store.active())
         assertEquals(listOf(second), store.available())
 
+        // 2b. V2 Qwen3-distilled Q4_0 archive (`model.q4.mglm`, `version: 2`, `q4_0`) imports cleanly
+        val q4Bytes = makeZip(
+            listOf(
+                "manifest.json" to """{"version":2,"modelId":"tianshu-qwen3-distil-q4-v3","name":"天枢Q4","architecture":"tianshu-qwen3-distil-q4","quantization":"q4_0"}""".encodeToByteArray(),
+                "vocab.txt" to "[CLS]\n[UNK]\n挂\n号\n".encodeToByteArray(),
+                "model.q4.mglm" to byteArrayOf(5, 6, 7, 8),
+            ),
+        )
+        val q4Model = store.importArchive(q4Bytes.inputStream()) {}
+        assertEquals("tianshu-qwen3-distil-q4-v3", q4Model.modelId)
+        assertEquals(q4Model, store.active())
+
         // 3. ZipSlip, absolute path, unknown entry, and bad manifest all fail without losing active model
         for (badPath in listOf("../escape.txt", "/etc/passwd", "a/b/manifest.json", "evil.bin")) {
             assertThrows(IllegalArgumentException::class.java) {
@@ -106,7 +118,7 @@ class TextRerankerTest {
         assertThrows(IllegalStateException::class.java) {
             store.importArchive(validZip(modelId = "m3").inputStream()) { error("self-test failed") }
         }
-        assertEquals(second, store.active())
+        assertEquals(q4Model, store.active())
         assertTrue(root.listFiles().orEmpty().none { it.name.startsWith("import-") })
 
         // 4. Remove frees active model and recover cleans stale temp directories
@@ -247,7 +259,7 @@ class TextRerankerTest {
 
         val store = TextRerankerModels(temporary.newFolder())
         val installed = releaseZip.inputStream().use { store.importArchive(it) }
-        assertEquals("migala3-gpt2-zh-int8-v2", installed.modelId)
+        assertEquals("tianshu-qwen3-distil-q4-v3", installed.modelId)
         assertNotNull(store.active())
 
         val reranker = NeuralRerankerSession(activeModel = { store.active() })

@@ -1,9 +1,11 @@
+mod acronym;
 mod decoder;
 pub mod dictionary;
 mod english;
 mod full_pinyin;
 pub mod fuzzy;
 pub mod neural_lm;
+mod predict;
 mod scheme;
 mod session;
 mod user_dict;

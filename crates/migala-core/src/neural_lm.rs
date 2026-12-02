@@ -5,7 +5,9 @@ use memmap2::Mmap;
 use crate::{invalid, Candidate, ContextualReranker, Result};
 
 const MAGIC: &[u8; 8] = b"MGLMLM1\0";
-const VERSION: u32 = 1;
+const VERSION_INT8: u32 = 1;
+const VERSION_Q4: u32 = 2;
+const Q4_GROUP_SIZE: usize = 32;
 const HEADER_LEN: usize = 64;
 const DEFAULT_LAMBDA: f32 = 1.6;
 const MAX_RERANK_CANDIDATES: usize = 8;
@@ -13,6 +15,7 @@ const MAX_CONTEXT_CHARS: usize = 24;
 
 #[derive(Debug, Clone, Copy)]
 struct ModelConfig {
+    version: u32,
     vocab_size: usize,
     n_ctx: usize,
     n_embd: usize,
@@ -110,6 +113,7 @@ pub struct NeuralLm {
     cfg: ModelConfig,
     layout: Layout,
     char_to_id: HashMap<char, usize>,
+    cjk_tokens: Vec<(usize, char)>,
     cache: Mutex<CachedContext>,
     lambda: f32,
 }
@@ -123,15 +127,24 @@ impl NeuralLm {
         let dir = model_dir.as_ref();
         let vocab_text = std::fs::read_to_string(dir.join("vocab.txt"))?;
         let mut char_to_id = HashMap::new();
+        let mut cjk_tokens = Vec::with_capacity(8192);
         let mut vocab_count = 0usize;
         for (idx, line) in vocab_text.lines().enumerate() {
             vocab_count = idx + 1;
             let mut chars = line.chars();
             if let (Some(ch), None) = (chars.next(), chars.next()) {
                 char_to_id.entry(ch).or_insert(idx);
+                if crate::predict::is_cjk_ideograph(ch) {
+                    cjk_tokens.push((idx, ch));
+                }
             }
         }
-        let file = File::open(dir.join("model.int8.mglm"))?;
+        let model_file = if dir.join("model.q4.mglm").is_file() {
+            dir.join("model.q4.mglm")
+        } else {
+            dir.join("model.int8.mglm")
+        };
+        let file = File::open(model_file)?;
         let mmap = unsafe { Mmap::map(&file)? };
         let (cfg, layout) = validate(&mmap, vocab_count)?;
         let cache = CachedContext {
@@ -144,6 +157,7 @@ impl NeuralLm {
             cfg,
             layout,
             char_to_id,
+            cjk_tokens,
             cache: Mutex::new(cache),
             lambda: DEFAULT_LAMBDA,
         })
@@ -279,6 +293,145 @@ impl NeuralLm {
         scores
     }
 
+    /// Generate & rerank post-commit next-word predictions using the causal GPT-2 model:
+    /// 1) Samples Top-K CJK starter characters directly from `P(c_1 | context)` + strong 2-char
+    ///    neural continuations (`P(c_2 | context, c_1) > ~0.24`), e.g. `"这碗牛肉"` -> `"面"` / `"挂"` -> `"挂号"`.
+    /// 2) Merges with Stage-1 lexical/bigram `seeds` and reranks the combined pool by conditional
+    ///    log-likelihood + lexical rank prior.
+    ///
+    /// Returns `(predictions, ai_promoted_first)`.
+    pub fn predict_next(&self, context: &str, seeds: &[&str], limit: usize) -> (Vec<String>, bool) {
+        if limit == 0 {
+            return (Vec::new(), false);
+        }
+        let Some(last_ch) = context.chars().last() else {
+            return (
+                seeds.iter().take(limit).map(|&s| s.to_owned()).collect(),
+                false,
+            );
+        };
+        if !crate::predict::is_cjk_ideograph(last_ch) {
+            return (
+                seeds.iter().take(limit).map(|&s| s.to_owned()).collect(),
+                false,
+            );
+        }
+
+        // Prime KV cache on `context` via a fast 1-token dummy or first seed score, then inspect logits.
+        let _ = self.score_candidates(context, &[seeds.first().copied().unwrap_or("的")]);
+
+        let mut neural_generated: Vec<String> = Vec::with_capacity(6);
+        {
+            let guard = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if !guard.last_log_probs.is_empty() && guard.tokens.len() < self.cfg.n_ctx - 2 {
+                // Find top-4 CJK next characters from `guard.last_log_probs`
+                let mut top4: [(usize, char, f32); 4] = [(0, '\0', f32::NEG_INFINITY); 4];
+                for &(tok_id, ch) in &self.cjk_tokens {
+                    if ch == last_ch {
+                        continue;
+                    }
+                    let lp = guard.last_log_probs[tok_id];
+                    if lp > top4[3].2 {
+                        let mut pos = 3;
+                        while pos > 0 && lp > top4[pos - 1].2 {
+                            top4[pos] = top4[pos - 1];
+                            pos -= 1;
+                        }
+                        top4[pos] = (tok_id, ch, lp);
+                    }
+                }
+
+                // Expand top-2 starter characters by 1 greedy step if a strong 2-char word forms
+                let ctx_len = guard.tokens.len();
+                let mut work_kv = guard.kv.clone();
+                let mut hidden = vec![0.0f32; self.cfg.n_embd];
+                for &(tok_1, ch_1, lp_1) in top4.iter().take(2) {
+                    if ch_1 == '\0' || lp_1 < -4.8 {
+                        continue;
+                    }
+                    work_kv.len = ctx_len;
+                    self.forward_token(tok_1, ctx_len, &mut work_kv, &mut hidden);
+                    let lp2 = self.lm_head_log_probs(&hidden);
+                    let mut best2 = ('\0', f32::NEG_INFINITY);
+                    for &(tok_2, ch_2) in &self.cjk_tokens {
+                        if lp2[tok_2] > best2.1 {
+                            best2 = (ch_2, lp2[tok_2]);
+                        }
+                    }
+                    if best2.0 != '\0' && best2.1 > -1.45 {
+                        neural_generated.push(format!("{ch_1}{}", best2.0));
+                    }
+                }
+                for &(_, ch_1, lp_1) in top4.iter().take(3) {
+                    if ch_1 != '\0' && lp_1 > -4.2 {
+                        neural_generated.push(ch_1.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut pool: Vec<(String, f32)> = Vec::with_capacity(12);
+        for (idx, &seed) in seeds.iter().take(7).enumerate() {
+            if !seed.is_empty() && !pool.iter().any(|(w, _)| w == seed) {
+                // Mild lexical prior so curated collocations stay grounded unless LM strongly prefers another
+                let prior = -0.22 * (idx as f32);
+                pool.push((seed.to_owned(), prior));
+            }
+        }
+        for gen in neural_generated {
+            if !pool.iter().any(|(w, _)| w == &gen) && pool.len() < 10 {
+                // Multi-char generated word gets slightly stronger prior than bare single char
+                let prior = if gen.chars().count() >= 2 {
+                    -0.35
+                } else {
+                    -0.75
+                };
+                pool.push((gen, prior));
+            }
+        }
+
+        if pool.len() < 2 {
+            let out: Vec<String> = pool.into_iter().map(|(w, _)| w).take(limit).collect();
+            return (out, false);
+        }
+
+        let refs: Vec<&str> = pool.iter().map(|(w, _)| w.as_str()).collect();
+        let lm_scores = self.score_candidates(context, &refs);
+        let mut scored: Vec<(usize, f32)> = pool
+            .iter()
+            .enumerate()
+            .map(|(i, (_, prior))| {
+                let lm = lm_scores.get(i).copied().unwrap_or(-12.0);
+                (i, prior + 1.35 * lm)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        let original_first = seeds.first().copied();
+        let mut out: Vec<String> = Vec::with_capacity(limit);
+        for (idx, _) in scored {
+            if out.len() >= limit {
+                break;
+            }
+            out.push(pool[idx].0.clone());
+        }
+        for &seed in seeds.iter().skip(7) {
+            if out.len() >= limit {
+                break;
+            }
+            if !out.iter().any(|w| w == seed) {
+                out.push(seed.to_owned());
+            }
+        }
+        let promoted = out
+            .first()
+            .is_some_and(|top| Some(top.as_str()) != original_first);
+        (out, promoted)
+    }
+
     /// Rerank a full candidate slice in-place: only reorders the top competing non-pinned
     /// candidates that share the same `consumed_syllables` span as the top unpinned candidate.
     pub fn rerank_candidates(&self, committed_context: &str, candidates: &mut [Candidate]) {
@@ -351,12 +504,31 @@ impl NeuralLm {
         let head_dim = d / n_head;
         let inner = self.cfg.n_inner;
 
-        // Embedding: wte[token_id] (INT8 dequantized) + wpe[pos] (FP32)
-        let wte_scale = self.read_f32(self.layout.wte_scales + token_id * 4);
-        let wte_row = self.read_i8_slice(self.layout.wte_q + token_id * d, d);
+        // Embedding: wte[token_id] (Q4_0 or INT8 dequantized) + wpe[pos] (FP32)
         let wpe_base = self.layout.wpe + pos * d * 4;
-        for i in 0..d {
-            out_hidden[i] = (wte_row[i] as f32) * wte_scale + self.read_f32(wpe_base + i * 4);
+        if self.cfg.version == VERSION_Q4 {
+            let groups = d / Q4_GROUP_SIZE;
+            let bytes = &self.mmap[..];
+            let scale_row_off = self.layout.wte_scales + token_id * groups * 2;
+            let q_row_off = self.layout.wte_q + token_id * (d / 2);
+            for g in 0..groups {
+                let ws = f16_to_f32(u16_at(bytes, scale_row_off + g * 2));
+                let p_off = q_row_off + g * 16;
+                let base = g * Q4_GROUP_SIZE;
+                for j in 0..16 {
+                    let b = bytes[p_off + j];
+                    let w0 = ((i32::from(b & 0x0F) - 8) as f32) * ws;
+                    let w1 = ((i32::from(b >> 4) - 8) as f32) * ws;
+                    out_hidden[base + j] = w0 + f32_at(bytes, wpe_base + (base + j) * 4);
+                    out_hidden[base + 16 + j] = w1 + f32_at(bytes, wpe_base + (base + 16 + j) * 4);
+                }
+            }
+        } else {
+            let wte_scale = self.read_f32(self.layout.wte_scales + token_id * 4);
+            let wte_row = self.read_i8_slice(self.layout.wte_q + token_id * d, d);
+            for i in 0..d {
+                out_hidden[i] = (wte_row[i] as f32) * wte_scale + self.read_f32(wpe_base + i * 4);
+            }
         }
 
         let mut norm_buf = vec![0.0f32; d];
@@ -445,26 +617,51 @@ impl NeuralLm {
         let d = self.cfg.n_embd;
         let (xq, x_scale) = quantize_vec_i8(hidden);
         let mut logits = vec![0.0f32; vocab];
-        let weights = self.read_i8_slice(self.layout.wte_q, vocab * d);
         let scales_off = self.layout.wte_scales;
         let bytes = &self.mmap[..];
 
-        let threads = 4usize.min(vocab / 256).max(1);
-        let chunk_rows = vocab.div_ceil(threads);
-        std::thread::scope(|s| {
-            for (t_idx, out_chunk) in logits.chunks_mut(chunk_rows).enumerate() {
-                let row_start = t_idx * chunk_rows;
-                let xq_ref = xq.as_slice();
-                s.spawn(move || {
-                    for (local_r, slot) in out_chunk.iter_mut().enumerate() {
-                        let r = row_start + local_r;
-                        let w_row = &weights[r * d..(r + 1) * d];
-                        let w_scale = f32_at(bytes, scales_off + r * 4);
-                        *slot = (dot_i8(w_row, xq_ref) as f32) * (w_scale * x_scale);
-                    }
-                });
-            }
-        });
+        if self.cfg.version == VERSION_Q4 {
+            let groups = d / Q4_GROUP_SIZE;
+            let row_q_bytes = d / 2;
+            let row_s_bytes = groups * 2;
+            let w_base = self.layout.wte_q;
+            let threads = 4usize.min(vocab / 256).max(1);
+            let chunk_rows = vocab.div_ceil(threads);
+            std::thread::scope(|s| {
+                for (t_idx, out_chunk) in logits.chunks_mut(chunk_rows).enumerate() {
+                    let row_start = t_idx * chunk_rows;
+                    let xq_ref = xq.as_slice();
+                    s.spawn(move || {
+                        for (local_r, slot) in out_chunk.iter_mut().enumerate() {
+                            let r = row_start + local_r;
+                            let w_packed =
+                                &bytes[w_base + r * row_q_bytes..w_base + (r + 1) * row_q_bytes];
+                            let w_scales = &bytes
+                                [scales_off + r * row_s_bytes..scales_off + (r + 1) * row_s_bytes];
+                            *slot = dot_q4_row(w_packed, w_scales, xq_ref) * x_scale;
+                        }
+                    });
+                }
+            });
+        } else {
+            let weights = self.read_i8_slice(self.layout.wte_q, vocab * d);
+            let threads = 4usize.min(vocab / 256).max(1);
+            let chunk_rows = vocab.div_ceil(threads);
+            std::thread::scope(|s| {
+                for (t_idx, out_chunk) in logits.chunks_mut(chunk_rows).enumerate() {
+                    let row_start = t_idx * chunk_rows;
+                    let xq_ref = xq.as_slice();
+                    s.spawn(move || {
+                        for (local_r, slot) in out_chunk.iter_mut().enumerate() {
+                            let r = row_start + local_r;
+                            let w_row = &weights[r * d..(r + 1) * d];
+                            let w_scale = f32_at(bytes, scales_off + r * 4);
+                            *slot = (dot_i8(w_row, xq_ref) as f32) * (w_scale * x_scale);
+                        }
+                    });
+                }
+            });
+        }
 
         let max_v = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let sum_exp: f32 = logits.iter().map(|&v| (v - max_v).exp()).sum();
@@ -492,8 +689,46 @@ impl NeuralLm {
         let (xq, x_scale) = quantize_vec_i8(x);
         let cols = mat.cols;
         let rows = mat.rows;
-        let weights = self.read_i8_slice(mat.weights, rows * cols);
         let bytes = &self.mmap[..];
+
+        if self.cfg.version == VERSION_Q4 {
+            let groups = cols / Q4_GROUP_SIZE;
+            let row_q_bytes = cols / 2;
+            let row_s_bytes = groups * 2;
+            let w_base = mat.weights;
+            let s_base = mat.scales;
+            let threads = if rows * cols >= 2_000_000 { 4 } else { 1 };
+            if threads == 1 {
+                for (r, slot) in out.iter_mut().enumerate().take(rows) {
+                    let w_packed = &bytes[w_base + r * row_q_bytes..w_base + (r + 1) * row_q_bytes];
+                    let w_scales = &bytes[s_base + r * row_s_bytes..s_base + (r + 1) * row_s_bytes];
+                    let bias = f32_at(bytes, mat.bias + r * 4);
+                    *slot = dot_q4_row(w_packed, w_scales, &xq) * x_scale + bias;
+                }
+                return;
+            }
+            let chunk_rows = rows.div_ceil(threads);
+            std::thread::scope(|s| {
+                for (t_idx, out_chunk) in out.chunks_mut(chunk_rows).enumerate() {
+                    let row_start = t_idx * chunk_rows;
+                    let xq_ref = xq.as_slice();
+                    s.spawn(move || {
+                        for (local_r, slot) in out_chunk.iter_mut().enumerate() {
+                            let r = row_start + local_r;
+                            let w_packed =
+                                &bytes[w_base + r * row_q_bytes..w_base + (r + 1) * row_q_bytes];
+                            let w_scales =
+                                &bytes[s_base + r * row_s_bytes..s_base + (r + 1) * row_s_bytes];
+                            let bias = f32_at(bytes, mat.bias + r * 4);
+                            *slot = dot_q4_row(w_packed, w_scales, xq_ref) * x_scale + bias;
+                        }
+                    });
+                }
+            });
+            return;
+        }
+
+        let weights = self.read_i8_slice(mat.weights, rows * cols);
 
         // Only fan out across worker threads for large matrices where compute dominates
         // OS thread-spawn overhead (especially on mobile Android ARM64 cores).
@@ -646,6 +881,87 @@ fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
 }
 
 #[inline]
+fn u16_at(bytes: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([bytes[i], bytes[i + 1]])
+}
+
+#[inline]
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let mant = u32::from(bits & 0x03FF);
+    let f_bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            // Subnormal f16 -> normalized f32
+            let mut m = mant;
+            let mut e = 127u32 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | (e << 23) | ((m & 0x03FF) << 13)
+        }
+    } else if exp == 31 {
+        sign | 0x7F80_0000 | (mant << 13)
+    } else {
+        sign | ((exp + (127 - 15)) << 23) | (mant << 13)
+    };
+    f32::from_bits(f_bits)
+}
+
+#[inline]
+fn dot_q4_row(w_packed: &[u8], w_scales: &[u8], xq: &[i8]) -> f32 {
+    let groups = xq.len() / Q4_GROUP_SIZE;
+    let mut acc = 0.0f32;
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::{
+            vaddq_s32, vaddvq_s32, vandq_u8, vdupq_n_s8, vdupq_n_u8, vget_high_s8, vget_low_s8,
+            vld1q_s8, vld1q_u8, vmull_s8, vpaddlq_s16, vreinterpretq_s8_u8, vshrq_n_u8, vsubq_s8,
+        };
+        let mask_low = vdupq_n_u8(0x0F);
+        let bias8 = vdupq_n_s8(8);
+        for g in 0..groups {
+            let vp = vld1q_u8(w_packed.as_ptr().add(g * 16));
+            let w_lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(vp, mask_low)), bias8);
+            let w_hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(vp, 4)), bias8);
+            let x_lo = vld1q_s8(xq.as_ptr().add(g * 32));
+            let x_hi = vld1q_s8(xq.as_ptr().add(g * 32 + 16));
+            let p0 = vmull_s8(vget_low_s8(w_lo), vget_low_s8(x_lo));
+            let p1 = vmull_s8(vget_high_s8(w_lo), vget_high_s8(x_lo));
+            let p2 = vmull_s8(vget_low_s8(w_hi), vget_low_s8(x_hi));
+            let p3 = vmull_s8(vget_high_s8(w_hi), vget_high_s8(x_hi));
+            let sum32 = vaddq_s32(
+                vaddq_s32(vpaddlq_s16(p0), vpaddlq_s16(p1)),
+                vaddq_s32(vpaddlq_s16(p2), vpaddlq_s16(p3)),
+            );
+            let block_dot = vaddvq_s32(sum32);
+            let ws = f16_to_f32(u16_at(w_scales, g * 2));
+            acc += (block_dot as f32) * ws;
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        for g in 0..groups {
+            let p = &w_packed[g * 16..g * 16 + 16];
+            let xb = &xq[g * 32..g * 32 + 32];
+            let mut block_dot = 0i32;
+            for j in 0..16 {
+                let b = p[j];
+                let w0 = i32::from(b & 0x0F) - 8;
+                let w1 = i32::from(b >> 4) - 8;
+                block_dot += w0 * i32::from(xb[j]) + w1 * i32::from(xb[16 + j]);
+            }
+            let ws = f16_to_f32(u16_at(w_scales, g * 2));
+            acc += (block_dot as f32) * ws;
+        }
+    }
+    acc
+}
+
+#[inline]
 fn u32_at(bytes: &[u8], i: usize) -> u32 {
     u32::from_le_bytes(bytes[i..i + 4].try_into().expect("4 bytes"))
 }
@@ -656,10 +972,15 @@ fn f32_at(bytes: &[u8], i: usize) -> f32 {
 }
 
 fn validate(bytes: &[u8], vocab_lines: usize) -> Result<(ModelConfig, Layout)> {
-    if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC || u32_at(bytes, 8) != VERSION {
-        return Err(invalid("invalid neural LM header or version"));
+    if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC {
+        return Err(invalid("invalid neural LM header"));
+    }
+    let version = u32_at(bytes, 8);
+    if version != VERSION_INT8 && version != VERSION_Q4 {
+        return Err(invalid("unsupported neural LM version"));
     }
     let cfg = ModelConfig {
+        version,
         vocab_size: u32_at(bytes, 12) as usize,
         n_ctx: u32_at(bytes, 16) as usize,
         n_embd: u32_at(bytes, 20) as usize,
@@ -678,6 +999,8 @@ fn validate(bytes: &[u8], vocab_lines: usize) -> Result<(ModelConfig, Layout)> {
         || cfg.n_embd % cfg.n_head != 0
         || cfg.n_layer == 0
         || cfg.n_inner == 0
+        || (version == VERSION_Q4
+            && (cfg.n_embd % Q4_GROUP_SIZE != 0 || cfg.n_inner % Q4_GROUP_SIZE != 0))
         || cfg.cls_id >= cfg.vocab_size
         || cfg.unk_id >= cfg.vocab_size
         || !cfg.ln_eps.is_finite()
@@ -705,8 +1028,15 @@ fn validate(bytes: &[u8], vocab_lines: usize) -> Result<(ModelConfig, Layout)> {
     };
     let take_mat = |cursor: &mut usize, rows: usize, cols: usize| -> Result<MatrixOffsets> {
         let bias = take(cursor, rows * 4)?;
-        let scales = take(cursor, rows * 4)?;
-        let weights = take(cursor, rows * cols)?;
+        let (scales, weights) = if version == VERSION_Q4 {
+            let s = take(cursor, rows * (cols / Q4_GROUP_SIZE) * 2)?;
+            let w = take(cursor, rows * (cols / 2))?;
+            (s, w)
+        } else {
+            let s = take(cursor, rows * 4)?;
+            let w = take(cursor, rows * cols)?;
+            (s, w)
+        };
         Ok(MatrixOffsets {
             bias,
             scales,
@@ -717,8 +1047,15 @@ fn validate(bytes: &[u8], vocab_lines: usize) -> Result<(ModelConfig, Layout)> {
     };
 
     let d = cfg.n_embd;
-    let wte_scales = take(&mut cursor, cfg.vocab_size * 4)?;
-    let wte_q = take(&mut cursor, cfg.vocab_size * d)?;
+    let (wte_scales, wte_q) = if version == VERSION_Q4 {
+        let s = take(&mut cursor, cfg.vocab_size * (d / Q4_GROUP_SIZE) * 2)?;
+        let w = take(&mut cursor, cfg.vocab_size * (d / 2))?;
+        (s, w)
+    } else {
+        let s = take(&mut cursor, cfg.vocab_size * 4)?;
+        let w = take(&mut cursor, cfg.vocab_size * d)?;
+        (s, w)
+    };
     let wpe = take(&mut cursor, cfg.n_ctx * d * 4)?;
 
     let mut layers = Vec::with_capacity(cfg.n_layer);

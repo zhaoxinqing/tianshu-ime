@@ -4,30 +4,33 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Subtle keycap shadow -->
+    <!-- Soft porcelain keycap drop shadow -->
     <path
-        android:fillColor="#2A0B1437"
-        android:pathData="M37,31 L71,31 A10,10 0 0,1 81,41 L81,73 A10,10 0 0,1 71,83 L37,83 A10,10 0 0,1 27,73 L27,41 A10,10 0 0,1 37,31 Z" />
-    <!-- Frosted translucent keycap body -->
+        android:fillColor="#160F172A"
+        android:pathData="M36,30 L72,30 A12,12 0 0,1 84,42 L84,74 A12,12 0 0,1 72,86 L36,86 A12,12 0 0,1 24,74 L24,42 A12,12 0 0,1 36,30 Z" />
+    <!-- Pure white porcelain keycap tile with delicate cool-gray rim -->
     <path
-        android:fillColor="#26FFFFFF"
-        android:strokeColor="#D9FFFFFF"
-        android:strokeWidth="2.4"
-        android:pathData="M37,28 L71,28 A10,10 0 0,1 81,38 L81,70 A10,10 0 0,1 71,80 L37,80 A10,10 0 0,1 27,70 L27,38 A10,10 0 0,1 37,28 Z" />
-    <!-- Subtle 9-grid corner dots inside keycap -->
-    <path android:fillColor="#55FFFFFF" android:pathData="M36,37 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
-    <path android:fillColor="#55FFFFFF" android:pathData="M72,37 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
-    <path android:fillColor="#55FFFFFF" android:pathData="M36,71 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
-    <path android:fillColor="#55FFFFFF" android:pathData="M72,71 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
-    <!-- Minimalist geometric '米' emblem -->
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#D5DCE6"
+        android:strokeWidth="1.6"
+        android:pathData="M36,27 L72,27 A12,12 0 0,1 84,39 L84,71 A12,12 0 0,1 72,83 L36,83 A12,12 0 0,1 24,71 L24,39 A12,12 0 0,1 36,27 Z" />
+    <!-- Subtle orbital ring symbolizing the celestial pivot (枢) -->
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.4"
+        android:strokeColor="#22007AFF"
+        android:strokeWidth="1.5"
+        android:pathData="M54,55 m-15,0 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0" />
+    <!-- Minimalist geometric '天' + celestial axis strokes in deep graphite -->
+    <path
+        android:strokeColor="#1C2434"
+        android:strokeWidth="3.8"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M54,37 L54,71 M38,54 L70,54 M42,42 L47,47 M66,42 L61,47 M54,54 L41,68 M54,54 L67,68" />
-    <!-- Crisp 4-point AI star at upper-right shoulder -->
+        android:pathData="M39,42 L69,42 M35,53 L73,53 M54,42 L54,55 C54,63 48,69 39,73 M54,55 C58,63 63,68 70,73" />
+    <!-- Native iOS Blue (#007AFF) Tianshu Dubhe Pivot Star (天枢星) -->
     <path
-        android:fillColor="#FFE27A"
-        android:pathData="M78,22 Q78,28 84,28 Q78,28 78,34 Q78,28 72,28 Q78,28 78,22 Z" />
+        android:fillColor="#007AFF"
+        android:pathData="M73,31 Q73,36.5 78.5,36.5 Q73,36.5 73,42 Q73,36.5 67.5,36.5 Q73,36.5 73,31 Z" />
+    <path
+        android:fillColor="#007AFF"
+        android:pathData="M54,53 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
 </vector>

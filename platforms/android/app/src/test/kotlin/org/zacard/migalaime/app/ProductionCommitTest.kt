@@ -67,7 +67,7 @@ open class ProductionCommitTest {
         assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
 
         // 2. Cycle to T9Quanpin ("九宫全拼 ▾"): type 94664486 -> "中国"
-        h.tap("米旮旯3 ▾")
+        h.tap("天枢双拼 ▾")
         "94664486".forEach { h.tapDigit(it.digitToInt()) }
         h.tap("中国")
         assertEquals("abcde中国中国f", h.edit.text.toString())
@@ -78,7 +78,7 @@ open class ProductionCommitTest {
         h.tap("空格")
         assertEquals("abcde中国中国中国f", h.edit.text.toString())
 
-        // 4. Cycle back to T9Shuangpin ("米旮旯3 ▾")
+        // 4. Cycle back to T9Shuangpin ("天枢双拼 ▾")
         h.tap("26全拼 ▾")
         h.typePhrase()
         h.tap("中国")

@@ -32,7 +32,7 @@ internal class LocalAssetStore(private val context: Context) {
             // If storage was damaged, retain the file and use the packaged scheme.
         }
         val json = context.assets.open("migala3.json").use { readText(it, MaxSchemeBytes) }
-        return Scheme(json, "米旮旯3（默认）", null, usingFallback = custom.exists())
+        return Scheme(json, "天枢双拼（默认）", null, usingFallback = custom.exists())
     }
 
     fun installScheme(source: InputStream) {

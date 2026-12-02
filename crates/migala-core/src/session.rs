@@ -1,12 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    acronym::LexiconAux,
     decoder::{decode, UserCache},
     dictionary::StaticDictionary,
     digit,
     full_pinyin::t9_code_of,
     fuzzy::FuzzyConfig,
     invalid,
+    predict::predict_next_words,
     user_dict::pinyin_text,
     DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, MAX_SYLLABLES,
 };
@@ -138,6 +140,7 @@ pub struct InputSession {
     pub(crate) span_locks: Vec<(usize, usize, SyllableId)>,
     pub(crate) boundaries: Vec<usize>,
     pub(crate) focus_slot: Option<usize>,
+    pub(crate) last_edited_slot: Option<usize>,
     pub(crate) fuzzy: FuzzyConfig,
     pub(crate) committed_segments: Vec<CommittedSegment>,
 }
@@ -218,6 +221,7 @@ impl InputSession {
             return KeyAction::NoOp;
         }
         self.focus_slot = None;
+        self.last_edited_slot = None;
         self.digits.push(key);
         KeyAction::Input
     }
@@ -228,6 +232,7 @@ impl InputSession {
             return KeyAction::NoOp;
         }
         self.focus_slot = None;
+        self.last_edited_slot = None;
         self.digits.push(key);
         KeyAction::Input
     }
@@ -405,12 +410,12 @@ impl InputSession {
                     Ok(index) => self.locks[index].1 = syllable,
                     Err(index) => self.locks.insert(index, (slot, syllable)),
                 }
-                // Advance focus to next unlocked completed slot if any; otherwise stay on `slot`
-                // so the left pinyin column remains populated and re-selectable!
+                self.last_edited_slot = Some(slot);
+                // Advance focus forward to next unlocked completed slot (`slot + 1 .. completed`),
+                // without wrapping backward to `0` when user edited a later syllable!
                 let completed = self.digits.len() / 2;
-                let next_unlocked = ((slot + 1)..completed)
-                    .chain(0..slot)
-                    .find(|s| !self.locks.iter().any(|(idx, _)| idx == s));
+                let next_unlocked =
+                    ((slot + 1)..completed).find(|s| !self.locks.iter().any(|(idx, _)| idx == s));
                 self.focus_slot = Some(next_unlocked.unwrap_or(slot));
                 Ok(())
             }
@@ -487,6 +492,7 @@ impl InputSession {
 
     fn consume_units(&mut self, units: usize, syllables: usize) {
         self.focus_slot = None;
+        self.last_edited_slot = None;
         match self.mode {
             InputMode::T9Shuangpin => {
                 self.digits.drain(..units.min(self.digits.len()));
@@ -624,6 +630,7 @@ struct CompositionCheckpoint {
 pub struct MigalaEngine {
     scheme: ShuangpinScheme,
     dictionary: StaticDictionary,
+    aux: LexiconAux,
     user: UserDict,
     user_cache: UserCache,
     user_cache_version: u64,
@@ -646,9 +653,11 @@ pub struct MigalaEngine {
 
 impl MigalaEngine {
     pub fn new(scheme: ShuangpinScheme, dictionary: StaticDictionary, user: UserDict) -> Self {
+        let aux = LexiconAux::build(&dictionary);
         Self {
             scheme,
             dictionary,
+            aux,
             user,
             user_cache: UserCache::new(),
             user_cache_version: 0,
@@ -967,6 +976,7 @@ impl MigalaEngine {
                 let completed = self.session.digits.len() / 2;
                 if syl_index < completed {
                     self.session.focus_slot = Some(syl_index);
+                    self.session.last_edited_slot = Some(syl_index);
                     self.refresh()?;
                 }
             }
@@ -1140,6 +1150,20 @@ impl MigalaEngine {
         self.refresh()
     }
 
+    /// Generate Stage-1 post-commit next-word predictions (UserDict + Bigrams + Collocations + Phrase Suffixes).
+    pub fn predict_next(&mut self, context: Option<&str>, limit: usize) -> Result<Vec<String>> {
+        self.ensure_user_cache()?;
+        let ctx = context.unwrap_or(&self.recent_context);
+        Ok(predict_next_words(
+            ctx,
+            &self.dictionary,
+            &self.aux,
+            &self.user_cache,
+            self.last_committed_static_id,
+            limit,
+        ))
+    }
+
     fn refresh(&mut self) -> Result<()> {
         if let Some(raw) = self.extension_input.clone() {
             if self.intercept(&raw) {
@@ -1152,6 +1176,7 @@ impl MigalaEngine {
             &self.session,
             &self.scheme,
             &self.dictionary,
+            &self.aux,
             &self.user_cache,
             self.last_committed_static_id,
         )?;

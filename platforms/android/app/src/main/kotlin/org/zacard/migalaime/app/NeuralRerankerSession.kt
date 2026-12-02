@@ -1,6 +1,7 @@
 package org.zacard.migalaime.app
 
 import org.json.JSONArray
+import org.json.JSONObject
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.ContextualReranker
@@ -25,6 +26,7 @@ internal class NeuralRerankerSession(
     private val activeModel: () -> TextRerankerModels.Model?,
     private val openNative: (String) -> Long = MigalaNative::openReranker,
     private val scoreNative: (Long, String, String) -> String = MigalaNative::scoreReranker,
+    private val predictNative: (Long, String, String, Int) -> String = MigalaNative::predictReranker,
     private val destroyNative: (Long) -> Unit = MigalaNative::destroyReranker,
     private val idleMillis: Long = 180_000,
     private val lambda: Float = 1.6f,
@@ -50,6 +52,11 @@ internal class NeuralRerankerSession(
     data class RerankOutcome(
         val candidates: List<Candidate>,
         val pinyinChoices: List<PinyinChoice>,
+        val promoted: Boolean,
+    )
+
+    data class PredictionOutcome(
+        val predictions: List<String>,
         val promoted: Boolean,
     )
 
@@ -149,6 +156,85 @@ internal class NeuralRerankerSession(
         }
         syncTimedOut.set(true)
         // Double-check in case worker completed right as timeout flipped
+        val raced = syncResult.getAndSet(null)
+        if (raced != null) {
+            return raced
+        }
+        return null
+    }
+
+    /**
+     * AI-enhanced post-commit next-word prediction inside a 10 ms synchronous anti-flicker window
+     * (falls back to [onAsyncLate] if inference exceeds [syncBudgetMs]).
+     */
+    fun predictWithSyncWindow(
+        committedContext: String,
+        seeds: List<String>,
+        limit: Int = 10,
+        syncBudgetMs: Long = 10L,
+        onAsyncLate: (Long, PredictionOutcome) -> Unit,
+    ): PredictionOutcome? {
+        if (closed || committedContext.isEmpty() || seeds.isEmpty()) return null
+        val model = activeModel() ?: return null
+        val requestId = latestRequest.incrementAndGet()
+        val syncLatch = CountDownLatch(1)
+        val syncResult = AtomicReference<PredictionOutcome?>(null)
+        val syncTimedOut = AtomicReference(false)
+
+        worker.execute {
+            if (closed || latestRequest.get() != requestId) {
+                syncLatch.countDown()
+                return@execute
+            }
+            try {
+                idleTask?.cancel(false)
+                idleTask = null
+                val nativeHandle = ensureLoaded(model)
+                if (nativeHandle == null || closed || latestRequest.get() != requestId) {
+                    syncLatch.countDown()
+                    return@execute
+                }
+                val payload = JSONArray().apply { seeds.forEach { put(it) } }.toString()
+                val t0 = System.nanoTime()
+                val raw = predictNative(nativeHandle, committedContext, payload, limit)
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
+                if (closed || latestRequest.get() != requestId) {
+                    syncLatch.countDown()
+                    return@execute
+                }
+                val parsed = JSONObject(raw)
+                val arr = parsed.getJSONArray("predictions")
+                val preds = List(arr.length()) { arr.getString(it) }
+                val promoted = parsed.optBoolean("promoted", false)
+                recordStats(elapsedMs, preds.firstOrNull().orEmpty(), promoted)
+                if (preds.isNotEmpty() && (preds != seeds || promoted)) {
+                    val outcome = PredictionOutcome(preds, promoted)
+                    syncResult.set(outcome)
+                    syncLatch.countDown()
+                    if (syncTimedOut.get() && !closed && latestRequest.get() == requestId) {
+                        onAsyncLate(requestId, outcome)
+                    }
+                } else {
+                    syncLatch.countDown()
+                }
+            } catch (_: Exception) {
+                unload()
+                syncLatch.countDown()
+            } catch (_: LinkageError) {
+                unload()
+                syncLatch.countDown()
+            } finally {
+                scheduleIdleUnload()
+            }
+        }
+
+        if (syncBudgetMs > 0L) {
+            val finishedInWindow = runCatching { syncLatch.await(syncBudgetMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (finishedInWindow) {
+                return syncResult.get()
+            }
+        }
+        syncTimedOut.set(true)
         val raced = syncResult.getAndSet(null)
         if (raced != null) {
             return raced

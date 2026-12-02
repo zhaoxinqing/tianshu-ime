@@ -343,6 +343,11 @@ class KeyboardViewTest {
         view.tap("∨")
         assertTrue(view.keys.any { it.label == "候选8" && it.gesture == Gesture.GridScroll })
         val gridCandidate = view.keys.single { it.label == "候选8" && it.gesture == Gesture.GridScroll }
+        // Expanded candidate grid keeps left pinyin column (`SideScroll`) visible so user can still pick pinyin!
+        assertTrue(view.keys.any { it.gesture == Gesture.SideScroll && it.label == "zhou" })
+        // Multi-syllable preedit renders distinct clickable capsule slots (`preedit_slot_0`, `preedit_slot_1`)
+        assertTrue(view.keys.any { it.control == "preedit_slot_0" })
+        assertTrue(view.keys.any { it.control == "preedit_slot_1" })
         view.tap(gridCandidate.bounds)
         assertEquals(listOf(KeyboardAction.Lock(pinyin), KeyboardAction.Select(8, candidates[8])), actions)
     }
@@ -407,6 +412,30 @@ class KeyboardViewTest {
         val phrases = keyboard(Panels.Phrases)
         assertTrue(phrases.keys.any { it.control == "phrase_item" })
         render(phrases)
+
+        // T9 right column replaces duplicate voice key with `清空` (`Clear`), widens side columns, and supports predictions
+        val zh = keyboard(Panels.Chinese)
+        assertEquals(1, zh.keys.count { it.label == "🎤" })
+        val clearKey = zh.keys.single { it.label == "清空" && it.control == "clear_key" }
+        assertEquals(KeyboardAction.Clear, clearKey.action)
+        assertTrue("Right column should be widened (>= 19% width)", clearKey.bounds.width() >= zh.width * 0.19f)
+        val leftSideKey = zh.keys.first { it.gesture == Gesture.SideScroll }
+        assertTrue("Left column should be widened (>= 17% width)", leftSideKey.bounds.width() >= zh.width * 0.17f)
+
+        // Post-commit predictions bar renders `SelectPrediction` items and clears via `清空`
+        actions.clear()
+        zh.render(
+            KeyboardUiState(
+                predictions = listOf("挂号", "看病", "检查"),
+                aiModelActive = true,
+                aiPromotedText = "挂号",
+                settings = KeyboardSettings(haptics = false),
+            ),
+        )
+        assertTrue(zh.keys.any { it.label == "挂号" && it.aiHighlight && it.action == KeyboardAction.SelectPrediction("挂号") })
+        zh.tap("挂号")
+        zh.tap("清空")
+        assertEquals(listOf(KeyboardAction.SelectPrediction("挂号"), KeyboardAction.Clear), actions)
     }
 
     private fun keyboard(panel: String = Panels.Chinese) = KeyboardView(context, panel, keyboardTheme(context), actions::add).apply {
