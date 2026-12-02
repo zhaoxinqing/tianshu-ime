@@ -5,6 +5,8 @@ on:
     branches:
       - main
     paths-ignore:
+      - "README.md"
+      - "docs/**"
       - "platforms/ios/**"
       - ".github/workflows/ios.yml"
     tags:
@@ -13,6 +15,8 @@ on:
     branches:
       - main
     paths-ignore:
+      - "README.md"
+      - "docs/**"
       - "platforms/ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
