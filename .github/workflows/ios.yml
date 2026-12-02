@@ -78,7 +78,7 @@ jobs:
           (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
 
       - name: Cache sherpa-onnx v2.0.3 & ONNX Runtime 1.28.2 iOS arm64 binaries
-        if: ${{ inputs.with_sherpa_onnx != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         uses: actions/cache@v4
         with:
           path: |
@@ -87,13 +87,15 @@ jobs:
           key: sherpa-onnx-v2.0.3-ort-1.28.2-ios-arm64-v1
 
       - name: Build sherpa-onnx v2.0.3 + ONNX Runtime 1.28.2 for iOS arm64
-        if: ${{ inputs.with_sherpa_onnx != false }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         run: ./scripts/fetch_sherpa_ios.sh --ios-device-only
 
       - name: Build unsigned Release iOS App & Extensions
+        env:
+          ENABLE_ONNX: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         run: |
           HOST_EXTRA=""
-          if [ "${{ inputs.with_sherpa_onnx }}" != "false" ]; then
+          if [ "$ENABLE_ONNX" = "true" ]; then
             TP="$(pwd)/platforms/ios/third-party"
             SHERPA_LIB="$TP/libsherpa-onnx-ios-arm64.a"
             ORT_FW_DIR="$TP/onnxruntime.xcframework/ios-arm64"
@@ -133,6 +135,8 @@ jobs:
             MIGALA_HOST_EXTRA_LDFLAGS="$HOST_EXTRA"
 
       - name: Verify ONNX symbols & zero-network compliance across all Mach-O binaries
+        env:
+          ENABLE_ONNX: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         run: |
           APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
           python3 scripts/verify_ios_zero_network.py \
@@ -140,7 +144,7 @@ jobs:
             --binary "$APP_DIR/PlugIns/MigalaKeyboardExtension.appex/MigalaKeyboardExtension" \
             --binary "$APP_DIR/PlugIns/MigalaVoiceWidgetExtension.appex/MigalaVoiceWidgetExtension"
 
-          if [ "${{ inputs.with_sherpa_onnx }}" != "false" ]; then
+          if [ "$ENABLE_ONNX" = "true" ]; then
             COUNT=$(nm -gU "$APP_DIR/MigalaHostApp" | grep -c "_SherpaOnnx")
             echo "Verified $COUNT global _SherpaOnnx symbols linked inside MigalaHostApp!"
             test "$COUNT" -ge 18
