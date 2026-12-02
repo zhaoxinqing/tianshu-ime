@@ -82,16 +82,12 @@ public final class DarwinNotifier {
     }
 }
 
-/// Manages local-only storage inside the shared App Group container `group.org.zacard.migalaime`.
-/// Never accesses the network; Full Access on iOS is used strictly for local App Group IPC between
-/// `HostApp` and `KeyboardExtension`.
+/// Manages local-only storage inside the shared App Group container.
+/// Automatically adapts to Sideloadly / AltStore / SideStore / Xcode resigned App Group IDs
+/// (e.g. `group.org.zacard.migalaime.<TEAM_HASH>`).
 public final class AppGroupContainer: @unchecked Sendable {
     public static var appGroupId: String {
-        if let configured = Bundle.main.object(forInfoDictionaryKey: "MigalaAppGroupIdentifier") as? String,
-           !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return configured.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return "group.org.zacard.migalaime"
+        resolveActiveGroup().id
     }
 
     public let rootURL: URL
@@ -101,7 +97,7 @@ public final class AppGroupContainer: @unchecked Sendable {
         if let customRootURL {
             self.rootURL = customRootURL
             self.isSharedContainer = true
-        } else if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupId) {
+        } else if let groupURL = Self.resolveActiveGroup().url {
             self.rootURL = groupURL
             self.isSharedContainer = true
         } else {
@@ -113,6 +109,41 @@ public final class AppGroupContainer: @unchecked Sendable {
         }
         try? FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         excludeFromBackup(rootURL)
+    }
+
+    private static func candidateAppGroupIds() -> [String] {
+        var list: [String] = []
+        func add(_ raw: String?) {
+            guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !list.contains(s) else { return }
+            list.append(s)
+        }
+        if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+            var hostBid = bid
+            for extSuffix in [".keyboard", ".voicewidget"] {
+                if hostBid.hasSuffix(extSuffix) {
+                    hostBid = String(hostBid.dropLast(extSuffix.count))
+                } else if hostBid.contains("\(extSuffix).") {
+                    hostBid = hostBid.replacingOccurrences(of: "\(extSuffix).", with: ".")
+                }
+            }
+            add("group.\(hostBid)")
+        }
+        add(Bundle.main.object(forInfoDictionaryKey: "MigalaAppGroupIdentifier") as? String)
+        add("group.org.zacard.migalaime")
+        return list
+    }
+
+    private static func resolveActiveGroup() -> (id: String, url: URL?) {
+        let candidates = candidateAppGroupIds()
+        #if os(iOS)
+        for gid in candidates {
+            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: gid) {
+                return (gid, url)
+            }
+        }
+        #endif
+        let fallbackId = candidates.first ?? "group.org.zacard.migalaime"
+        return (fallbackId, FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: fallbackId))
     }
 
     public var dictsDir: URL { subdir("dicts") }
