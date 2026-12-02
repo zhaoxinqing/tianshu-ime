@@ -50,13 +50,39 @@ class EditorActionBridgeTest {
     }
 
     @Test fun enterLabelsAndActionFollowEditorInfo() {
-        val labels = mapOf(EditorInfo.IME_ACTION_SEARCH to "搜索", EditorInfo.IME_ACTION_SEND to "发送", EditorInfo.IME_ACTION_GO to "前往",
-            EditorInfo.IME_ACTION_NEXT to "下一项", EditorInfo.IME_ACTION_DONE to "完成", EditorInfo.IME_ACTION_NONE to "↵")
+        val labels = mapOf(
+            EditorInfo.IME_ACTION_SEARCH to "搜索",
+            EditorInfo.IME_ACTION_SEND to "发送",
+            EditorInfo.IME_ACTION_GO to "前往",
+            EditorInfo.IME_ACTION_NEXT to "下一项",
+            EditorInfo.IME_ACTION_DONE to "完成",
+            EditorInfo.IME_ACTION_PREVIOUS to "上一项",
+            EditorInfo.IME_ACTION_NONE to "换行",
+            EditorInfo.IME_ACTION_UNSPECIFIED to "换行",
+        )
         for ((action, label) in labels) assertEquals(label, route(InputType.TYPE_CLASS_TEXT, action).enterLabel)
+        val customInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED
+            actionLabel = "发送"
+            actionId = 77
+        }
+        val customRoute = EditorRoute.from(customInfo)
+        assertEquals("发送", customRoute.enterLabel)
         val input = RecordingInput()
+        EditorActionBridge({ input }, customRoute).enter()
+        assertEquals(listOf(77), input.actions)
+        input.actions.clear()
         EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH)).enter()
         assertEquals(listOf(EditorInfo.IME_ACTION_SEARCH), input.actions)
-        EditorActionBridge({ input }, route(InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_ENTER_ACTION)).enter()
+        val multiLineNoEnter = EditorRoute.from(EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            actionLabel = "发送"
+            actionId = 77
+        })
+        assertEquals("换行", multiLineNoEnter.enterLabel)
+        EditorActionBridge({ input }, multiLineNoEnter).enter()
         assertEquals("\n", input.value)
     }
 

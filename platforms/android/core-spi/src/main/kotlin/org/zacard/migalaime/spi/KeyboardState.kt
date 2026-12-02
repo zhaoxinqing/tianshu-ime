@@ -140,7 +140,7 @@ data class KeyboardUiState(
     val composition: Composition = Composition(),
     val predictions: List<String> = emptyList(),
     val settings: KeyboardSettings = KeyboardSettings(),
-    val enterLabel: String = "↵",
+    val enterLabel: String = "换行",
     val allowChinese: Boolean = true,
     val privateInput: Boolean = false,
     val voiceStatus: String = "",

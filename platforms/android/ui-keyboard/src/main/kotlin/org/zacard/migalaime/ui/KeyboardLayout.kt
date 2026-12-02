@@ -29,7 +29,7 @@ internal data class Key(
 )
 
 const val KEYBOARD_HEADER_DP = 50
-const val KEYBOARD_BODY_DP = 194
+const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 24
 
 internal class KeyboardLayout(private val dp: Float) {
@@ -110,14 +110,18 @@ internal class KeyboardLayout(private val dp: Float) {
         val activeWidth = if (useOneHanded) width * 0.82f else width
         val offsetX = if (useOneHanded && oneHanded == OneHandedMode.Right) width - activeWidth else 0f
 
-        when (panel) {
-            Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
-            Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
-            Panels.English -> english(activeWidth, height, state, shift)
-            Panels.Number -> number(activeWidth, height, state, sideOffset)
-            Panels.Symbols -> symbols(activeWidth, height, state, symbolTab)
-            Panels.Edit -> editPad(activeWidth, height)
-            Panels.Phrases -> quickPhrases(activeWidth, height, state, gridOffset)
+        if (state.voiceStatus.isNotEmpty()) {
+            voicePanel(activeWidth, height, state)
+        } else {
+            when (panel) {
+                Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
+                Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
+                Panels.English -> english(activeWidth, height, state, shift)
+                Panels.Number -> number(activeWidth, height, state, sideOffset)
+                Panels.Symbols -> symbols(activeWidth, height, state, symbolTab)
+                Panels.Edit -> editPad(activeWidth, height)
+                Panels.Phrases -> quickPhrases(activeWidth, height, state, gridOffset)
+            }
         }
 
         if (offsetX != 0f) {
@@ -142,29 +146,44 @@ internal class KeyboardLayout(private val dp: Float) {
         return keys.toList()
     }
 
-    private fun buildToolbar(width: Float, state: KeyboardUiState) {
-        if (state.voiceStatus.isNotEmpty()) {
-            val btnW = 38 * dp
-            val top = 3 * dp
-            val bottom = headerHeight - 3 * dp
-            var right = width - 6 * dp
+    private fun voicePanel(width: Float, height: Float, state: KeyboardUiState) {
+        val btnTop = (height - 58 * dp).coerceAtLeast(headerHeight + 24 * dp)
+        val btnBottom = (height - 8 * dp).coerceAtLeast(btnTop + 36 * dp)
+        val pad = 10 * dp
+        val cancelRight = width * 0.28f
+        val primaryLeft = width * 0.30f
+        val primaryRight = width * 0.70f
+        val backLeft = width * 0.72f
+
+        keys += Key(
+            "取消",
+            RectF(pad, btnTop, cancelRight, btnBottom),
+            KeyboardAction.VoiceCancel,
+            control = "voice_panel_cancel",
+        )
+        if (!state.privateInput) {
             keys += Key(
-                "✕",
-                RectF(right - btnW, top, right, bottom),
-                KeyboardAction.VoiceCancel,
-                plain = true,
+                "🎤",
+                RectF(primaryLeft, btnTop, primaryRight, btnBottom),
+                KeyboardAction.Voice,
+                control = "voice_panel_primary",
+                accent = true,
             )
-            right -= btnW + 2 * dp
-            if (!state.privateInput) {
-                keys += Key(
-                    "🎤",
-                    RectF(right - btnW, top, right, bottom),
-                    KeyboardAction.Voice,
-                    plain = true,
-                )
-            }
-            return
         }
+        keys += Key(
+            "返回键盘",
+            RectF(backLeft, btnTop, width - pad, btnBottom),
+            if (state.voiceRecording) KeyboardAction.Voice else KeyboardAction.VoiceCancel,
+            control = "voice_panel_back",
+        )
+    }
+
+    private fun enterKey(state: KeyboardUiState, bounds: RectF = RectF(), composingConfirm: Boolean = false): Key {
+        val label = if (composingConfirm && state.composition.active) "确定" else state.enterLabel
+        return Key(label, bounds, KeyboardAction.Enter, accent = label != "换行")
+    }
+
+    private fun buildToolbar(width: Float, state: KeyboardUiState) {
         val padX = 5 * dp
         val iconW = 38 * dp
         val top = 4 * dp
@@ -468,8 +487,8 @@ internal class KeyboardLayout(private val dp: Float) {
     ) {
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
-        // Widened side columns: Left 17.5%, Center 3×21.0% = 63.0%, Right (Backspace/Clear/Return) 19.5%!
-        val x = floatArrayOf(0f, .175f, .385f, .595f, .805f, 1f).map { it * width }
+        // Balanced golden ratio: Left 15.8%, Center 3×22.6% = 67.8%, Right (Backspace/Clear/Return) 16.4%
+        val x = floatArrayOf(0f, .158f, .384f, .610f, .836f, 1f).map { it * width }
         val composition = state.composition
         val isT9Quanpin = state.settings.chineseMode == ChineseInputMode.T9Quanpin
 
@@ -554,7 +573,7 @@ internal class KeyboardLayout(private val dp: Float) {
         keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         keys += Key("清空", cell(4, 1), KeyboardAction.Clear, control = "clear_key")
-        keys += Key(state.enterLabel, cell(4, 2, 2), KeyboardAction.Enter, accent = true)
+        keys += enterKey(state, cell(4, 2, 2), composingConfirm = true)
     }
 
     private fun fullPinyin(
@@ -606,7 +625,7 @@ internal class KeyboardLayout(private val dp: Float) {
             add(Key("空格", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.2f)
             add(Key("，", RectF(), KeyboardAction.Text("，"), secondaryAction = KeyboardAction.Text(",")) to .8f)
             add(Key("。", RectF(), KeyboardAction.Text("。"), secondaryAction = KeyboardAction.Text(".")) to .8f)
-            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.95f)
+            add(enterKey(state, composingConfirm = true) to 1.95f)
         }
         weightedRow(bottom, width, top + 3 * row, height)
     }
@@ -644,7 +663,7 @@ internal class KeyboardLayout(private val dp: Float) {
             add(Key(",", RectF(), KeyboardAction.Text(",")) to .8f)
             add(Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.35f)
             add(Key(".", RectF(), KeyboardAction.Text(".")) to .8f)
-            add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.95f)
+            add(enterKey(state) to 1.95f)
         }
         weightedRow(bottom, width, top + 3 * row, height)
     }
@@ -654,8 +673,8 @@ internal class KeyboardLayout(private val dp: Float) {
         val top = headerHeight
         val bodyHeight = (height - top).coerceAtLeast(0f)
         val row = bodyHeight / 4f
-        val side = width * .18f
-        val center = width * .205f
+        val side = width * .165f
+        val center = width * .222f
         sideKeys(math.map { SideItem(it, KeyboardAction.Text(if (it == "−") "-" else it)) }, side, top, bodyHeight, sideOffset, 5)
         "1234567890.@".forEachIndexed { i, char ->
             val x = side + (i % 3) * center
@@ -665,7 +684,7 @@ internal class KeyboardLayout(private val dp: Float) {
         val right = side + 3 * center
         keys += Key("⌫", RectF(right, top, width, top + row), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         keys += Key("␣", RectF(right, top + row, width, top + 2 * row), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
-        keys += Key(state.enterLabel, RectF(right, top + 2 * row, width, top + 3 * row), KeyboardAction.Enter, accent = true)
+        keys += enterKey(state, RectF(right, top + 2 * row, width, top + 3 * row))
         keys += Key("返回", RectF(right, top + 3 * row, width, height), KeyboardAction.Return)
     }
 
@@ -690,7 +709,7 @@ internal class KeyboardLayout(private val dp: Float) {
                 Key("返回", RectF(), KeyboardAction.Return) to 2f,
                 Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3f,
                 Key("⌫", RectF(), KeyboardAction.Backspace, gesture = Gesture.Backspace) to 1f,
-                Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1f,
+                enterKey(state) to 1f,
             ),
             width,
             height - cellHeight,

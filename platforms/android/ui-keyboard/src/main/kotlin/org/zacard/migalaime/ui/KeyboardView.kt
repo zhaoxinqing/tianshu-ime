@@ -199,10 +199,22 @@ internal class KeyboardView(
     private val flingStep = Runnable { stepFling() }
     private val voiceHold = Runnable {
         val active = press ?: return@Runnable
-        if (active.key.action == KeyboardAction.Voice && !active.dragged) {
+        if (isHoldableVoiceKey(active.key) && !active.dragged) {
             active.heldVoice = true
             if (state.settings.haptics) systemHaptic(HapticFeedbackConstants.LONG_PRESS)
             onAction(KeyboardAction.VoiceHold)
+        }
+    }
+    private val spaceVoiceHold = Runnable {
+        val active = press ?: return@Runnable
+        if (active.key.gesture == Gesture.Cursor && !active.dragged && !active.consumed &&
+            !state.privateInput && !state.composition.active && state.voiceStatus.isEmpty()
+        ) {
+            active.heldSpaceVoice = true
+            if (state.settings.haptics) systemHaptic(HapticFeedbackConstants.LONG_PRESS)
+            onAction(KeyboardAction.VoiceDown)
+            onAction(KeyboardAction.VoiceHold)
+            invalidate()
         }
     }
 
@@ -212,6 +224,7 @@ internal class KeyboardView(
         var dragged = false
         var consumed = false
         var heldVoice = false
+        var heldSpaceVoice = false
         var leftBounds = false
         var swipedUpSecondary = false
     }
@@ -377,7 +390,7 @@ internal class KeyboardView(
         if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
             drawPreeditBar(canvas, activeLeft, activeRight)
         }
-        if (state.voiceStatus.isNotEmpty()) drawVoiceStatus(canvas, activeLeft, activeRight)
+        if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
         for (key in keys) drawKey(canvas, key)
 
         // Key press & swipe-up preview bubble
@@ -487,11 +500,41 @@ internal class KeyboardView(
             return
         }
 
+        if (key.control == "voice_panel_primary" || key.control == "voice_panel_cancel" || key.control == "voice_panel_back") {
+            canvas.save()
+            bounds.inset(3 * dp, 3 * dp)
+            val r = 12 * dp
+            paint.color = shadow
+            canvas.drawRoundRect(bounds.left, bounds.top + dp, bounds.right, bounds.bottom + dp, r, r, paint)
+            if (key.control == "voice_panel_primary") {
+                val base = when {
+                    state.voiceRecording -> voiceSurface
+                    state.voiceError -> returnSurface
+                    else -> returnSurface
+                }
+                paint.color = if (down) returnPressed else base
+                canvas.drawRoundRect(bounds, r, r, paint)
+                val primaryText = when {
+                    state.voiceRecording -> "■  说完了"
+                    state.voiceError -> "重新开始"
+                    state.voiceStatus.contains("识别") -> "正在识别…"
+                    else -> "结束语音"
+                }
+                drawLabel(canvas, primaryText, bounds, 15.5f, Color.WHITE, bold = true, shrink = true)
+            } else {
+                paint.color = if (down) pressed else controlSurface
+                canvas.drawRoundRect(bounds, r, r, paint)
+                drawLabel(canvas, key.label, bounds, 14.5f, foreground, bold = true, shrink = true)
+            }
+            canvas.restore()
+            return
+        }
+
         val functionKey = key.gesture == Gesture.SideScroll || key.action == KeyboardAction.Backspace ||
             key.action == KeyboardAction.Clear || key.action == KeyboardAction.Voice ||
             key.action == KeyboardAction.Return || key.action is KeyboardAction.Switch ||
             key.action == KeyboardAction.Pinyin('\'') || key.control == "shift" || key.control.startsWith("tab")
-        val primaryReturn = key.action == KeyboardAction.Enter && key.label != "↵"
+        val primaryReturn = key.action == KeyboardAction.Enter && key.label != "换行"
         canvas.save()
         key.clip?.let { canvas.clipRect(it) }
         if (!key.plain) {
@@ -641,7 +684,8 @@ internal class KeyboardView(
                         key.control == "phrase_item" -> 14.5f
                         key.gesture == Gesture.SideScroll -> if (key.mutedText) 13.5f else 14.5f
                         key.plain -> 16.5f
-                        key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
+                        key.action == KeyboardAction.Enter -> 16f
+                        key.action == KeyboardAction.Clear ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Return ||
                             key.action == KeyboardAction.Pinyin('\'') -> 14f
                         key.control.startsWith("tab") -> 14f
@@ -655,7 +699,9 @@ internal class KeyboardView(
                         size,
                         color,
                         centered = key.control != "phrase_item" && key.control != "clipboard_paste",
-                        bold = (key.plain && (key.accent || key.aiHighlight)) || (key.gesture == Gesture.SideScroll && !key.mutedText),
+                        bold = key.action == KeyboardAction.Enter ||
+                            (key.plain && (key.accent || key.aiHighlight)) ||
+                            (key.gesture == Gesture.SideScroll && !key.mutedText),
                         shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
                             key.control.startsWith("tab") || key.gesture == Gesture.SideScroll ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Pinyin('\''),
@@ -681,32 +727,70 @@ internal class KeyboardView(
         canvas.restore()
     }
 
-    private fun drawVoiceStatus(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
-        val top = 4 * dp
-        val bottom = layout.headerHeight - 4 * dp
-        val center = (top + bottom) / 2
-        val cancelReserved = 82 * dp
-        paint.color = when {
+    private fun drawVoicePanel(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
+        val headerCy = layout.headerHeight / 2f
+        val dotColor = when {
             state.voiceRecording -> voiceSurface
             state.voiceError -> voiceErrorSurface
             else -> returnSurface
         }
-        canvas.drawRoundRect(leftEdge + 6 * dp, top, rightEdge - 6 * dp, bottom, 9 * dp, 9 * dp, paint)
-        paint.color = Color.WHITE
-        canvas.drawCircle(leftEdge + 20 * dp, center, 4 * dp, paint)
-        val meterWidth = if (state.voiceRecording) 32 * dp else 0f
-        labelBounds.set(leftEdge + 30 * dp, top, rightEdge - cancelReserved - meterWidth - 8 * dp, bottom)
-        drawLabel(canvas, state.voiceStatus, labelBounds, 15f, Color.WHITE, centered = false, bold = true, shrink = true)
+        paint.color = dotColor
+        canvas.drawCircle(leftEdge + 18 * dp, headerCy, 4.2f * dp, paint)
+        labelBounds.set(leftEdge + 26 * dp, 0f, rightEdge - 118 * dp, layout.headerHeight)
+        drawLabel(canvas, "天枢离线语音", labelBounds, 14.5f, foreground, centered = false, bold = true, shrink = true)
+
+        val badgeW = 104 * dp
+        val badgeH = 22 * dp
+        labelBounds.set(rightEdge - badgeW - 10 * dp, headerCy - badgeH / 2f, rightEdge - 10 * dp, headerCy + badgeH / 2f)
+        paint.color = selected
+        canvas.drawRoundRect(labelBounds, 11 * dp, 11 * dp, paint)
+        drawLabel(canvas, "本地识别 · 不落盘", labelBounds, 10.5f, muted, bold = true, shrink = true)
+
+        // Immersive central card above bottom action buttons
+        val cardLeft = leftEdge + 12 * dp
+        val cardRight = rightEdge - 12 * dp
+        val cardTop = layout.headerHeight + 10 * dp
+        val cardBottom = (height - 64 * dp).coerceAtLeast(cardTop + 60 * dp)
+        labelBounds.set(cardLeft, cardTop, cardRight, cardBottom)
+        paint.color = surface
+        canvas.drawRoundRect(labelBounds, 14 * dp, 14 * dp, paint)
+
+        val cx = (cardLeft + cardRight) / 2f
+        val waveCy = cardTop + (cardBottom - cardTop) * 0.34f
         if (state.voiceRecording) {
-            val bars = (state.voiceLevel / 2048).coerceIn(0, 5)
-            for (index in 0 until 5) {
-                val x = rightEdge - cancelReserved - (6 + (4 - index) * 5) * dp
-                val half = if (index < bars) (4 + index) * dp else dp
-                canvas.drawRoundRect(x, center - half, x + 3 * dp, center + half, dp, dp, paint)
+            val norm = (state.voiceLevel / 9000f).coerceIn(0.08f, 1f)
+            val weights = floatArrayOf(0.28f, 0.45f, 0.62f, 0.80f, 0.94f, 1.0f, 0.86f, 1.0f, 0.90f, 0.76f, 0.58f, 0.42f, 0.26f)
+            val barW = 3.6f * dp
+            val step = 8.4f * dp
+            val startX = cx - (weights.size - 1) * step / 2f
+            paint.color = voiceSurface
+            for (i in weights.indices) {
+                val x = startX + i * step
+                val halfH = (3.5f + 16f * norm * weights[i]) * dp
+                canvas.drawRoundRect(x - barW / 2f, waveCy - halfH, x + barW / 2f, waveCy + halfH, 1.8f * dp, 1.8f * dp, paint)
             }
+        } else {
+            paint.color = if (state.voiceError) Color.argb(36, Color.red(voiceErrorSurface), Color.green(voiceErrorSurface), Color.blue(voiceErrorSurface)) else accentPill
+            canvas.drawCircle(cx, waveCy, 18 * dp, paint)
+            iconBounds.set(cx - 12 * dp, waveCy - 12 * dp, cx + 12 * dp, waveCy + 12 * dp)
+            drawMicrophone(canvas, iconBounds, 0.95f)
         }
-        labelBounds.set(rightEdge - cancelReserved - 4 * dp, top, rightEdge - 8 * dp, bottom)
-        drawLabel(canvas, "✕", labelBounds, 15.5f, Color.WHITE, bold = true)
+
+        val titleTop = cardTop + (cardBottom - cardTop) * 0.56f
+        val titleBottom = cardTop + (cardBottom - cardTop) * 0.78f
+        labelBounds.set(cardLeft + 14 * dp, titleTop, cardRight - 14 * dp, titleBottom)
+        val titleColor = if (state.voiceError) voiceErrorSurface else foreground
+        drawLabel(canvas, state.voiceStatus, labelBounds, 16f, titleColor, bold = true, shrink = true)
+
+        val subtitle = when {
+            state.voiceError -> "请完成麦克风权限或离线语音模型配置后重试"
+            state.voiceStatus.contains("松开") -> "按住说话中 · 松手立即上屏，左滑或上滑取消"
+            state.voiceRecording -> "请直接说话，说完点击下方「说完了」自动带标点上屏"
+            state.voiceStatus.contains("识别") -> "正在本地转写文字，完成后自动返回键盘…"
+            else -> "离线语音引擎准备中 · 录音仅在内存处理"
+        }
+        labelBounds.set(cardLeft + 14 * dp, titleBottom - 2 * dp, cardRight - 14 * dp, cardBottom - 6 * dp)
+        drawLabel(canvas, subtitle, labelBounds, 12f, muted, shrink = true)
     }
 
     private fun drawInputModeIcon(canvas: Canvas, bounds: RectF, mode: ChineseInputMode, color: Int) {
@@ -941,6 +1025,9 @@ internal class KeyboardView(
         canvas.drawText(displayed, x, bounds.centerY() - (text.ascent() + text.descent()) / 2, text)
     }
 
+    private fun isHoldableVoiceKey(key: Key?): Boolean =
+        key?.action == KeyboardAction.Voice && key.control != "voice_panel_back"
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val index = event.actionIndex
         when (event.actionMasked) {
@@ -948,7 +1035,7 @@ internal class KeyboardView(
                 val x = event.getX(index)
                 val y = event.getY(index)
                 val key = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
-                if (press?.key?.action == KeyboardAction.Voice) {
+                if (isHoldableVoiceKey(press?.key) || press?.heldSpaceVoice == true) {
                     if (key == null || (key.action == null && key.control.isEmpty())) return true
                     cancelPress()
                 } else {
@@ -963,9 +1050,12 @@ internal class KeyboardView(
                         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     }
                     if (key.action != null || key.control.isNotEmpty()) haptic()
-                    if (key.action == KeyboardAction.Voice) {
+                    if (isHoldableVoiceKey(key)) {
                         onAction(KeyboardAction.VoiceDown)
                         postDelayed(voiceHold, 220)
+                    }
+                    if (key.gesture == Gesture.Cursor && !state.privateInput && !state.composition.active && state.voiceStatus.isEmpty()) {
+                        postDelayed(spaceVoiceHold, 240)
                     }
                     if (key.gesture == Gesture.Backspace) postDelayed(repeat, 320)
                     if (key.action is KeyboardAction.Select) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
@@ -1002,10 +1092,13 @@ internal class KeyboardView(
     private fun move(active: Press, x: Float, y: Float) {
         val dx = x - active.x
         val dy = y - active.y
-        if (active.key.action == KeyboardAction.Voice) {
-            if (!active.consumed && dx < -24 * dp && abs(dx) > abs(dy)) {
+        if (isHoldableVoiceKey(active.key) || active.heldSpaceVoice) {
+            val swipeLeft = dx < -24 * dp && abs(dx) > abs(dy)
+            val swipeUp = active.heldSpaceVoice && dy < -32 * dp && abs(dy) > abs(dx)
+            if (!active.consumed && (swipeLeft || swipeUp)) {
                 active.consumed = true
                 removeCallbacks(voiceHold)
+                removeCallbacks(spaceVoiceHold)
                 onAction(KeyboardAction.VoiceCancel)
             }
             return
@@ -1044,6 +1137,7 @@ internal class KeyboardView(
         removeCallbacks(repeat)
         removeCallbacks(longPress)
         removeCallbacks(secondaryHold)
+        removeCallbacks(spaceVoiceHold)
         var needsRebuild = false
         when (active.key.gesture) {
             Gesture.Cursor -> {
@@ -1158,7 +1252,11 @@ internal class KeyboardView(
         val active = press ?: return
         recycleTracker()
         cancelPress(cancelVoice = false)
-        if (active.key.action == KeyboardAction.Voice) {
+        if (active.heldSpaceVoice) {
+            if (!active.consumed) onAction(KeyboardAction.VoiceRelease)
+            return
+        }
+        if (isHoldableVoiceKey(active.key)) {
             if (!active.consumed) onAction(if (active.heldVoice) KeyboardAction.VoiceRelease else KeyboardAction.Voice)
             return
         }
@@ -1299,7 +1397,8 @@ internal class KeyboardView(
         val active = press
         press = null
         removeCallbacks(voiceHold)
-        if (cancelVoice && active?.key?.action == KeyboardAction.Voice && !active.consumed) {
+        removeCallbacks(spaceVoiceHold)
+        if (cancelVoice && active != null && (isHoldableVoiceKey(active.key) || active.heldSpaceVoice) && !active.consumed) {
             onAction(KeyboardAction.VoiceCancel)
         }
         removeCallbacks(repeat)

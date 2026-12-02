@@ -1,4 +1,4 @@
-# 天枢输入法（Tianshu IME v1.2.0）iOS Phase 5 (M5) Integration Guide
+# 天枢输入法（Tianshu IME v1.2.1）iOS Phase 5 (M5) Integration Guide
 
 ## 1. Building `MigalaFFI.xcframework`
 

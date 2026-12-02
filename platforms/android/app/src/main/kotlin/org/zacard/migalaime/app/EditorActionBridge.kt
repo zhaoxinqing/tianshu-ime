@@ -14,17 +14,19 @@ internal data class EditorRoute(
     val privateInput: Boolean,
     val action: Int,
     val noPersonalizedLearning: Boolean = privateInput,
+    val customActionId: Int = 0,
+    val customActionLabel: String? = null,
 ) {
     val allowChinese: Boolean get() = panel == Panels.Chinese && !privateInput
     val allowLearning: Boolean get() = !privateInput && !noPersonalizedLearning
-    val enterLabel: String get() = when (action) {
+    val enterLabel: String get() = customActionLabel ?: when (action) {
         EditorInfo.IME_ACTION_SEARCH -> "搜索"
         EditorInfo.IME_ACTION_SEND -> "发送"
         EditorInfo.IME_ACTION_GO -> "前往"
         EditorInfo.IME_ACTION_NEXT -> "下一项"
         EditorInfo.IME_ACTION_DONE -> "完成"
         EditorInfo.IME_ACTION_PREVIOUS -> "上一项"
-        else -> "↵"
+        else -> "换行"
     }
 
     companion object {
@@ -51,10 +53,19 @@ internal data class EditorRoute(
                 password || address -> Panels.English
                 else -> Panels.Chinese
             }
-            val action = if (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) EditorInfo.IME_ACTION_NONE
-            else info.imeOptions and EditorInfo.IME_MASK_ACTION
+            val noEnterAction = info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0
+            val action = if (noEnterAction) EditorInfo.IME_ACTION_NONE else info.imeOptions and EditorInfo.IME_MASK_ACTION
+            val customLabel = if (noEnterAction) null else info.actionLabel?.toString()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 6 }
+            val customId = if (customLabel != null) info.actionId else 0
             val noLearning = password || (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
-            return EditorRoute(panel, privateInput = password, action = action, noPersonalizedLearning = noLearning)
+            return EditorRoute(
+                panel,
+                privateInput = password,
+                action = action,
+                noPersonalizedLearning = noLearning,
+                customActionId = customId,
+                customActionLabel = customLabel,
+            )
         }
     }
 }
@@ -377,6 +388,9 @@ internal class EditorActionBridge(
 
     fun enter() {
         val input = activeConnection() ?: return
+        if (route.customActionLabel != null && route.customActionId != 0 && input.performEditorAction(route.customActionId)) {
+            return
+        }
         if (route.action == EditorInfo.IME_ACTION_NONE || route.action == EditorInfo.IME_ACTION_UNSPECIFIED || !input.performEditorAction(route.action)) {
             commit("\n")
         }

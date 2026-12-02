@@ -156,6 +156,18 @@ class VoiceInputTest {
         assertEquals(0, h.opens.get())
     }
 
+    @Test fun longPressSpacebarStartsPushToTalkAndCommitsOnRelease() = Harness().use { h ->
+        h.open()
+        h.downLabel("空格")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260))
+        h.await(h.engine.appended)
+        assertEquals("", h.editor.text.toString())
+        h.up()
+        h.until { h.editor.text.toString() == "你好" }
+        assertEquals(AsrMode.PushToTalk, h.engine.mode)
+        assertEquals(1, h.releases.get())
+    }
+
     private class SyntheticEngine(blocked: Boolean, blockFinish: Boolean) : AsrEngineProvider {
         val appended = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
@@ -244,12 +256,13 @@ class VoiceInputTest {
         fun status() = host.getChildAt(0).contentDescription?.toString()
         fun string(id: Int) = service.getString(id)
 
-        fun key(): RectF? {
+        fun key(label: String = "🎤"): RectF? {
             val keys = ReflectionHelpers.getField<List<Any>>(host.getChildAt(0), "keys")
-            return keys.firstOrNull { ReflectionHelpers.getField<String>(it, "label") == "🎤" }
+            return keys.firstOrNull { ReflectionHelpers.getField<String>(it, "label") == label }
                 ?.let { ReflectionHelpers.getField<RectF>(it, "bounds") }
         }
-        fun down() { touchBounds = checkNotNull(key()); touchTime = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN) }
+        fun down() = downLabel("🎤")
+        fun downLabel(label: String) { touchBounds = checkNotNull(key(label)); touchTime = SystemClock.uptimeMillis(); touch(MotionEvent.ACTION_DOWN) }
         fun up() = touch(MotionEvent.ACTION_UP)
         fun tap() { down(); up() }
         fun hold() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(230))

@@ -109,7 +109,7 @@ class MainActivity : Activity() {
             setTextColor(primaryText)
             setPadding(dp(4), dp(4), dp(4), dp(2))
         })
-        content.addView(text("v1.2.0 · 零联网权限 · 纯离线九宫格双拼 / 超级简拼 / Qwen3 蒸馏 AI", 13.5f).apply {
+        content.addView(text("v1.2.1 · 零联网权限 · 纯离线九宫格双拼 / 超级简拼 / Qwen3 蒸馏 AI", 13.5f).apply {
             setTextColor(secondaryText)
             setPadding(dp(4), 0, dp(4), dp(14))
         })

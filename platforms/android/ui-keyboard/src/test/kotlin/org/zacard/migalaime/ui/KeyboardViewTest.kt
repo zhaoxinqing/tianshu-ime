@@ -413,14 +413,15 @@ class KeyboardViewTest {
         assertTrue(phrases.keys.any { it.control == "phrase_item" })
         render(phrases)
 
-        // T9 right column replaces duplicate voice key with `清空` (`Clear`), widens side columns, and supports predictions
+        // T9 right column replaces duplicate voice key with `清空` (`Clear`), balances side columns, and restores 266dp height
+        assertEquals(266, KEYBOARD_HEADER_DP + KEYBOARD_BODY_DP)
         val zh = keyboard(Panels.Chinese)
         assertEquals(1, zh.keys.count { it.label == "🎤" })
         val clearKey = zh.keys.single { it.label == "清空" && it.control == "clear_key" }
         assertEquals(KeyboardAction.Clear, clearKey.action)
-        assertTrue("Right column should be widened (>= 19% width)", clearKey.bounds.width() >= zh.width * 0.19f)
+        assertTrue("Right column should be balanced (~16.4% width)", clearKey.bounds.width() in (zh.width * 0.16f)..(zh.width * 0.17f))
         val leftSideKey = zh.keys.first { it.gesture == Gesture.SideScroll }
-        assertTrue("Left column should be widened (>= 17% width)", leftSideKey.bounds.width() >= zh.width * 0.17f)
+        assertTrue("Left column should be balanced (~15.8% width)", leftSideKey.bounds.width() in (zh.width * 0.155f)..(zh.width * 0.165f))
 
         // Post-commit predictions bar renders `SelectPrediction` items and clears via `清空`
         actions.clear()
@@ -436,6 +437,80 @@ class KeyboardViewTest {
         zh.tap("挂号")
         zh.tap("清空")
         assertEquals(listOf(KeyboardAction.SelectPrediction("挂号"), KeyboardAction.Clear), actions)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun dynamicReturnLabelsAndImmersiveVoicePanelAndSpacebarHoldVoiceWorkCleanly() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val zh = KeyboardView(activity, Panels.Chinese, keyboardTheme(activity), actions::add).apply {
+            activity.setContentView(this)
+            val density = resources.displayMetrics.density
+            layout(0, 0, (400 * density).toInt(), (320 * density).toInt())
+            render(KeyboardUiState(settings = KeyboardSettings(haptics = false)))
+        }
+        // Idle multi-line default shows "换行" with non-accent gray function surface (`accent == false`)
+        val idleEnter = zh.keys.single { it.action == KeyboardAction.Enter }
+        assertEquals("换行", idleEnter.label)
+        assertFalse(idleEnter.accent)
+        val newlineBmp = render(zh)
+        val enterSampleX = (idleEnter.bounds.left + 8 * zh.resources.displayMetrics.density).toInt()
+        val enterSampleY = (idleEnter.bounds.top + 8 * zh.resources.displayMetrics.density).toInt()
+        val graySurfacePixel = newlineBmp.getPixel(enterSampleX, enterSampleY)
+
+        // Composing state switches Return key to "确定" with blue primary accent (`accent == true`)
+        zh.render(KeyboardUiState(composition = Composition(preedit = "81", digits = listOf(8, 1)), settings = KeyboardSettings(haptics = false)))
+        val composingEnter = zh.keys.single { it.action == KeyboardAction.Enter }
+        assertEquals("确定", composingEnter.label)
+        assertTrue(composingEnter.accent)
+        val confirmBmp = render(zh)
+        assertTrue(graySurfacePixel != confirmBmp.getPixel(enterSampleX, enterSampleY))
+
+        // Editor action "发送" uses blue primary accent when idle
+        zh.render(KeyboardUiState(enterLabel = "发送", settings = KeyboardSettings(haptics = false)))
+        val sendEnter = zh.keys.single { it.action == KeyboardAction.Enter }
+        assertEquals("发送", sendEnter.label)
+        assertTrue(sendEnter.accent)
+        assertEquals(confirmBmp.getPixel(enterSampleX, enterSampleY), render(zh).getPixel(enterSampleX, enterSampleY))
+
+        // Immersive Voice Panel hides normal keys, eliminates duplicate "✕", and exposes 3 clear action buttons
+        zh.render(
+            KeyboardUiState(
+                voiceStatus = "正在录音 · 点麦克风结束",
+                voiceRecording = true,
+                voiceLevel = 5400,
+                settings = KeyboardSettings(haptics = false),
+            ),
+        )
+        assertFalse(zh.keys.any { it.label == "✕" })
+        assertFalse(zh.keys.any { it.action is KeyboardAction.Digit })
+        assertEquals(3, zh.keys.size)
+        assertTrue(zh.keys.any { it.control == "voice_panel_cancel" && it.label == "取消" })
+        assertTrue(zh.keys.any { it.control == "voice_panel_primary" && it.label == "🎤" })
+        assertTrue(zh.keys.any { it.control == "voice_panel_back" && it.label == "返回键盘" })
+        render(zh)
+        actions.clear()
+        zh.tap("取消")
+        assertEquals(listOf(KeyboardAction.VoiceCancel), actions)
+
+        // Long-press Spacebar when idle triggers Push-to-Talk (`VoiceDown` + `VoiceHold` -> `VoiceRelease`) without inserting space
+        actions.clear()
+        zh.render(KeyboardUiState(settings = KeyboardSettings(haptics = false)))
+        val space = zh.bounds("空格").finger(0)
+        zh.touch(MotionEvent.ACTION_DOWN, space)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260))
+        assertEquals(listOf(KeyboardAction.VoiceDown, KeyboardAction.VoiceHold), actions)
+        zh.touch(MotionEvent.ACTION_UP, space)
+        assertEquals(listOf(KeyboardAction.VoiceDown, KeyboardAction.VoiceHold, KeyboardAction.VoiceRelease), actions)
+
+        // Long-press Spacebar while composing does NOT trigger voice
+        actions.clear()
+        zh.render(KeyboardUiState(composition = Composition(preedit = "81", digits = listOf(8, 1)), settings = KeyboardSettings(haptics = false)))
+        val composingSpace = zh.bounds("空格").finger(0)
+        zh.touch(MotionEvent.ACTION_DOWN, composingSpace)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260))
+        zh.touch(MotionEvent.ACTION_UP, composingSpace)
+        assertEquals(listOf(KeyboardAction.Text(" ")), actions)
     }
 
     private fun keyboard(panel: String = Panels.Chinese) = KeyboardView(context, panel, keyboardTheme(context), actions::add).apply {
