@@ -118,7 +118,12 @@ public final class HostSettingsViewModel: ObservableObject {
     public func ensureDaemonInitialized() {
         guard JumpFreeVoiceDaemon.shared == nil else { return }
         #if canImport(ActivityKit)
-        let liveMgr: VoiceLiveActivityManaging? = SystemVoiceLiveActivityManager.shared
+        let liveMgr: VoiceLiveActivityManaging?
+        if #available(iOS 16.2, *) {
+            liveMgr = SystemVoiceLiveActivityManager.shared
+        } else {
+            liveMgr = nil
+        }
         #else
         let liveMgr: VoiceLiveActivityManaging? = nil
         #endif

@@ -3,6 +3,9 @@ import MigalaCoreKit
 import MigalaJumpFreeVoice
 
 #if canImport(UIKit) && os(iOS)
+#if canImport(AppIntents)
+import AppIntents
+#endif
 import SwiftUI
 import UIKit
 
