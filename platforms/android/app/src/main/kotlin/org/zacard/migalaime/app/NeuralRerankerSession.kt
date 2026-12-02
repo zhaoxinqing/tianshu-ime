@@ -2,20 +2,24 @@ package org.zacard.migalaime.app
 
 import org.json.JSONArray
 import org.zacard.migalaime.spi.Candidate
+import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.ContextualReranker
 import org.zacard.migalaime.spi.MigalaNative
+import org.zacard.migalaime.spi.PinyinChoice
 import java.io.Closeable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.pow
 
 /**
- * Stage-2 asynchronous INT8 neural text reranker session.
- * Runs off the Stage-1 decoder thread with generation-based stale cancellation,
- * lazy mmap loading, 3-minute idle unloading, and OS memory-trim support.
+ * Stage-2 INT8 neural text reranker session with Nova-inspired 10 ms synchronous
+ * anti-flicker window + async fallback, Migala3 heterophone collision entropy scaling,
+ * personal user-word loyalty shield, and left-bar pinyin AI sorting.
  */
 internal class NeuralRerankerSession(
     private val activeModel: () -> TextRerankerModels.Model?,
@@ -43,6 +47,12 @@ internal class NeuralRerankerSession(
         val passed: Boolean,
     )
 
+    data class RerankOutcome(
+        val candidates: List<Candidate>,
+        val pinyinChoices: List<PinyinChoice>,
+        val promoted: Boolean,
+    )
+
     private val worker = ScheduledThreadPoolExecutor(1) { task -> Thread(task, "Migala neural reranker") }.apply {
         removeOnCancelPolicy = true
     }
@@ -64,45 +74,104 @@ internal class NeuralRerankerSession(
     }
 
     /**
-     * Schedule an asynchronous Stage-2 rerank for [candidates]. Any newer call supersedes
-     * pending work immediately via [latestRequest] without blocking Stage-1 keystrokes.
+     * Nova-inspired short synchronous window (`syncBudgetMs`, default 10 ms) + async fallback:
+     * If inference finishes within [syncBudgetMs] (typical cached-context latency is ~6.4 ms),
+     * returns the reranked result immediately so Stage 1 renders the final order with ZERO
+     * candidate-bar flash! Otherwise returns `null` immediately at [syncBudgetMs] and invokes
+     * [onAsyncLate] when ready.
      */
+    fun rerankWithSyncWindow(
+        committedContext: String,
+        composition: Composition,
+        syncBudgetMs: Long = 10L,
+        onAsyncLate: (Long, RerankOutcome) -> Unit,
+    ): RerankOutcome? {
+        if (closed) return null
+        val candidates = composition.candidates
+        val slice = competingSlice(candidates) ?: return null
+        val model = activeModel() ?: return null
+        val requestId = latestRequest.incrementAndGet()
+        val syncLatch = CountDownLatch(1)
+        val syncResult = AtomicReference<RerankOutcome?>(null)
+        val syncTimedOut = AtomicReference(false)
+
+        worker.execute {
+            if (closed || latestRequest.get() != requestId) {
+                syncLatch.countDown()
+                return@execute
+            }
+            try {
+                idleTask?.cancel(false)
+                idleTask = null
+                val nativeHandle = ensureLoaded(model)
+                if (nativeHandle == null || closed || latestRequest.get() != requestId) {
+                    syncLatch.countDown()
+                    return@execute
+                }
+                val sub = candidates.subList(slice.first, slice.second)
+                val t0 = System.nanoTime()
+                val scores = runScores(nativeHandle, committedContext, sub)
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
+                if (scores == null || closed || latestRequest.get() != requestId) {
+                    syncLatch.countDown()
+                    return@execute
+                }
+                val reranked = applyScores(candidates, slice.first, slice.second, scores, lambda)
+                val promoted = reranked.firstOrNull()?.text != candidates.firstOrNull()?.text
+                val reorderedPinyin = reorderPinyinChoices(composition, reranked)
+                recordStats(elapsedMs, reranked.firstOrNull()?.text.orEmpty(), promoted)
+                if (reranked != candidates || reorderedPinyin != composition.pinyinChoices || promoted) {
+                    val outcome = RerankOutcome(reranked, reorderedPinyin, promoted)
+                    syncResult.set(outcome)
+                    syncLatch.countDown()
+                    if (syncTimedOut.get() && !closed && latestRequest.get() == requestId) {
+                        onAsyncLate(requestId, outcome)
+                    }
+                } else {
+                    syncLatch.countDown()
+                }
+            } catch (_: Exception) {
+                unload()
+                syncLatch.countDown()
+            } catch (_: LinkageError) {
+                unload()
+                syncLatch.countDown()
+            } finally {
+                scheduleIdleUnload()
+            }
+        }
+
+        if (syncBudgetMs > 0L) {
+            val finishedInWindow = runCatching { syncLatch.await(syncBudgetMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            if (finishedInWindow) {
+                return syncResult.get()
+            }
+        }
+        syncTimedOut.set(true)
+        // Double-check in case worker completed right as timeout flipped
+        val raced = syncResult.getAndSet(null)
+        if (raced != null) {
+            return raced
+        }
+        return null
+    }
+
+    /** Async-only convenience wrapper. */
     fun rerankAsync(
         committedContext: String,
         candidates: List<Candidate>,
         onReranked: (Long, List<Candidate>, Boolean) -> Unit,
     ): Long? {
         if (closed) return null
-        val slice = competingSlice(candidates) ?: return null
-        val model = activeModel() ?: return null
-        val requestId = latestRequest.incrementAndGet()
-        worker.execute {
-            if (closed || latestRequest.get() != requestId) return@execute
-            try {
-                idleTask?.cancel(false)
-                idleTask = null
-                val nativeHandle = ensureLoaded(model) ?: return@execute
-                if (closed || latestRequest.get() != requestId) return@execute
-                val sub = candidates.subList(slice.first, slice.second)
-                val t0 = System.nanoTime()
-                val scores = runScores(nativeHandle, committedContext, sub) ?: return@execute
-                val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
-                if (closed || latestRequest.get() != requestId) return@execute
-                val reranked = applyScores(candidates, slice.first, slice.second, scores, lambda)
-                val promoted = reranked.firstOrNull()?.text != candidates.firstOrNull()?.text
-                recordStats(elapsedMs, reranked.firstOrNull()?.text.orEmpty(), promoted)
-                if (reranked != candidates || promoted) {
-                    onReranked(requestId, reranked, promoted)
-                }
-            } catch (_: Exception) {
-                unload()
-            } catch (_: LinkageError) {
-                unload()
-            } finally {
-                scheduleIdleUnload()
-            }
+        val comp = Composition(preedit = "_", candidates = candidates)
+        val before = latestRequest.get()
+        val sync = rerankWithSyncWindow(committedContext, comp, syncBudgetMs = 0L) { reqId, outcome ->
+            onReranked(reqId, outcome.candidates, outcome.promoted)
         }
-        return requestId
+        val after = latestRequest.get()
+        if (after == before) return null
+        if (sync != null) onReranked(after, sync.candidates, sync.promoted)
+        return after
     }
 
     fun cancelPending() {
@@ -178,7 +247,7 @@ internal class NeuralRerankerSession(
     }
 
     companion object {
-        private const val MAX_CANDIDATES = 6
+        private const val MAX_CANDIDATES = 8
         private val runCounter = AtomicInteger(0)
         private val promotionCounter = AtomicInteger(0)
         @Volatile var liveStats: LiveStats? = null
@@ -190,6 +259,30 @@ internal class NeuralRerankerSession(
             liveStats = LiveStats(runs, promos, latencyMs, topCandidate, promoted)
         }
 
+        /** Re-rank unlocked left-bar `pinyinChoices` so the AI-winning syllable floats to the top! */
+        internal fun reorderPinyinChoices(composition: Composition, reranked: List<Candidate>): List<PinyinChoice> {
+            val choices = composition.pinyinChoices
+            if (choices.size < 2) return choices
+            val slot = choices.first().slot
+            // Never reorder if the user already explicitly locked this slot!
+            if (composition.locks.containsKey(slot)) return choices
+            val preferredSyllables = LinkedHashSet<String>()
+            for (cand in reranked.take(4)) {
+                val syls = cand.pinyin.split(' ')
+                val match = if (slot < syls.size) syls[slot] else syls.firstOrNull()
+                if (!match.isNullOrEmpty()) preferredSyllables.add(match)
+            }
+            if (preferredSyllables.isEmpty()) return choices
+            val prioritized = ArrayList<PinyinChoice>(choices.size)
+            for (pref in preferredSyllables) {
+                choices.firstOrNull { it.spelling == pref }?.let { prioritized.add(it) }
+            }
+            for (item in choices) {
+                if (item !in prioritized) prioritized.add(item)
+            }
+            return prioritized
+        }
+
         /** Run an on-demand diagnostic inference pass against [model] for user-visible verification. */
         fun runDiagnostic(
             model: TextRerankerModels.Model,
@@ -199,7 +292,6 @@ internal class NeuralRerankerSession(
         ): DiagnosticResult {
             val h = openNative(model.directory.absolutePath)
             try {
-                // Warmup + context cache populate
                 scoreNative(h, "今天去医院", """["挂好","挂号"]""")
                 val t0 = System.nanoTime()
                 val hospArr = JSONArray(scoreNative(h, "今天去医院", """["挂好","挂号","刮豪","寡好","褂号","呱号"]"""))
@@ -248,11 +340,18 @@ internal class NeuralRerankerSession(
             lambda: Float = 1.6f,
         ): List<Candidate> {
             val slice = candidates.subList(start, end)
+            val distinctPinyins = slice.map { it.pinyin }.filter { it.isNotEmpty() }.toSet().size
+            val entropyBoost = when {
+                distinctPinyins >= 3 -> 1.25f
+                distinctPinyins == 2 -> 1.10f
+                else -> 1.0f
+            }
             val ranked = slice.indices
                 .map { i ->
                     val charLen = slice[i].text.length.coerceIn(1, 6).toDouble()
-                    val effectiveLambda = lambda * charLen.pow(0.65).toFloat()
-                    i to (slice[i].score + effectiveLambda * neuralScores[i])
+                    val effectiveLambda = lambda * entropyBoost * charLen.pow(0.65).toFloat()
+                    val loyaltyShield = if (slice[i].userBoosted) 1.4f else 0f
+                    i to (slice[i].score + loyaltyShield + effectiveLambda * neuralScores[i])
                 }
                 .sortedWith(compareByDescending<Pair<Int, Float>> { it.second }.thenBy { it.first })
             val result = ArrayList<Candidate>(candidates.size)

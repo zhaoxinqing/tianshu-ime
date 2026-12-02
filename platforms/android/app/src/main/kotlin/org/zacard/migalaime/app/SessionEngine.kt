@@ -27,6 +27,8 @@ internal data class ConfirmedPhrase(val text: String, val reading: String)
 internal interface SessionEngine : Closeable {
     val schemeHints: SchemeKeyHints? get() = null
     fun setMode(mode: ChineseInputMode) = Unit
+    fun setFuzzy(flags: Int) = Unit
+    fun focusSlot(slot: Int) = Unit
     fun setContext(context: String?) = Unit
     fun pinyin(letter: Char) = Unit
     fun key(digit: Int)
@@ -48,6 +50,8 @@ internal class NativeSessionEngine(
     override val schemeHints: SchemeKeyHints? = null,
 ) : SessionEngine {
     override fun setMode(mode: ChineseInputMode) = native.setMode(mode.nativeCode)
+    override fun setFuzzy(flags: Int) = native.setFuzzy(flags)
+    override fun focusSlot(slot: Int) = native.focusSlot(slot)
     override fun setContext(context: String?) = native.setContext(context)
     override fun pinyin(letter: Char) = native.pinyin(letter)
     override fun key(digit: Int) = native.keyDeferred('0'.code + digit)
@@ -130,6 +134,8 @@ internal class NativeSessionEngine(
                             item.getInt("consumed_syllables"),
                             item.getBoolean("pinned"),
                             item.optDouble("score", 0.0).toFloat(),
+                            item.optBoolean("corrected", false),
+                            item.optBoolean("user_boosted", false),
                         )
                     },
                     pinyinChoices = List(pinyin.length()) {
@@ -137,6 +143,9 @@ internal class NativeSessionEngine(
                         PinyinChoice(item.getInt("slot"), item.getString("spelling"))
                     },
                     syllableCount = snapshot.optInt("syllable_count", (digits.length() + 1) / 2),
+                    focusSlot = if (snapshot.has("focus_slot") && !snapshot.isNull("focus_slot")) {
+                        snapshot.getInt("focus_slot")
+                    } else null,
                 ),
                 committed = if (snapshot.isNull("committed_text")) null else snapshot.getString("committed_text"),
                 action = snapshot.getString("action"),

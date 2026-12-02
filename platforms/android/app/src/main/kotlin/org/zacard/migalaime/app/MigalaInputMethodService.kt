@@ -1,6 +1,7 @@
 package org.zacard.migalaime.app
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.SharedPreferences
@@ -44,6 +45,7 @@ class MigalaInputMethodService : InputMethodService() {
     private var voiceGeneration = 0L
     private var englishSubtype = false
     private var engineErrorShown = false
+    private var lastDismissedClipboard: String? = null
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         coordinator.settings(preferences.settings())
     }
@@ -99,10 +101,12 @@ class MigalaInputMethodService : InputMethodService() {
         val route = EditorRoute.from(info)
         stopVoice()
         engineErrorShown = false
+        val clipSnippet = if (!route.privateInput && route.allowLearning) readRecentClipboardSnippet() else null
         // P0-4: Keep existing KeyboardView alive across editor switches (only reset on config/theme change).
         coordinator.start(
             EditorActionBridge(::getCurrentInputConnection, route, info.initialSelStart, info.initialSelEnd),
             localAssets.schemeRevision,
+            clipSnippet,
         )
         if (englishSubtype && route.allowChinese) coordinator.accept(KeyboardAction.Switch(Panels.English))
     }
@@ -189,6 +193,16 @@ class MigalaInputMethodService : InputMethodService() {
                 if (voiceRun != null && !stoppingVoice) stopVoice()
                 preferences.setChineseMode(action.mode)
                 coordinator.settings(preferences.settings())
+            }
+            is KeyboardAction.SetOneHanded -> {
+                preferences.setOneHanded(action.mode)
+                coordinator.settings(preferences.settings())
+            }
+            KeyboardAction.DismissClipboard -> {
+                coordinator.accept(action)
+            }
+            KeyboardAction.PasteClipboard -> {
+                coordinator.accept(action)
             }
             KeyboardAction.VoiceDown, KeyboardAction.VoiceHold, KeyboardAction.VoiceRelease,
             KeyboardAction.VoiceCancel, KeyboardAction.Voice -> handleVoice(action)
@@ -326,6 +340,20 @@ class MigalaInputMethodService : InputMethodService() {
         attemptedVoiceDown = false
         coordinator.voiceStatus("")
     }
+
+    private fun readRecentClipboardSnippet(): String? = runCatching {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return null
+        if (!clipboard.hasPrimaryClip()) return null
+        val desc = clipboard.primaryClipDescription
+        // Skip sensitive/password clipboard items on Android 13+
+        if (android.os.Build.VERSION.SDK_INT >= 33 && desc?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
+            return null
+        }
+        val raw = clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 80 || raw == lastDismissedClipboard) return null
+        lastDismissedClipboard = raw
+        raw.replace('\n', ' ').replace('\r', ' ')
+    }.getOrNull()
 
     override fun onWindowHidden() {
         stopVoice()

@@ -7,6 +7,7 @@ pub(crate) struct SyllableEdge {
     pub(crate) end: usize,
     pub(crate) id: SyllableId,
     pub(crate) exact: bool,
+    pub(crate) corrected: bool,
 }
 
 pub(crate) fn char_to_t9(ch: char) -> Option<u8> {
@@ -32,6 +33,7 @@ struct QuanpinTables {
     t9_exact: HashMap<Vec<u8>, Vec<SyllableId>>,
     t9_prefix: HashMap<Vec<u8>, Vec<SyllableId>>,
     qwerty_prefix: HashMap<String, Vec<SyllableId>>,
+    qwerty_typos: HashMap<String, Vec<SyllableId>>,
 }
 
 fn tables() -> &'static QuanpinTables {
@@ -40,6 +42,7 @@ fn tables() -> &'static QuanpinTables {
         let mut t9_exact: HashMap<Vec<u8>, Vec<SyllableId>> = HashMap::new();
         let mut t9_prefix: HashMap<Vec<u8>, Vec<SyllableId>> = HashMap::new();
         let mut qwerty_prefix: HashMap<String, Vec<SyllableId>> = HashMap::new();
+        let mut exact_ascii: HashMap<String, SyllableId> = HashMap::new();
 
         for (index, &spelling) in syllables().iter().enumerate() {
             let id = SyllableId::from_raw(index as u16).expect("valid syllable");
@@ -52,17 +55,52 @@ fn tables() -> &'static QuanpinTables {
 
             // Index ASCII-normalized spellings (both 'ü' and 'v' forms for nü/lü/nüe/lüe).
             let ascii_v = spelling.replace('ü', "v");
-            let mut variants = vec![ascii_v.as_str()];
-            let ascii_u;
+            exact_ascii.insert(ascii_v.clone(), id);
+            let mut variants = vec![ascii_v];
             if spelling.contains('ü') && spelling.ends_with('e') {
-                ascii_u = spelling.replace('ü', "u");
-                variants.push(ascii_u.as_str());
+                let ascii_u = spelling.replace('ü', "u");
+                exact_ascii.insert(ascii_u.clone(), id);
+                variants.push(ascii_u);
             }
-            for variant in variants {
+            for variant in &variants {
                 for len in 1..=variant.len() {
                     let list = qwerty_prefix.entry(variant[..len].to_owned()).or_default();
                     if !list.contains(&id) {
                         list.push(id);
+                    }
+                }
+            }
+        }
+
+        // Precompute Nova-style QWERTY typo / adjacent transposition table:
+        // 1) Adjacent character transpositions of length >= 3 (e.g. "gaun"->"guan", "zhogn"->"zhong", "shiu"->"shui", "jaio"->"jiao")
+        // 2) Common adjacent key slip "mg" -> "ng" (e.g. "zhomg"->"zhong", "wamg"->"wang")
+        // Never overwrite valid exact Mandarin syllables!
+        let mut qwerty_typos: HashMap<String, Vec<SyllableId>> = HashMap::new();
+        for (variant, &id) in &exact_ascii {
+            if variant.len() >= 3 {
+                let bytes = variant.as_bytes();
+                for i in 1..(bytes.len() - 1) {
+                    let mut swapped = bytes.to_vec();
+                    swapped.swap(i, i + 1);
+                    if let Ok(typo_str) = String::from_utf8(swapped) {
+                        if !exact_ascii.contains_key(&typo_str)
+                            && SyllableId::parse(&typo_str).is_none()
+                        {
+                            let entry = qwerty_typos.entry(typo_str).or_default();
+                            if !entry.contains(&id) {
+                                entry.push(id);
+                            }
+                        }
+                    }
+                }
+                if let Some(stem) = variant.strip_suffix("ng") {
+                    let mg_typo = format!("{stem}mg");
+                    if !exact_ascii.contains_key(&mg_typo) {
+                        let entry = qwerty_typos.entry(mg_typo).or_default();
+                        if !entry.contains(&id) {
+                            entry.push(id);
+                        }
                     }
                 }
             }
@@ -73,6 +111,7 @@ fn tables() -> &'static QuanpinTables {
             t9_exact,
             t9_prefix,
             qwerty_prefix,
+            qwerty_typos,
         }
     });
     &TABLES
@@ -95,6 +134,10 @@ pub(crate) fn qwerty_prefix(prefix: &str) -> &'static [SyllableId] {
         .qwerty_prefix
         .get(prefix)
         .map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn qwerty_typo(piece: &str) -> &'static [SyllableId] {
+    tables().qwerty_typos.get(piece).map_or(&[], Vec::as_slice)
 }
 
 fn next_limit(
@@ -164,6 +207,7 @@ pub(crate) fn build_t9_quanpin_dag(
                 end,
                 id,
                 exact: true,
+                corrected: false,
             });
             for flag in &mut covered_by_lock[start..end] {
                 *flag = true;
@@ -187,6 +231,7 @@ pub(crate) fn build_t9_quanpin_dag(
                         end,
                         id,
                         exact: true,
+                        corrected: false,
                     },
                 );
             }
@@ -200,6 +245,7 @@ pub(crate) fn build_t9_quanpin_dag(
                         end: limit,
                         id,
                         exact: false,
+                        corrected: false,
                     },
                 );
             }
@@ -223,6 +269,7 @@ pub(crate) fn build_t9_quanpin_dag(
                             end: start + 1,
                             id,
                             exact: false,
+                            corrected: false,
                         },
                     );
                 }
@@ -278,6 +325,7 @@ pub(crate) fn build_qwerty_dag(
                 end,
                 id,
                 exact: true,
+                corrected: false,
             });
             for flag in &mut covered_by_lock[start..end] {
                 *flag = true;
@@ -285,7 +333,7 @@ pub(crate) fn build_qwerty_dag(
         }
     }
 
-    // Pass 1: all exact syllables + trailing incomplete prefix at end of input.
+    // Pass 1: all exact syllables + trailing incomplete prefix at end of input + Nova typo tolerance.
     for start in 0..n {
         if covered_by_lock[start] {
             continue;
@@ -294,15 +342,29 @@ pub(crate) fn build_qwerty_dag(
         let max_len = (limit - start).min(6);
         for len in 1..=max_len {
             let end = start + len;
-            if let Some(id) = SyllableId::parse(&letters[start..end]) {
+            let piece = &letters[start..end];
+            if let Some(id) = SyllableId::parse(piece) {
                 push_unique(
                     &mut dag[start],
                     SyllableEdge {
                         end,
                         id,
                         exact: true,
+                        corrected: false,
                     },
                 );
+            } else if len >= 3 {
+                for &typo_id in qwerty_typo(piece) {
+                    push_unique(
+                        &mut dag[start],
+                        SyllableEdge {
+                            end,
+                            id: typo_id,
+                            exact: true,
+                            corrected: true,
+                        },
+                    );
+                }
             }
         }
         // Live prefix completion on the trailing incomplete segment (e.g. "zhongg", "shuruf").
@@ -314,6 +376,7 @@ pub(crate) fn build_qwerty_dag(
                         end: limit,
                         id,
                         exact: false,
+                        corrected: false,
                     },
                 );
             }
@@ -327,7 +390,7 @@ pub(crate) fn build_qwerty_dag(
         if covered_by_lock[start] {
             continue;
         }
-        let has_exact = dag[start].iter().any(|e| e.exact);
+        let has_exact = dag[start].iter().any(|e| e.exact && !e.corrected);
         if has_exact && !global_fallback {
             continue;
         }
@@ -341,6 +404,7 @@ pub(crate) fn build_qwerty_dag(
                         end: start + 2,
                         id,
                         exact: false,
+                        corrected: false,
                     },
                 );
             }
@@ -354,6 +418,7 @@ pub(crate) fn build_qwerty_dag(
                         end: start + 1,
                         id,
                         exact: false,
+                        corrected: false,
                     },
                 );
             }

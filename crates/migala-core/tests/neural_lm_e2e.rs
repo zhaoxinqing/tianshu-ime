@@ -202,7 +202,21 @@ fn real_chinese_int8_reranker_semantic_disambiguation_and_latency() {
         "expected '会议' to win in meeting context"
     );
 
-    // 3. Verify ContextualReranker promotes "挂号" to #1 even when Stage-1 slightly preferred "挂好"
+    // 3. Migala3 T9 Shuangpin heterophone collision disambiguation (`8146` -> 中国/通过/收获; `4654` -> 回家/回答/国家)
+    let code_8146 = ["通过", "中国", "收获"];
+    let scores_8146 = lm.score_candidates("我非常热爱", &code_8146);
+    assert!(
+        scores_8146[1] > scores_8146[0] && scores_8146[1] > scores_8146[2],
+        "expected 中国 to beat 通过/收获 in '我非常热爱' context: {scores_8146:?}"
+    );
+    let code_4654 = ["回答", "回家", "国家"];
+    let scores_4654 = lm.score_candidates("太晚了早点", &code_4654);
+    assert!(
+        scores_4654[1] > scores_4654[0] && scores_4654[1] > scores_4654[2],
+        "expected 回家 to beat 回答/国家 in '太晚了早点' context: {scores_4654:?}"
+    );
+
+    // 4. Verify ContextualReranker promotes "挂号" to #1 even when Stage-1 slightly preferred "挂好"
     let mut stage1 = vec![
         make_cand("挂好", 12.2),
         make_cand("挂号", 11.8),

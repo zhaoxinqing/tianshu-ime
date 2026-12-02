@@ -688,3 +688,90 @@ fn odd_pos_zero_guard_and_tail_word_calibration_and_context_reranker() {
     input(&mut e, "9678");
     assert_eq!(e.snapshot().candidates[0].text, "蜗曲");
 }
+
+#[test]
+fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+
+    // 1. Bug #1/#2 fix: locking all completed slots in T9Shuangpin keeps sibling pinyin_candidates
+    //    populated (never empty!) and allows re-selecting a different syllable at the same slot.
+    input(&mut e, "81");
+    assert!(!e.snapshot().pinyin_candidates.is_empty());
+    e.lock_syllable(0, "zhong").unwrap();
+    let after_lock = e.snapshot();
+    assert!(
+        after_lock.pinyin_candidates.len() >= 2,
+        "pinyin_candidates must stay populated after locking all completed slots"
+    );
+    assert_eq!(after_lock.pinyin_candidates[0].spelling, "zhong");
+    // Re-pick `tong` at slot 0 directly!
+    e.lock_syllable(0, "tong").unwrap();
+    assert_eq!(e.snapshot().locks, vec![(0, "tong")]);
+
+    // 2. Targeted `focus_syllable(0)` on multi-syllable input switches pinyin_candidates back to slot 0!
+    e.clear();
+    input(&mut e, "8146");
+    e.lock_syllable(0, "zhong").unwrap();
+    assert_eq!(e.snapshot().focus_slot, Some(1));
+    e.focus_syllable(0).unwrap();
+    assert_eq!(e.snapshot().focus_slot, Some(0));
+    assert_eq!(e.snapshot().pinyin_candidates[0].slot, 0);
+
+    // 3. Bug #2A fix: T9Quanpin trailing prefix lock (`94` -> lock `zhong` `94664`) succeeds cleanly!
+    e.set_mode(InputMode::T9Quanpin);
+    input(&mut e, "94");
+    e.lock_syllable(0, "zhong").unwrap();
+    assert_eq!(e.snapshot().locks, vec![(0, "zhong")]);
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "中"));
+
+    // 4. Fuzzy Pinyin (`Z_ZH | N_L`): `zongguo` -> `中国`, `liunai` -> `牛奶`
+    e.set_mode(InputMode::QwertyQuanpin);
+    e.set_fuzzy(migala_core::FuzzyConfig::Z_ZH | migala_core::FuzzyConfig::N_L)
+        .unwrap();
+    input(&mut e, "zongguo");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
+            .any(|c| c.text == "中国"),
+        "fuzzy z=zh should surface 中国 for zongguo"
+    );
+    e.clear();
+    e.set_fuzzy(0).unwrap();
+
+    // 5. Nova #3 Typo / Transposition correction: `tushugaun` -> `图书馆` (`corrected == true`)
+    input(&mut e, "tushugaun");
+    let cands = e.snapshot().candidates;
+    let tsg = cands.iter().find(|c| c.text == "图书馆");
+    assert!(tsg.is_some(), "typo gaun->guan should surface 图书馆");
+    assert!(
+        tsg.unwrap().corrected,
+        "typo candidate must set corrected=true"
+    );
+
+    // 6. Seamless Chinese+English mixed input: `lianjiewifi` -> `连接WiFi`, `kanxiabug` -> `看下Bug`, `iPhone` -> `#1`
+    e.clear();
+    input(&mut e, "lianjiewifi");
+    assert_eq!(e.snapshot().candidates[0].text, "连接WiFi");
+    e.select_candidate(0).unwrap();
+    assert_eq!(e.snapshot().committed_text, Some("连接WiFi"));
+
+    e.clear();
+    input(&mut e, "kanxiabug");
+    assert_eq!(e.snapshot().candidates[0].text, "看下Bug");
+
+    e.clear();
+    for ch in "iPhone".chars() {
+        e.input_pinyin_letter(ch).unwrap();
+    }
+    assert_eq!(e.snapshot().candidates[0].text, "iPhone");
+
+    // T9 English match: `9434` -> `WiFi`
+    e.set_mode(InputMode::T9Shuangpin);
+    input(&mut e, "9434");
+    assert!(e.snapshot().candidates.iter().any(|c| c.text == "WiFi"));
+}

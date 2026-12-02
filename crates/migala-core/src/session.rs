@@ -5,6 +5,7 @@ use crate::{
     dictionary::StaticDictionary,
     digit,
     full_pinyin::t9_code_of,
+    fuzzy::FuzzyConfig,
     invalid,
     user_dict::pinyin_text,
     DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, MAX_SYLLABLES,
@@ -54,6 +55,8 @@ pub struct Candidate {
     #[serde(skip)]
     pub(crate) segment: CommittedSegment,
     pub pinned: bool,
+    pub corrected: bool,
+    pub user_boosted: bool,
 }
 
 impl Candidate {
@@ -66,6 +69,8 @@ impl Candidate {
             pinyin: String::new(),
             segment: CommittedSegment::default(),
             pinned: false,
+            corrected: false,
+            user_boosted: false,
         }
     }
 }
@@ -86,6 +91,7 @@ pub struct SessionSnapshot<'a> {
     pub syllable_count: usize,
     pub boundaries: &'a [usize],
     pub locks: Vec<(usize, &'static str)>,
+    pub focus_slot: Option<usize>,
     pub candidates: &'a [Candidate],
     pub pinyin_candidates: &'a [PinyinCandidate],
     pub action: KeyAction,
@@ -127,9 +133,12 @@ pub struct InputSession {
     pub(crate) mode: InputMode,
     pub(crate) digits: Vec<u8>,
     pub(crate) letters: String,
+    pub(crate) raw_letters: String,
     pub(crate) locks: Vec<(usize, SyllableId)>,
     pub(crate) span_locks: Vec<(usize, usize, SyllableId)>,
     pub(crate) boundaries: Vec<usize>,
+    pub(crate) focus_slot: Option<usize>,
+    pub(crate) fuzzy: FuzzyConfig,
     pub(crate) committed_segments: Vec<CommittedSegment>,
 }
 
@@ -208,6 +217,7 @@ impl InputSession {
         if self.digits.len() + self.committed_syllables() * 2 >= MAX_SYLLABLES * 2 {
             return KeyAction::NoOp;
         }
+        self.focus_slot = None;
         self.digits.push(key);
         KeyAction::Input
     }
@@ -217,6 +227,7 @@ impl InputSession {
         if self.digits.len() >= max_digits {
             return KeyAction::NoOp;
         }
+        self.focus_slot = None;
         self.digits.push(key);
         KeyAction::Input
     }
@@ -226,7 +237,9 @@ impl InputSession {
         if self.letters.len() >= max_letters {
             return KeyAction::NoOp;
         }
-        self.letters.push(letter);
+        self.focus_slot = None;
+        self.raw_letters.push(letter);
+        self.letters.push(letter.to_ascii_lowercase());
         KeyAction::Input
     }
 
@@ -287,13 +300,14 @@ impl InputSession {
                         KeyAction::LockDelimiter
                     }
                 }
-                ch if ch.is_ascii_alphabetic() => self.push_letter(ch.to_ascii_lowercase()),
+                ch if ch.is_ascii_alphabetic() => self.push_letter(ch),
                 _ => KeyAction::NoOp,
             },
         }
     }
 
     pub fn backspace(&mut self) {
+        self.focus_slot = None;
         match self.mode {
             InputMode::T9Shuangpin => {
                 let slots = self.digits.len() / 2;
@@ -356,6 +370,7 @@ impl InputSession {
                     return;
                 }
                 self.letters.pop();
+                self.raw_letters.pop();
                 let new_len = self.letters.len();
                 self.boundaries.retain(|&b| b > 0 && b <= new_len);
                 self.span_locks.retain(|&(_, end, _)| end <= new_len);
@@ -377,46 +392,86 @@ impl InputSession {
                 let pair = self
                     .pair(slot)
                     .ok_or_else(|| invalid("no complete syllable at this slot"))?;
-                if !scheme.decode(pair).contains(&syllable) {
+                let base_matches = scheme.decode(pair).contains(&syllable);
+                let fuzzy_matches = !self.fuzzy.is_empty()
+                    && scheme
+                        .decode(pair)
+                        .iter()
+                        .any(|&b| self.fuzzy.expand(b).iter().any(|&(fid, _)| fid == syllable));
+                if !base_matches && !fuzzy_matches {
                     return Err(invalid("syllable does not match slot code"));
                 }
                 match self.locks.binary_search_by_key(&slot, |(index, _)| *index) {
                     Ok(index) => self.locks[index].1 = syllable,
                     Err(index) => self.locks.insert(index, (slot, syllable)),
                 }
+                // Advance focus to next unlocked completed slot if any; otherwise stay on `slot`
+                // so the left pinyin column remains populated and re-selectable!
+                let completed = self.digits.len() / 2;
+                let next_unlocked = ((slot + 1)..completed)
+                    .chain(0..slot)
+                    .find(|s| !self.locks.iter().any(|(idx, _)| idx == s));
+                self.focus_slot = Some(next_unlocked.unwrap_or(slot));
                 Ok(())
             }
             InputMode::T9Quanpin => {
-                let code = t9_code_of(syllable);
-                let end = slot
-                    .checked_add(code.len())
-                    .filter(|&end| end <= self.digits.len())
-                    .ok_or_else(|| invalid("syllable exceeds T9 digit buffer"))?;
-                if self.digits[slot..end] != *code {
-                    return Err(invalid("syllable does not match T9 digits at slot"));
+                if slot >= self.digits.len() {
+                    return Err(invalid("slot out of T9 digit bounds"));
                 }
+                let code = t9_code_of(syllable);
+                let remaining = &self.digits[slot..];
+                let end = if remaining.len() >= code.len() && &remaining[..code.len()] == code {
+                    slot + code.len()
+                } else if code.len() >= remaining.len() && &code[..remaining.len()] == remaining {
+                    // Trailing prefix completion (e.g. user typed `94` and locked `zhong` `94664`)
+                    self.digits.len()
+                } else if !code.is_empty() && remaining[0] == code[0] {
+                    // 1-digit jianpin lock
+                    slot + 1
+                } else {
+                    return Err(invalid("syllable does not match T9 digits at slot"));
+                };
                 if self.boundaries.iter().any(|&b| b > slot && b < end) {
                     return Err(invalid("syllable crosses explicit delimiter"));
                 }
                 self.span_locks.retain(|&(start, _, _)| start < slot);
                 self.span_locks.push((slot, end, syllable));
+                self.focus_slot = None;
                 Ok(())
             }
             InputMode::QwertyQuanpin => {
-                let spelling = syllable.spelling();
-                let char_len = spelling.chars().count();
-                let end = slot
-                    .checked_add(char_len)
-                    .filter(|&end| end <= self.letters.len())
-                    .ok_or_else(|| invalid("syllable exceeds letter buffer"))?;
-                if SyllableId::parse(&self.letters[slot..end]) != Some(syllable) {
-                    return Err(invalid("syllable does not match letters at slot"));
+                if slot >= self.letters.len() {
+                    return Err(invalid("slot out of letter bounds"));
                 }
+                let spelling = syllable.spelling();
+                let ascii_v = spelling.replace('ü', "v");
+                let ascii_u = spelling.replace('ü', "u");
+                let remaining = &self.letters[slot..];
+                let end = if remaining.len() >= ascii_v.len()
+                    && (SyllableId::parse(&remaining[..ascii_v.len()]) == Some(syllable)
+                        || crate::full_pinyin::qwerty_typo(&remaining[..ascii_v.len()])
+                            .contains(&syllable))
+                {
+                    slot + ascii_v.len()
+                } else if ascii_v.starts_with(remaining) || ascii_u.starts_with(remaining) {
+                    // Trailing prefix completion (e.g. typed "zh" and locked "zhong")
+                    self.letters.len()
+                } else if remaining.len() >= 2
+                    && matches!(&remaining[..2], "zh" | "ch" | "sh")
+                    && ascii_v.starts_with(&remaining[..2])
+                {
+                    slot + 2
+                } else if ascii_v.as_bytes().first() == remaining.as_bytes().first() {
+                    slot + 1
+                } else {
+                    return Err(invalid("syllable does not match letters at slot"));
+                };
                 if self.boundaries.iter().any(|&b| b > slot && b < end) {
                     return Err(invalid("syllable crosses explicit delimiter"));
                 }
                 self.span_locks.retain(|&(start, _, _)| start < slot);
                 self.span_locks.push((slot, end, syllable));
+                self.focus_slot = None;
                 Ok(())
             }
         }
@@ -431,6 +486,7 @@ impl InputSession {
     }
 
     fn consume_units(&mut self, units: usize, syllables: usize) {
+        self.focus_slot = None;
         match self.mode {
             InputMode::T9Shuangpin => {
                 self.digits.drain(..units.min(self.digits.len()));
@@ -475,6 +531,7 @@ impl InputSession {
             InputMode::QwertyQuanpin => {
                 let cut = units.min(self.letters.len());
                 self.letters.drain(..cut);
+                self.raw_letters.drain(..cut.min(self.raw_letters.len()));
                 self.boundaries.retain_mut(|b| match b.checked_sub(cut) {
                     Some(pos) if pos > 0 => {
                         *b = pos;
@@ -498,8 +555,10 @@ impl InputSession {
 
     fn clear(&mut self) {
         let mode = self.mode;
+        let fuzzy = self.fuzzy;
         *self = Self {
             mode,
+            fuzzy,
             ..Self::default()
         };
     }
@@ -723,6 +782,7 @@ impl MigalaEngine {
             syllable_count: self.session.syllable_count(self.candidates.first()),
             boundaries: &self.session.boundaries,
             locks,
+            focus_slot: self.pinyin.first().map(|p| p.slot),
             candidates: &self.candidates,
             pinyin_candidates: &self.pinyin,
             action: self.action,
@@ -888,6 +948,96 @@ impl MigalaEngine {
         self.pinyin.clear();
     }
 
+    pub fn set_fuzzy(&mut self, flags: u32) -> Result<()> {
+        let next = FuzzyConfig(flags);
+        if self.session.fuzzy != next {
+            self.session.fuzzy = next;
+            if self.session.total_units() > 0 {
+                self.refresh()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Focus the `syl_index`-th syllable in the active composition for targeted pinyin re-selection.
+    pub fn focus_syllable(&mut self, syl_index: usize) -> Result<()> {
+        self.reset_event();
+        match self.session.mode {
+            InputMode::T9Shuangpin => {
+                let completed = self.session.digits.len() / 2;
+                if syl_index < completed {
+                    self.session.focus_slot = Some(syl_index);
+                    self.refresh()?;
+                }
+            }
+            InputMode::T9Quanpin => {
+                let target_pos = self.quanpin_unit_offset(syl_index, true);
+                if target_pos < self.session.digits.len() {
+                    self.session
+                        .span_locks
+                        .retain(|&(start, _, _)| start < target_pos);
+                    self.session.focus_slot = Some(target_pos);
+                    self.refresh()?;
+                }
+            }
+            InputMode::QwertyQuanpin => {
+                let target_pos = self.quanpin_unit_offset(syl_index, false);
+                if target_pos < self.session.letters.len() {
+                    self.session
+                        .span_locks
+                        .retain(|&(start, _, _)| start < target_pos);
+                    self.session.focus_slot = Some(target_pos);
+                    self.refresh()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn quanpin_unit_offset(&self, syl_index: usize, t9: bool) -> usize {
+        if syl_index == 0 {
+            return 0;
+        }
+        if let Some(top) = self.candidates.first() {
+            let mut cursor = 0usize;
+            for (idx, &id) in top.segment.syllables.iter().enumerate() {
+                if idx == syl_index {
+                    return cursor;
+                }
+                if let Some(&(_, end, _)) = self
+                    .session
+                    .span_locks
+                    .iter()
+                    .find(|&&(start, _, _)| start == cursor)
+                {
+                    cursor = end;
+                } else if t9 {
+                    let code = t9_code_of(id);
+                    let rem = &self.session.digits[cursor.min(self.session.digits.len())..];
+                    if rem.len() >= code.len() && &rem[..code.len()] == code {
+                        cursor += code.len();
+                    } else {
+                        cursor += 1;
+                    }
+                } else {
+                    let ascii = id.spelling().replace('ü', "v");
+                    let rem = &self.session.letters[cursor.min(self.session.letters.len())..];
+                    if rem.len() >= ascii.len()
+                        && (SyllableId::parse(&rem[..ascii.len()]) == Some(id)
+                            || crate::full_pinyin::qwerty_typo(&rem[..ascii.len()]).contains(&id))
+                    {
+                        cursor += ascii.len();
+                    } else if rem.len() >= 2 && matches!(&rem[..2], "zh" | "ch" | "sh") {
+                        cursor += 2;
+                    } else {
+                        cursor += 1;
+                    }
+                }
+            }
+        }
+        0
+    }
+
     pub fn lock_syllable(&mut self, slot: usize, spelling: &str) -> Result<()> {
         self.reset_event();
         let id = SyllableId::parse(spelling).ok_or_else(|| invalid("unknown syllable"))?;
@@ -921,7 +1071,7 @@ impl MigalaEngine {
         let consumed_units = candidate.segment.consumed_units;
         let syllable_count = candidate.segment.syllables.len();
         let total = self.session.total_units();
-        if syllable_count == 0 || consumed_units == 0 || consumed_units > total {
+        if consumed_units == 0 || consumed_units > total {
             return Err(invalid("candidate has an invalid span"));
         }
         let segment = CommittedSegment {
@@ -929,17 +1079,28 @@ impl MigalaEngine {
             ..candidate.segment.clone()
         };
         if consumed_units == total {
-            let segments = self
+            let segments: Vec<&CommittedSegment> = self
                 .session
                 .committed_segments
                 .iter()
-                .chain(std::iter::once(&segment));
-            let full: String = segments.clone().map(|part| part.text.as_str()).collect();
-            let reading = pinyin_text(segments.flat_map(|part| part.syllables.iter().copied()));
-            if learn {
-                self.user.learn(&full, &reading, 1)?;
-            } else {
-                self.deferred_reading = Some(reading);
+                .chain(std::iter::once(&segment))
+                .collect();
+            let full: String = segments.iter().map(|part| part.text.as_str()).collect();
+            let pure_mandarin = segments.iter().all(|part| !part.syllables.is_empty())
+                && full.chars().all(|c| !c.is_ascii_alphabetic());
+            if pure_mandarin {
+                let reading = pinyin_text(
+                    segments
+                        .iter()
+                        .flat_map(|part| part.syllables.iter().copied()),
+                );
+                if !reading.is_empty() {
+                    if learn {
+                        self.user.learn(&full, &reading, 1)?;
+                    } else {
+                        self.deferred_reading = Some(reading);
+                    }
+                }
             }
             self.last_committed_static_id = segment.last_static_id;
             self.append_recent_context(&full);

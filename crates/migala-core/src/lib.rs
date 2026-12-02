@@ -1,11 +1,14 @@
 mod decoder;
 pub mod dictionary;
+mod english;
 mod full_pinyin;
+pub mod fuzzy;
 pub mod neural_lm;
 mod scheme;
 mod session;
 mod user_dict;
 
+pub use fuzzy::FuzzyConfig;
 pub use neural_lm::NeuralLm;
 pub use scheme::{digit, syllables, DigitPair, ShuangpinScheme, ShuangpinSchemeLoader, SyllableId};
 pub use session::{

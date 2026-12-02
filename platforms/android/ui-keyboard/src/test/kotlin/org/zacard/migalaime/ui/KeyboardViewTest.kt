@@ -223,13 +223,18 @@ class KeyboardViewTest {
         val view = keyboard()
         val idleTop = view.bounds("1").top
         assertTrue(idleTop > 0f)
-        // Idle toolbar exposes settings, quick mode pill, voice, and dismiss.
-        assertTrue(view.keys.any { it.action == KeyboardAction.TogglePinyin })
+        // Idle toolbar exposes settings, pure-vector mode icon, voice, and dismiss.
+        assertTrue(view.keys.any { it.action == KeyboardAction.TogglePinyin && it.control == "mode_icon" })
         assertTrue(view.keys.any { it.action == KeyboardAction.OpenSettings })
         assertTrue(view.keys.any { it.action == KeyboardAction.DismissKeyboard })
         assertFalse(view.keys.any { it.control == "ai_badge" })
         view.render(KeyboardUiState(aiModelActive = true))
         assertTrue(view.keys.any { it.control == "ai_badge" && it.aiHighlight })
+        // Bug #1 regression guard: left column NEVER disappears even when pinyinChoices is empty or has < 4 items!
+        view.render(KeyboardUiState(Composition("12", listOf(1, 2), pinyinChoices = emptyList())))
+        assertEquals(4, view.keys.filter { it.gesture == Gesture.SideScroll }.size)
+        view.render(KeyboardUiState(Composition("69", listOf(6, 9), pinyinChoices = listOf(PinyinChoice(0, "mian")))))
+        assertEquals(4, view.keys.filter { it.gesture == Gesture.SideScroll }.size)
         val aiCand = Candidate("挂号", "gua hao", CandidateKind.Word, 2)
         view.render(KeyboardUiState(Composition("guahao", candidates = listOf(aiCand)), aiModelActive = true, aiPromotedText = "挂号"))
         assertTrue(view.keys.any { it.label == "挂号" && it.aiHighlight })
@@ -369,6 +374,39 @@ class KeyboardViewTest {
             KeyboardAction.Switch(Panels.English), KeyboardAction.Switch(Panels.Number),
             KeyboardAction.Switch(Panels.Symbols), KeyboardAction.Return, KeyboardAction.Text("（）", true),
         ), actions)
+    }
+
+    @Test fun swipeUpCommitsSecondaryDigitAndOneHandedAndEditPanelsRenderCleanly() {
+        actions.clear()
+        val en = keyboard(Panels.English)
+        val qBounds = en.bounds("q")
+        val density = en.resources.displayMetrics.density
+        val start = qBounds.finger(0)
+        en.touch(MotionEvent.ACTION_DOWN, start)
+        en.touch(MotionEvent.ACTION_MOVE, start.copy(y = start.y - 30 * density))
+        en.touch(MotionEvent.ACTION_UP, start.copy(y = start.y - 30 * density))
+        assertEquals(listOf(KeyboardAction.Text("1")), actions)
+
+        // One-handed mode renders expand gutter button and keeps all keys inside bounds
+        val oneHand = keyboard(Panels.Chinese)
+        oneHand.render(
+            KeyboardUiState(
+                settings = KeyboardSettings(
+                    haptics = false,
+                    oneHanded = org.zacard.migalaime.spi.OneHandedMode.Left,
+                ),
+            ),
+        )
+        assertTrue(oneHand.keys.any { it.control == "one_handed_expand" })
+        render(oneHand)
+
+        // Edit & Phrases panels render cleanly without throwing
+        val edit = keyboard(Panels.Edit)
+        assertTrue(edit.keys.any { it.label == "全选" })
+        render(edit)
+        val phrases = keyboard(Panels.Phrases)
+        assertTrue(phrases.keys.any { it.control == "phrase_item" })
+        render(phrases)
     }
 
     private fun keyboard(panel: String = Panels.Chinese) = KeyboardView(context, panel, keyboardTheme(context), actions::add).apply {

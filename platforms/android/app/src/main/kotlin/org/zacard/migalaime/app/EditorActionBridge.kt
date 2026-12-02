@@ -6,6 +6,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.Panels
 
 internal data class EditorRoute(
@@ -378,6 +379,28 @@ internal class EditorActionBridge(
         val input = activeConnection() ?: return
         if (route.action == EditorInfo.IME_ACTION_NONE || route.action == EditorInfo.IME_ACTION_UNSPECIFIED || !input.performEditorAction(route.action)) {
             commit("\n")
+        }
+    }
+
+    fun endsWithAsciiDigit(): Boolean {
+        if (route.privateInput) return false
+        val before = activeConnection()?.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+        return before.lastOrNull()?.isDigit() == true
+    }
+
+    fun performEdit(kind: EditKind) {
+        val input = activeConnection() ?: return
+        when (kind) {
+            EditKind.Left -> moveCursorBy(-1)
+            EditKind.Right -> moveCursorBy(1)
+            EditKind.Up -> sendKey(input, KeyEvent.KEYCODE_DPAD_UP)
+            EditKind.Down -> sendKey(input, KeyEvent.KEYCODE_DPAD_DOWN)
+            EditKind.LineStart -> sendKey(input, KeyEvent.KEYCODE_MOVE_HOME)
+            EditKind.LineEnd -> sendKey(input, KeyEvent.KEYCODE_MOVE_END)
+            EditKind.SelectAll -> input.performContextMenuAction(android.R.id.selectAll)
+            EditKind.Copy -> input.performContextMenuAction(android.R.id.copy)
+            EditKind.Cut -> input.performContextMenuAction(android.R.id.cut)
+            EditKind.Paste -> input.performContextMenuAction(android.R.id.paste)
         }
     }
 

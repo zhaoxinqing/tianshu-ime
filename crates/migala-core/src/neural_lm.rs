@@ -8,7 +8,7 @@ const MAGIC: &[u8; 8] = b"MGLMLM1\0";
 const VERSION: u32 = 1;
 const HEADER_LEN: usize = 64;
 const DEFAULT_LAMBDA: f32 = 1.6;
-const MAX_RERANK_CANDIDATES: usize = 6;
+const MAX_RERANK_CANDIDATES: usize = 8;
 const MAX_CONTEXT_CHARS: usize = 24;
 
 #[derive(Debug, Clone, Copy)]
@@ -303,13 +303,36 @@ impl NeuralLm {
         let slice = &mut candidates[start..end];
         let texts: Vec<&str> = slice.iter().map(|c| c.text.as_str()).collect();
         let neural_scores = self.score_candidates(committed_context, &texts);
+
+        // Migala3 T9 Shuangpin optimization:
+        // 1) Collision-entropy adaptive lambda: when multiple distinct pinyins collide on the same T9 digits,
+        //    boost semantic LM weight so context resolves heterophone ambiguity.
+        let mut distinct_pinyins: Vec<&str> = Vec::with_capacity(slice.len());
+        for c in slice.iter() {
+            if !c.pinyin.is_empty() && !distinct_pinyins.contains(&c.pinyin.as_str()) {
+                distinct_pinyins.push(c.pinyin.as_str());
+            }
+        }
+        let entropy_boost = if distinct_pinyins.len() >= 3 {
+            1.25
+        } else if distinct_pinyins.len() == 2 {
+            1.10
+        } else {
+            1.0
+        };
+
         let mut combined: Vec<(usize, f32)> = slice
             .iter()
             .enumerate()
             .map(|(i, c)| {
                 let char_len = c.text.chars().count().clamp(1, 6) as f32;
-                let effective_lambda = self.lambda * char_len.powf(0.65);
-                (i, c.score + effective_lambda * neural_scores[i])
+                let effective_lambda = self.lambda * entropy_boost * char_len.powf(0.65);
+                // 2) Protect user-learned / frequently used personal words from accidental override.
+                let loyalty_shield = if c.user_boosted { 1.4 } else { 0.0 };
+                (
+                    i,
+                    c.score + loyalty_shield + effective_lambda * neural_scores[i],
+                )
             })
             .collect();
         combined.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

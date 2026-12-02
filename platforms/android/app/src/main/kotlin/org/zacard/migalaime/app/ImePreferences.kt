@@ -1,8 +1,12 @@
 package org.zacard.migalaime.app
 
 import android.content.Context
+import org.json.JSONArray
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.DefaultQuickPhrases
+import org.zacard.migalaime.spi.ImeThemePreset
 import org.zacard.migalaime.spi.KeyboardSettings
+import org.zacard.migalaime.spi.OneHandedMode
 
 internal class ImePreferences(context: Context) {
     val preferences = context.getSharedPreferences("keyboard", Context.MODE_PRIVATE)
@@ -15,6 +19,7 @@ internal class ImePreferences(context: Context) {
         } else {
             ChineseInputMode.T9Shuangpin
         }
+        val phrases = parsePhrases(preferences.getString(QuickPhrasesKey, null))
         return KeyboardSettings(
             showKeyHints = preferences.getBoolean(ShowKeyHints, true),
             haptics = preferences.getBoolean(Haptics, true),
@@ -23,6 +28,10 @@ internal class ImePreferences(context: Context) {
             hapticDurationMillis = preferences.getInt(HapticDuration, 0).coerceIn(0, 50),
             chineseMode = mode,
             neuralRerankEnabled = preferences.getBoolean(NeuralRerank, true),
+            themePreset = ImeThemePreset.fromId(preferences.getString(ThemePreset, ImeThemePreset.IosMinimal.id)),
+            oneHanded = OneHandedMode.fromCode(preferences.getInt(OneHanded, 0)),
+            fuzzyFlags = preferences.getInt(FuzzyPinyin, 0),
+            quickPhrases = phrases,
         )
     }
 
@@ -33,10 +42,45 @@ internal class ImePreferences(context: Context) {
             .apply()
     }
 
+    fun setThemePreset(preset: ImeThemePreset) {
+        preferences.edit().putString(ThemePreset, preset.id).apply()
+    }
+
+    fun setOneHanded(mode: OneHandedMode) {
+        preferences.edit().putInt(OneHanded, mode.code).apply()
+    }
+
+    fun setFuzzyFlags(flags: Int) {
+        preferences.edit().putInt(FuzzyPinyin, flags).apply()
+    }
+
+    fun setQuickPhrases(phrases: List<String>) {
+        val cleaned = phrases.map { it.trim() }.filter { it.isNotEmpty() }.take(30)
+        val arr = JSONArray().apply { cleaned.forEach { put(it) } }
+        preferences.edit().putString(QuickPhrasesKey, arr.toString()).apply()
+    }
+
+    private fun parsePhrases(raw: String?): List<String> {
+        if (raw == null) return DefaultQuickPhrases
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }.ifEmpty { DefaultQuickPhrases }
+        }.getOrElse { DefaultQuickPhrases }
+    }
+
     companion object {
         const val ChineseMode = "chineseMode"
         const val FullPinyin = "fullPinyin"
         const val NeuralRerank = "neuralRerankEnabled"
+        const val ThemePreset = "themePreset"
+        const val OneHanded = "oneHandedMode"
+        const val FuzzyPinyin = "fuzzyFlags"
+        const val QuickPhrasesKey = "quickPhrasesJson"
         const val ShowKeyHints = "showKeyHints"
         const val Haptics = "haptics"
         const val HapticStrength = "hapticStrength"

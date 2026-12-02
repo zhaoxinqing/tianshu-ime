@@ -247,7 +247,7 @@ class TextRerankerTest {
 
         val store = TextRerankerModels(temporary.newFolder())
         val installed = releaseZip.inputStream().use { store.importArchive(it) }
-        assertEquals("uer-gpt2-distil-zh-int8-v1", installed.modelId)
+        assertEquals("migala3-gpt2-zh-int8-v2", installed.modelId)
         assertNotNull(store.active())
 
         val reranker = NeuralRerankerSession(activeModel = { store.active() })

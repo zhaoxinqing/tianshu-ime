@@ -154,6 +154,20 @@ pub extern "C" fn migala_engine_set_mode(id: u64, mode: i32) -> i32 {
     }))
 }
 
+#[no_mangle]
+pub extern "C" fn migala_engine_set_fuzzy(id: u64, flags: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| engine.set_fuzzy(flags))
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_focus_slot(id: u64, slot: u32) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| engine.focus_syllable(slot as usize))
+    }))
+}
+
 /// # Safety
 /// Non-null `context` must be valid NUL-terminated UTF-8 for this call.
 #[no_mangle]

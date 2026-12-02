@@ -24,6 +24,7 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -31,6 +32,10 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.DefaultQuickPhrases
+import org.zacard.migalaime.spi.FuzzyFlags
+import org.zacard.migalaime.spi.ImeThemePreset
+import org.zacard.migalaime.spi.OneHandedMode
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -43,6 +48,10 @@ class MainActivity : Activity() {
     private lateinit var selectedStatus: TextView
     private lateinit var chooseInputMethod: Button
     private lateinit var modeButton: Button
+    private lateinit var themeButton: Button
+    private lateinit var oneHandedButton: Button
+    private lateinit var fuzzyButton: Button
+    private lateinit var quickPhraseStatus: TextView
     private lateinit var localAssetStatus: TextView
     private val localAssetButtons = mutableListOf<Button>()
     private val localAssets by lazy { LocalAssetOperations.get(this) }
@@ -210,6 +219,32 @@ class MainActivity : Activity() {
                     }.setNegativeButton("取消", null).show()
             }
             card.addView(modeButton)
+            themeButton = styledButton(currentThemeLabel(), primary = false) {
+                val themes = ImeThemePreset.entries
+                val current = keyboardPreferences.settings().themePreset.ordinal
+                AlertDialog.Builder(this@MainActivity).setTitle("选择键盘主题皮肤")
+                    .setSingleChoiceItems(themes.map { it.displayName }.toTypedArray(), current) { dialog, choice ->
+                        keyboardPreferences.setThemePreset(themes[choice])
+                        themeButton.text = currentThemeLabel()
+                        dialog.dismiss()
+                    }.setNegativeButton("取消", null).show()
+            }
+            card.addView(themeButton)
+            oneHandedButton = styledButton(currentOneHandedLabel(), primary = false) {
+                val modes = OneHandedMode.entries
+                val current = keyboardPreferences.settings().oneHanded.ordinal
+                AlertDialog.Builder(this@MainActivity).setTitle("选择单手模式")
+                    .setSingleChoiceItems(modes.map { it.displayName }.toTypedArray(), current) { dialog, choice ->
+                        keyboardPreferences.setOneHanded(modes[choice])
+                        oneHandedButton.text = currentOneHandedLabel()
+                        dialog.dismiss()
+                    }.setNegativeButton("取消", null).show()
+            }
+            card.addView(oneHandedButton)
+            fuzzyButton = styledButton(currentFuzzyLabel(), primary = false) {
+                showFuzzyDialog()
+            }
+            card.addView(fuzzyButton)
             card.addView(toggle("按键声韵助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
             card.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))
             addSlider(card, "系统触觉强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {
@@ -219,6 +254,18 @@ class MainActivity : Activity() {
                 if (it == 0) "跟随系统触觉" else "$it ms"
             }
             addSlider(card, "键盘高度", ImePreferences.HeightPercent, 75, 130, settings.heightPercent) { "$it%" }
+        })
+
+        // 4b. Quick Phrases Card
+        content.addView(card("常用短语（键盘顶栏一键发送）") { card ->
+            quickPhraseStatus = text(currentPhraseSummary(), 14f).apply { setTextColor(secondaryText) }
+            card.addView(quickPhraseStatus)
+            card.addView(styledButton("添加常用短语", primary = false) { showAddPhraseDialog() })
+            card.addView(styledButton("管理或删除常用短语", primary = false) { showManagePhrasesDialog() })
+            card.addView(styledButton("恢复默认常用短语", primary = false) {
+                keyboardPreferences.setQuickPhrases(DefaultQuickPhrases)
+                quickPhraseStatus.text = currentPhraseSummary()
+            })
         })
 
         // 5. Scheme & User Dictionary Card
@@ -321,6 +368,72 @@ class MainActivity : Activity() {
     }
 
     private fun currentModeLabel() = "当前模式 · ${keyboardPreferences.settings().chineseMode.displayName}"
+    private fun currentThemeLabel() = "键盘主题 · ${keyboardPreferences.settings().themePreset.displayName}"
+    private fun currentOneHandedLabel() = "单手模式 · ${keyboardPreferences.settings().oneHanded.displayName}"
+    private fun currentFuzzyLabel(): String {
+        val flags = keyboardPreferences.settings().fuzzyFlags
+        val count = FuzzyFlags.options.count { (bit, _) -> (flags and bit) != 0 }
+        return if (count == 0) "模糊音设置 · 未开启" else "模糊音设置 · 已开启 $count 项"
+    }
+    private fun currentPhraseSummary(): String {
+        val list = keyboardPreferences.settings().quickPhrases
+        return "已配置 ${list.size} 条快捷短语，可在键盘顶栏气泡图标中一键上屏。"
+    }
+
+    private fun showFuzzyDialog() {
+        var workingFlags = keyboardPreferences.settings().fuzzyFlags
+        val labels = FuzzyFlags.options.map { it.second }.toTypedArray()
+        val checked = BooleanArray(FuzzyFlags.options.size) { idx ->
+            (workingFlags and FuzzyFlags.options[idx].first) != 0
+        }
+        AlertDialog.Builder(this).setTitle("模糊音设置（三模式通用）")
+            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
+                val bit = FuzzyFlags.options[index].first
+                workingFlags = if (isChecked) workingFlags or bit else workingFlags and bit.inv()
+            }
+            .setPositiveButton("保存") { _, _ ->
+                keyboardPreferences.setFuzzyFlags(workingFlags)
+                fuzzyButton.text = currentFuzzyLabel()
+            }
+            .setNeutralButton("全关") { _, _ ->
+                keyboardPreferences.setFuzzyFlags(0)
+                fuzzyButton.text = currentFuzzyLabel()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showAddPhraseDialog() {
+        val input = EditText(this).apply {
+            hint = "输入常用邮箱、地址或回复短语"
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this).setTitle("添加常用短语")
+            .setView(input)
+            .setPositiveButton("添加") { _, _ ->
+                val v = input.text?.toString()?.trim().orEmpty()
+                if (v.isNotEmpty()) {
+                    val updated = listOf(v) + keyboardPreferences.settings().quickPhrases.filterNot { it == v }
+                    keyboardPreferences.setQuickPhrases(updated)
+                    quickPhraseStatus.text = currentPhraseSummary()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showManagePhrasesDialog() {
+        val current = keyboardPreferences.settings().quickPhrases
+        if (current.isEmpty()) return
+        AlertDialog.Builder(this).setTitle("点击短语可将其删除")
+            .setItems(current.toTypedArray()) { _, index ->
+                val next = current.filterIndexed { i, _ -> i != index }
+                keyboardPreferences.setQuickPhrases(if (next.isEmpty()) DefaultQuickPhrases else next)
+                quickPhraseStatus.text = currentPhraseSummary()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
 
     override fun onStart() {
         super.onStart()
@@ -341,6 +454,10 @@ class MainActivity : Activity() {
         if (!launchedPicker) localAssets.clearStalePicker()
         launchedPicker = false
         modeButton.text = currentModeLabel()
+        themeButton.text = currentThemeLabel()
+        oneHandedButton.text = currentOneHandedLabel()
+        fuzzyButton.text = currentFuzzyLabel()
+        quickPhraseStatus.text = currentPhraseSummary()
         refreshStatus()
         refreshTextReranker()
     }

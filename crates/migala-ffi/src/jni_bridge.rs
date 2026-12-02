@@ -127,6 +127,29 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setModeNative(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setFuzzyNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    flags: jint,
+) -> jint {
+    migala_engine_set_fuzzy(id as u64, flags as u32)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_focusSlotNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    slot: jint,
+) -> jint {
+    if slot < 0 {
+        return -1;
+    }
+    migala_engine_focus_slot(id as u64, slot as u32)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setContextNative(
     mut env: JNIEnv,
     _: JObject,

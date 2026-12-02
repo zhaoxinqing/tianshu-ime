@@ -17,6 +17,8 @@ void migala_engine_destroy(uint64_t handle);
  * the full learning record and may include text already inserted. */
 /* Input modes: 0 = T9Shuangpin, 1 = T9Quanpin, 2 = QwertyQuanpin. */
 int32_t migala_engine_set_mode(uint64_t handle, int32_t mode);
+int32_t migala_engine_set_fuzzy(uint64_t handle, uint32_t flags);
+int32_t migala_engine_focus_slot(uint64_t handle, uint32_t slot);
 int32_t migala_engine_set_context(uint64_t handle, const char *context);
 int32_t migala_engine_input_key(uint64_t handle, uint32_t unicode_scalar);
 int32_t migala_engine_backspace(uint64_t handle);

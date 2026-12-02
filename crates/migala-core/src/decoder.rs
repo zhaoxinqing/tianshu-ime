@@ -5,7 +5,9 @@ use std::{
 
 use crate::{
     dictionary::{log_probability, StaticDictionary},
+    english,
     full_pinyin::{build_qwerty_dag, build_t9_quanpin_dag, SyllableEdge},
+    fuzzy::FuzzyConfig,
     session::{CommittedSegment, InputMode},
     user_dict::{now, pinyin_text},
     Candidate, CandidateKind, InputSession, PinyinCandidate, Result, ShuangpinScheme, SyllableId,
@@ -14,7 +16,7 @@ use crate::{
 
 const BEAM: usize = 24;
 const CANDIDATE_LIMIT: usize = 128;
-const MAX_WHOLE_SENTENCES: usize = 6;
+const MAX_WHOLE_SENTENCES: usize = 8;
 const MAX_WORD_DEPTH: usize = 8;
 const MAX_EDGES_PER_SPAN: usize = 64;
 
@@ -26,6 +28,7 @@ const UNSEEN_BIGRAM: f32 = -2.6;
 const RARE_WORD_THRESHOLD: f32 = -13.2;
 const RARE_WORD_SLOPE: f32 = 0.75;
 const PREFIX_EDGE_PENALTY: f32 = 1.5;
+const TYPO_EDGE_PENALTY: f32 = 2.35;
 
 pub(crate) type UserCache = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
 
@@ -36,6 +39,8 @@ struct Edge<'a> {
     static_id: Option<u32>,
     score: f32,
     pinned: bool,
+    corrected: bool,
+    user_boosted: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -84,19 +89,76 @@ pub(crate) fn decode(
         InputMode::T9Quanpin => {
             let dag =
                 build_t9_quanpin_dag(&session.digits, &session.boundaries, &session.span_locks);
-            let filter_pos = session
+            let default_pos = session
                 .span_locks
                 .iter()
                 .map(|&(_, end, _)| end)
                 .max()
                 .unwrap_or(0);
-            decode_dag(&dag, dictionary, user_cache, previous, Some(filter_pos))
+            let filter_pos = session
+                .focus_slot
+                .or(Some(default_pos))
+                .filter(|&p| p < dag.len())
+                .or_else(|| session.span_locks.last().map(|&(start, _, _)| start));
+            let (mut results, pinyin) = decode_dag(
+                &dag,
+                dictionary,
+                user_cache,
+                previous,
+                session.fuzzy,
+                filter_pos,
+                None,
+            )?;
+            inject_t9_english(&session.digits, &mut results);
+            Ok((results, pinyin))
         }
         InputMode::QwertyQuanpin => {
             let dag = build_qwerty_dag(&session.letters, &session.boundaries, &session.span_locks);
-            decode_dag(&dag, dictionary, user_cache, previous, None)
+            let default_pos = session
+                .span_locks
+                .iter()
+                .map(|&(_, end, _)| end)
+                .max()
+                .unwrap_or(0);
+            let filter_pos = session
+                .focus_slot
+                .or(Some(default_pos))
+                .filter(|&p| p < dag.len())
+                .or_else(|| session.span_locks.last().map(|&(start, _, _)| start));
+            let (mut results, pinyin) = decode_dag(
+                &dag,
+                dictionary,
+                user_cache,
+                previous,
+                session.fuzzy,
+                filter_pos,
+                Some((&session.letters, &session.boundaries, &session.span_locks)),
+            )?;
+            inject_qwerty_english(&session.letters, &session.raw_letters, &mut results);
+            Ok((results, pinyin))
         }
     }
+}
+
+fn expand_slot_syllables(base: &[SyllableId], fuzzy: FuzzyConfig) -> Vec<(SyllableId, f32)> {
+    if fuzzy.is_empty() {
+        return base.iter().map(|&id| (id, 0.0)).collect();
+    }
+    let mut map: HashMap<SyllableId, f32> = HashMap::with_capacity(base.len() * 2);
+    let mut order: Vec<SyllableId> = Vec::with_capacity(base.len() * 2);
+    for &id in base {
+        for (fid, pen) in fuzzy.expand(id) {
+            if let Some(existing) = map.get_mut(&fid) {
+                if pen < *existing {
+                    *existing = pen;
+                }
+            } else {
+                map.insert(fid, pen);
+                order.push(fid);
+            }
+        }
+    }
+    order.into_iter().map(|id| (id, map[&id])).collect()
 }
 
 fn decode_shuangpin(
@@ -110,21 +172,33 @@ fn decode_shuangpin(
     if size == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
-    let slots: Vec<_> = session
+    let slots: Vec<Vec<(SyllableId, f32)>> = session
         .digits
         .chunks(2)
         .enumerate()
         .map(|(slot, pair)| {
-            if let Some((_, id)) = session.locks.iter().find(|(index, _)| *index == slot) {
-                return std::slice::from_ref(id);
+            if let Some(&(_, id)) = session.locks.iter().find(|(index, _)| *index == slot) {
+                return vec![(id, 0.0)];
             }
-            session
+            let base = session
                 .pair(slot)
-                .map_or_else(|| scheme.prefix(pair[0]), |pair| scheme.decode(pair))
+                .map_or_else(|| scheme.prefix(pair[0]), |pair| scheme.decode(pair));
+            expand_slot_syllables(base, session.fuzzy)
         })
         .collect();
-    let filter_slot = (0..session.digits.len() / 2)
-        .find(|slot| !session.locks.iter().any(|(index, _)| index == slot));
+
+    let completed = session.digits.len() / 2;
+    // Never return None when completed >= 1: even when all slots are locked, keep the
+    // focused or last completed slot active so the left pinyin column never disappears
+    // and the user can always re-select/change a locked syllable!
+    let filter_slot = session
+        .focus_slot
+        .filter(|&s| s < completed)
+        .or_else(|| {
+            (0..completed).find(|slot| !session.locks.iter().any(|(index, _)| index == slot))
+        })
+        .or_else(|| completed.checked_sub(1));
+
     let current_time = now();
     let mut lattice = Vec::with_capacity(size);
     for start in 0..size {
@@ -142,18 +216,19 @@ fn decode_shuangpin(
             allowed,
             start,
             0,
+            0.0,
             0..dictionary.len(),
             &mut edges,
         );
         if !user_cache.is_empty() {
             let mut states = HashMap::new();
-            for id in allowed[0] {
-                for (word, ids) in user_cache.get(id).into_iter().flatten() {
+            for &(id, _) in &allowed[0] {
+                for (word, ids) in user_cache.get(&id).into_iter().flatten() {
                     if ids.len() <= allowed.len()
                         && ids
                             .iter()
                             .zip(allowed.iter())
-                            .all(|(id, slot)| slot.contains(id))
+                            .all(|(wid, slot)| slot.iter().any(|(sid, _)| sid == wid))
                     {
                         states.insert((word.word.as_str(), ids.clone()), word);
                     }
@@ -172,12 +247,22 @@ fn decode_shuangpin(
     }
     let beams = viterbi(&lattice, dictionary, previous);
     let pinyin_candidates = filter_slot.map_or_else(Vec::new, |slot| {
-        let mut ranked: Vec<_> = slots[slot]
+        let locked_id = session
+            .locks
             .iter()
-            .map(|id| {
-                let score = lattice[slot]
+            .find(|(idx, _)| *idx == slot)
+            .map(|&(_, id)| id);
+        // Always enumerate ALL valid syllables for `slot` (even if locked) so user can re-pick!
+        let all_for_slot = session
+            .pair(slot)
+            .map(|p| expand_slot_syllables(scheme.decode(p), session.fuzzy))
+            .unwrap_or_else(|| slots[slot].clone());
+        let mut ranked: Vec<_> = all_for_slot
+            .iter()
+            .map(|&(id, fuz_pen)| {
+                let mut score = lattice[slot]
                     .iter()
-                    .filter(|edge| edge.ids[0] == *id)
+                    .filter(|edge| edge.ids.first() == Some(&id))
                     .map(|edge| {
                         let context = beams[slot]
                             .iter()
@@ -190,6 +275,18 @@ fn decode_shuangpin(
                         edge.score + context
                     })
                     .max_by(f32::total_cmp);
+                if score.is_none() {
+                    // Fallback character unigram check when `slot` was locked to a different syllable
+                    let r = dictionary.advance(0..dictionary.len(), 0, id);
+                    let exact_end = dictionary.exact_end(r.clone(), 1);
+                    score = dictionary
+                        .range(r.start..exact_end)
+                        .next()
+                        .map(|e| calibrated_static_score(e.frequency, 1) - fuz_pen);
+                }
+                if locked_id == Some(id) {
+                    score = Some(score.unwrap_or(0.0) + 1000.0);
+                }
                 PinyinCandidate {
                     slot,
                     spelling: id.spelling(),
@@ -205,18 +302,22 @@ fn decode_shuangpin(
         });
         ranked
     });
-    let results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
+    let mut results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
         (node_end * 2).min(session.digits.len())
     });
+    inject_t9_english(&session.digits, &mut results);
     Ok((results, pinyin_candidates))
 }
 
+#[allow(clippy::type_complexity)]
 fn decode_dag(
     dag: &[Vec<SyllableEdge>],
     dictionary: &StaticDictionary,
     user_cache: &UserCache,
     previous: PreviousWord,
+    fuzzy: FuzzyConfig,
     filter_pos: Option<usize>,
+    qwerty_mixed: Option<(&str, &[usize], &[(usize, usize, SyllableId)])>,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let n = dag.len();
     if n == 0 {
@@ -230,51 +331,66 @@ fn decode_dag(
             static_dag_edges(
                 dictionary,
                 dag,
+                fuzzy,
                 start,
                 0,
                 0..dictionary.len(),
                 0.0,
+                false,
                 &mut edges,
             );
             if !user_cache.is_empty() {
                 let mut seen_first = HashSet::new();
-                let mut states: HashMap<(&str, usize, Vec<SyllableId>), (&UserWord, f32)> =
+                let mut states: HashMap<(&str, usize, Vec<SyllableId>), (&UserWord, f32, bool)> =
                     HashMap::new();
                 for &first_edge in &dag[start] {
-                    if !seen_first.insert(first_edge.id) {
-                        continue;
-                    }
-                    let Some(rows) = user_cache.get(&first_edge.id) else {
-                        continue;
-                    };
-                    for (word, ids) in rows {
-                        let mut matches = Vec::new();
-                        match_user_path(dag, start, ids, 0.0, &mut matches);
-                        for (end_pos, penalty) in matches {
-                            let key = (word.word.as_str(), end_pos, ids.clone());
-                            states
-                                .entry(key)
-                                .and_modify(|existing| {
-                                    if penalty < existing.1 {
-                                        existing.1 = penalty;
-                                    }
-                                })
-                                .or_insert((word, penalty));
+                    for (fid, fuz_pen) in fuzzy.expand(first_edge.id) {
+                        if !seen_first.insert(fid) {
+                            continue;
+                        }
+                        let Some(rows) = user_cache.get(&fid) else {
+                            continue;
+                        };
+                        for (word, ids) in rows {
+                            let mut matches = Vec::new();
+                            match_user_path(
+                                dag,
+                                fuzzy,
+                                start,
+                                ids,
+                                fuz_pen,
+                                first_edge.corrected,
+                                &mut matches,
+                            );
+                            for (end_pos, penalty, corr) in matches {
+                                let key = (word.word.as_str(), end_pos, ids.clone());
+                                states
+                                    .entry(key)
+                                    .and_modify(|existing| {
+                                        if penalty < existing.1 {
+                                            existing.1 = penalty;
+                                            existing.2 = corr;
+                                        }
+                                    })
+                                    .or_insert((word, penalty, corr));
+                            }
                         }
                     }
                 }
                 if !states.is_empty() {
                     edges.retain_mut(|edge| {
-                        let Some((state, _)) =
+                        let Some((state, _, _)) =
                             states.remove(&(edge.word, edge.end, edge.ids.clone()))
                         else {
                             return true;
                         };
-                        edge.score += state.user_boost(current_time) * 2.0;
+                        let boost = state.user_boost(current_time);
+                        edge.score += boost * 2.0;
                         edge.pinned = state.pinned;
+                        edge.user_boosted = state.frequency > 0 || state.pinned;
                         !state.blocked
                     });
-                    for ((word, end_pos, ids), (state, penalty)) in states {
+                    for ((word, end_pos, ids), (state, penalty, corr)) in states {
                         if !state.blocked && (state.frequency > 0 || state.pinned) {
                             edges.push(Edge {
                                 word,
@@ -283,11 +399,40 @@ fn decode_dag(
                                 static_id: None,
                                 score: -13.0 + state.user_boost(current_time) * 2.0 - penalty,
                                 pinned: state.pinned,
+                                corrected: corr,
+                                user_boosted: true,
                             });
                         }
                     }
                 }
             }
+        }
+        // Inline English edges for seamless Chinese+English mixed sentences (e.g. `lianjiewifi` -> `连接WiFi`)
+        if let Some((letters, boundaries, span_locks)) = qwerty_mixed {
+            let locked_here = span_locks
+                .iter()
+                .any(|&(ls, le, _)| start >= ls && start < le);
+            if !locked_here {
+                for (len, eng) in english::inline_matches(&letters[start..], start == 0) {
+                    let end = start + len;
+                    let crosses_boundary = boundaries.iter().any(|&b| b > start && b < end);
+                    let crosses_lock = span_locks.iter().any(|&(ls, _, _)| ls > start && ls < end);
+                    if !crosses_boundary && !crosses_lock {
+                        edges.push(Edge {
+                            word: eng.display,
+                            ids: Vec::new(),
+                            end,
+                            static_id: None,
+                            score: eng.score,
+                            pinned: false,
+                            corrected: false,
+                            user_boosted: false,
+                        });
+                    }
+                }
+            }
+        }
+        if !edges.is_empty() {
             dedup_and_trim_edges(&mut edges);
         }
         lattice.push(edges);
@@ -303,90 +448,264 @@ fn decode_dag(
     Ok((results, pinyin_candidates))
 }
 
+fn inject_t9_english(digits: &[u8], results: &mut Vec<Candidate>) {
+    let matches = english::t9_matches(digits);
+    if matches.is_empty() {
+        return;
+    }
+    let total = digits.len();
+    // Insert right after top full-span Mandarin words (or at index 1..4)
+    let insert_at = results
+        .iter()
+        .take_while(|c| c.segment.consumed_units == total)
+        .count()
+        .min(3);
+    for (offset, eng) in matches.into_iter().enumerate() {
+        if results
+            .iter()
+            .any(|c| c.text.eq_ignore_ascii_case(eng.display))
+        {
+            continue;
+        }
+        let cand = Candidate {
+            text: eng.display.to_owned(),
+            pinyin: eng.lower.to_owned(),
+            score: eng.score,
+            kind: CandidateKind::Word,
+            consumed_syllables: total.div_ceil(2).max(1),
+            pinned: false,
+            corrected: false,
+            user_boosted: false,
+            segment: CommittedSegment {
+                text: String::new(),
+                syllables: Vec::new(),
+                last_static_id: None,
+                consumed_units: total,
+            },
+        };
+        let pos = (insert_at + offset).min(results.len());
+        results.insert(pos, cand);
+    }
+}
+
+fn inject_qwerty_english(letters: &str, raw_letters: &str, results: &mut Vec<Candidate>) {
+    if letters.is_empty() {
+        return;
+    }
+    let total = letters.len();
+    let has_upper = raw_letters.chars().any(|c| c.is_ascii_uppercase());
+
+    // 1. If user explicitly used uppercase (e.g. "iPhone", "WiFi", "Orca"), place exact raw_letters at #1!
+    if has_upper && !results.iter().any(|c| c.text == raw_letters) {
+        let cand = Candidate {
+            text: raw_letters.to_owned(),
+            pinyin: letters.to_owned(),
+            score: -2.0,
+            kind: CandidateKind::Word,
+            consumed_syllables: 1,
+            pinned: false,
+            corrected: false,
+            user_boosted: false,
+            segment: CommittedSegment {
+                text: String::new(),
+                syllables: Vec::new(),
+                last_static_id: None,
+                consumed_units: total,
+            },
+        };
+        results.insert(0, cand);
+    }
+
+    // 2. Prefix completions for common English words (e.g. `iph` -> `iPhone`, `and` -> `Android`)
+    let completions = english::prefix_completions(letters);
+    let full_span_end = results
+        .iter()
+        .take_while(|c| c.segment.consumed_units == total)
+        .count()
+        .min(4);
+    for (idx, eng) in completions.into_iter().enumerate() {
+        if results
+            .iter()
+            .any(|c| c.text.eq_ignore_ascii_case(eng.display))
+        {
+            continue;
+        }
+        // Prefix completion commits the full English word while consuming all typed letters.
+        let cand = Candidate {
+            text: eng.display.to_owned(),
+            pinyin: eng.lower.to_owned(),
+            score: eng.score - 1.5,
+            kind: CandidateKind::Word,
+            consumed_syllables: 1,
+            pinned: false,
+            corrected: false,
+            user_boosted: false,
+            segment: CommittedSegment {
+                text: String::new(),
+                syllables: Vec::new(),
+                last_static_id: None,
+                consumed_units: total,
+            },
+        };
+        let pos = (full_span_end + idx).min(results.len());
+        results.insert(pos, cand);
+    }
+
+    // 3. Always offer raw ASCII pass-through (if >= 2 letters and not already present) so any English word
+    //    can be committed in 1 tap without switching keyboards!
+    if raw_letters.len() >= 2 && !results.iter().any(|c| c.text == raw_letters) {
+        let pos = results
+            .iter()
+            .take_while(|c| c.segment.consumed_units == total)
+            .count()
+            .min(5)
+            .min(results.len());
+        results.insert(
+            pos,
+            Candidate {
+                text: raw_letters.to_owned(),
+                pinyin: letters.to_owned(),
+                score: -16.0,
+                kind: CandidateKind::Extension,
+                consumed_syllables: 1,
+                pinned: false,
+                corrected: false,
+                user_boosted: false,
+                segment: CommittedSegment {
+                    text: String::new(),
+                    syllables: Vec::new(),
+                    last_static_id: None,
+                    consumed_units: total,
+                },
+            },
+        );
+    }
+}
+
 fn match_user_path(
     dag: &[Vec<SyllableEdge>],
+    fuzzy: FuzzyConfig,
     pos: usize,
     remaining: &[SyllableId],
     penalty: f32,
-    out: &mut Vec<(usize, f32)>,
+    corrected: bool,
+    out: &mut Vec<(usize, f32, bool)>,
 ) {
     let Some((&target, rest)) = remaining.split_first() else {
-        out.push((pos, penalty));
+        out.push((pos, penalty, corrected));
         return;
     };
     if pos >= dag.len() {
         return;
     }
     for edge in &dag[pos] {
-        if edge.id == target {
-            let next_penalty = penalty + if edge.exact { 0.0 } else { PREFIX_EDGE_PENALTY };
-            match_user_path(dag, edge.end, rest, next_penalty, out);
+        for (fid, fuz_pen) in fuzzy.expand(edge.id) {
+            if fid == target {
+                let edge_pen = if edge.corrected {
+                    TYPO_EDGE_PENALTY
+                } else if edge.exact {
+                    0.0
+                } else {
+                    PREFIX_EDGE_PENALTY
+                };
+                match_user_path(
+                    dag,
+                    fuzzy,
+                    edge.end,
+                    rest,
+                    penalty + edge_pen + fuz_pen,
+                    corrected || edge.corrected,
+                    out,
+                );
+            }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn static_dag_edges<'a>(
     dictionary: &'a StaticDictionary,
     dag: &[Vec<SyllableEdge>],
+    fuzzy: FuzzyConfig,
     pos: usize,
     depth: usize,
     range: Range<usize>,
     penalty: f32,
+    corrected: bool,
     edges: &mut Vec<Edge<'a>>,
 ) {
     if pos >= dag.len() || depth >= MAX_WORD_DEPTH {
         return;
     }
     for edge in &dag[pos] {
-        let next = dictionary.advance(range.clone(), depth, edge.id);
-        if next.is_empty() {
-            continue;
-        }
-        let next_penalty = penalty + if edge.exact { 0.0 } else { PREFIX_EDGE_PENALTY };
-        let exact_end = dictionary.exact_end(next.clone(), depth + 1);
-        let syl_len = depth + 1;
-        // Limit per-syllable single-char explosion on broad prefix edges while keeping all exact top entries.
-        let entry_cap = if edge.exact { 64 } else { 16 };
-        for entry in dictionary.range(next.start..exact_end).take(entry_cap) {
-            edges.push(Edge {
-                word: entry.word,
-                ids: entry.syllables().collect(),
-                end: edge.end,
-                static_id: Some(entry.id),
-                score: calibrated_static_score(entry.frequency, syl_len) - next_penalty,
-                pinned: false,
-            });
-        }
-        if exact_end < next.end && edge.end < dag.len() {
-            static_dag_edges(
-                dictionary,
-                dag,
-                edge.end,
-                depth + 1,
-                exact_end..next.end,
-                next_penalty,
-                edges,
-            );
+        let base_edge_pen = if edge.corrected {
+            TYPO_EDGE_PENALTY
+        } else if edge.exact {
+            0.0
+        } else {
+            PREFIX_EDGE_PENALTY
+        };
+        let next_corr = corrected || edge.corrected;
+        for (fid, fuz_pen) in fuzzy.expand(edge.id) {
+            let next = dictionary.advance(range.clone(), depth, fid);
+            if next.is_empty() {
+                continue;
+            }
+            let next_penalty = penalty + base_edge_pen + fuz_pen;
+            let exact_end = dictionary.exact_end(next.clone(), depth + 1);
+            let syl_len = depth + 1;
+            let entry_cap = if edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                64
+            } else {
+                16
+            };
+            for entry in dictionary.range(next.start..exact_end).take(entry_cap) {
+                edges.push(Edge {
+                    word: entry.word,
+                    ids: entry.syllables().collect(),
+                    end: edge.end,
+                    static_id: Some(entry.id),
+                    score: calibrated_static_score(entry.frequency, syl_len) - next_penalty,
+                    pinned: false,
+                    corrected: next_corr,
+                    user_boosted: false,
+                });
+            }
+            if exact_end < next.end && edge.end < dag.len() {
+                static_dag_edges(
+                    dictionary,
+                    dag,
+                    fuzzy,
+                    edge.end,
+                    depth + 1,
+                    exact_end..next.end,
+                    next_penalty,
+                    next_corr,
+                    edges,
+                );
+            }
         }
     }
 }
 
 fn static_shuangpin_edges<'a>(
     dictionary: &'a StaticDictionary,
-    slots: &[&[SyllableId]],
+    slots: &[Vec<(SyllableId, f32)>],
     start_slot: usize,
     depth: usize,
+    penalty: f32,
     range: Range<usize>,
     edges: &mut Vec<Edge<'a>>,
 ) {
     let Some((slot, rest)) = slots.split_first() else {
         return;
     };
-    for &id in *slot {
+    for &(id, fuz_pen) in slot {
         let next = dictionary.advance(range.clone(), depth, id);
         if next.is_empty() {
             continue;
         }
+        let next_pen = penalty + fuz_pen;
         let exact_end = dictionary.exact_end(next.clone(), depth + 1);
         let syl_len = depth + 1;
         for entry in dictionary.range(next.start..exact_end) {
@@ -395,8 +714,10 @@ fn static_shuangpin_edges<'a>(
                 ids: entry.syllables().collect(),
                 end: start_slot + syl_len,
                 static_id: Some(entry.id),
-                score: calibrated_static_score(entry.frequency, syl_len),
+                score: calibrated_static_score(entry.frequency, syl_len) - next_pen,
                 pinned: false,
+                corrected: false,
+                user_boosted: false,
             });
         }
         if exact_end < next.end {
@@ -405,6 +726,7 @@ fn static_shuangpin_edges<'a>(
                 rest,
                 start_slot,
                 depth + 1,
+                next_pen,
                 exact_end..next.end,
                 edges,
             );
@@ -428,6 +750,7 @@ fn apply_user_states<'a>(
         };
         edge.score += state.user_boost(current_time) * 2.0;
         edge.pinned = state.pinned;
+        edge.user_boosted = state.frequency > 0 || state.pinned;
         !state.blocked
     });
     for ((word, ids), state) in states {
@@ -440,6 +763,8 @@ fn apply_user_states<'a>(
                 static_id: None,
                 score: -13.0 + state.user_boost(current_time) * 2.0,
                 pinned: state.pinned,
+                corrected: false,
+                user_boosted: true,
             });
         }
     }
@@ -482,18 +807,16 @@ fn rank_dag_pinyin(
     pos: usize,
     n: usize,
 ) -> Vec<PinyinCandidate> {
-    // Prefer exact syllables at filter_pos; if none exist, fall back to prefix syllables.
-    let has_exact = dag[pos].iter().any(|e| e.exact);
+    // Prefer exact non-typo syllables at filter_pos; fall back to any outgoing syllable.
+    let has_exact = dag[pos].iter().any(|e| e.exact && !e.corrected);
     let mut best_by_id: HashMap<SyllableId, Option<f32>> = HashMap::new();
     for edge in &dag[pos] {
-        if has_exact && !edge.exact {
+        if has_exact && (!edge.exact || edge.corrected) {
             continue;
         }
         best_by_id.entry(edge.id).or_insert(None);
     }
 
-    // Score each candidate syllable using the best Viterbi path reaching n (if available),
-    // boosted for longer exact coverage, falling back to local word edge scores.
     let mut backward = vec![f32::NEG_INFINITY; n + 1];
     backward[n] = 0.0;
     for node in (pos..n).rev() {
@@ -589,10 +912,12 @@ fn collect_candidates(
         emit(candidate(edge, kind, consumed_units_of(edge.end)));
     }
 
-    // 2. Top-K (up to 6) distinct WholeSentence / full-path beams from Viterbi.
-    // Keep multiple full-span competitors even when beam #1 is a single dictionary word so
-    // both users and the Stage-2 neural reranker can choose between words and compound paths.
-    let mut emitted_sentences = 0usize;
+    // 2. Migala3 Pinyin-Diverse Full-Span Pool (up to 8 candidates):
+    // Gather top Viterbi full paths + direct full-span words, then ensure diverse pinyin
+    // interpretations enter the front pool so heterophone T9 collisions (e.g. `8146`:
+    // `zhong guo` / `tong guo` / `shou huo`) are never crowded out by a single pinyin!
+    let mut full_pool: Vec<Candidate> = Vec::new();
+    let mut pool_texts: HashSet<String> = HashSet::new();
     for &path in &beams[target_node] {
         let whole = whole_sentence(lattice, beams, path, consumed_units_of(target_node));
         if is_blocked(
@@ -602,21 +927,69 @@ fn collect_candidates(
         ) {
             continue;
         }
-        let is_single_char = whole.consumed_syllables <= 1;
-        if emit(whole) {
-            emitted_sentences += 1;
-            if emitted_sentences >= MAX_WHOLE_SENTENCES
-                || (is_single_char && emitted_sentences >= 1)
-            {
+        let is_single_char = whole.consumed_syllables <= 1 && whole.text.chars().count() <= 1;
+        if pool_texts.insert(whole.text.clone()) {
+            full_pool.push(whole);
+            if is_single_char || full_pool.len() >= 16 {
                 break;
             }
         }
     }
-
-    // 3. Direct full-span words (if multi-syllable or multi-unit).
     for edge in first
         .iter()
-        .filter(|edge| edge.end == target_node && edge.ids.len() >= 2)
+        .filter(|edge| edge.end == target_node && edge.ids.len() >= 2 && !edge.pinned)
+        .take(24)
+    {
+        if pool_texts.insert(edge.word.to_owned()) {
+            full_pool.push(candidate(
+                edge,
+                CandidateKind::Word,
+                consumed_units_of(edge.end),
+            ));
+        }
+    }
+
+    if !full_pool.is_empty() {
+        let best_score = full_pool[0].score;
+        let mut chosen = vec![false; full_pool.len()];
+        let mut seen_pinyins: HashSet<String> = HashSet::new();
+
+        // Always keep #1 first
+        chosen[0] = true;
+        seen_pinyins.insert(full_pool[0].pinyin.clone());
+        emit(full_pool[0].clone());
+        let mut count = 1usize;
+
+        // First pass: guarantee up to 4 distinct plausible pinyin interpretations (within 6.5 nats of #1)
+        for (idx, item) in full_pool.iter().enumerate().skip(1) {
+            if count >= MAX_WHOLE_SENTENCES || seen_pinyins.len() >= 4 {
+                break;
+            }
+            if item.score >= best_score - 6.5 && seen_pinyins.insert(item.pinyin.clone()) {
+                chosen[idx] = true;
+                if emit(item.clone()) {
+                    count += 1;
+                }
+            }
+        }
+        // Second pass: fill remaining Top-8 slots in score/beam order
+        for (idx, item) in full_pool.iter().enumerate().skip(1) {
+            if count >= MAX_WHOLE_SENTENCES {
+                break;
+            }
+            if !chosen[idx] {
+                chosen[idx] = true;
+                if emit(item.clone()) {
+                    count += 1;
+                }
+            }
+        }
+    }
+
+    // 3. Remaining direct full-span words.
+    for edge in first
+        .iter()
+        .filter(|edge| edge.end == target_node && (edge.ids.len() >= 2 || edge.ids.is_empty()))
         .take(48)
     {
         emit(candidate(
@@ -725,13 +1098,25 @@ fn viterbi(
 }
 
 fn candidate(edge: &Edge<'_>, kind: CandidateKind, consumed_units: usize) -> Candidate {
+    let consumed_syllables = if edge.ids.is_empty() {
+        1
+    } else {
+        edge.ids.len()
+    };
+    let pinyin = if edge.ids.is_empty() {
+        edge.word.to_ascii_lowercase()
+    } else {
+        pinyin_text(edge.ids.iter().copied())
+    };
     Candidate {
         text: edge.word.to_owned(),
-        pinyin: pinyin_text(edge.ids.iter().copied()),
+        pinyin,
         score: edge.score,
         kind,
-        consumed_syllables: edge.ids.len(),
+        consumed_syllables,
         pinned: edge.pinned,
+        corrected: edge.corrected,
+        user_boosted: edge.user_boosted,
         segment: CommittedSegment {
             text: String::new(),
             syllables: edge.ids.clone(),
@@ -770,14 +1155,33 @@ fn whole_sentence(
         .rev()
         .flat_map(|edge| edge.ids.iter().copied())
         .collect();
-    let consumed_syllables = ids.len();
+    let pinyin = parts
+        .iter()
+        .rev()
+        .map(|edge| {
+            if edge.ids.is_empty() {
+                edge.word.to_ascii_lowercase()
+            } else {
+                pinyin_text(edge.ids.iter().copied())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let consumed_syllables = parts
+        .iter()
+        .map(|edge| edge.ids.len().max(1))
+        .sum::<usize>();
+    let corrected = parts.iter().any(|edge| edge.corrected);
+    let user_boosted = parts.iter().all(|edge| edge.user_boosted);
     Candidate {
         text,
-        pinyin: pinyin_text(ids.iter().copied()),
+        pinyin,
         score: final_path.score,
         kind: CandidateKind::WholeSentence,
         consumed_syllables,
         pinned: false,
+        corrected,
+        user_boosted,
         segment: CommittedSegment {
             text: String::new(),
             syllables: ids,

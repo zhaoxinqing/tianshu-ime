@@ -22,14 +22,16 @@ internal class KeyboardHost(
     private val panels = providers.associateBy { it.panelId }
     private var view: KeyboardPanelView? = null
     private var panelId = ""
+    private var currentTheme = org.zacard.migalaime.spi.ImeThemePreset.IosMinimal
     private var heightPercent = 100
     private var frame = KeyboardFrame(0f, 0f, 0f, 0f)
 
     fun render(panel: String, state: KeyboardUiState) {
-        if (panelId != panel || view == null) {
+        if (panelId != panel || currentTheme != state.settings.themePreset || view == null) {
             val provider = checkNotNull(panels[panel]) { "Unknown keyboard panel $panel" }
             removeAllViews()
-            view = provider.createView(context, keyboardTheme(context), onAction).also { addView(it) }
+            currentTheme = state.settings.themePreset
+            view = provider.createView(context, keyboardTheme(context, currentTheme), onAction).also { addView(it) }
             panelId = panel
         }
         if (heightPercent != state.settings.heightPercent) {

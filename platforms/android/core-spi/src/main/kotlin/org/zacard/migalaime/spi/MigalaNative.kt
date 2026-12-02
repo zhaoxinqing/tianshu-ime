@@ -43,6 +43,8 @@ class MigalaNative private constructor() : Closeable {
     }
 
     fun setMode(mode: Int) = checked(setModeNative(id(), mode))
+    fun setFuzzy(flags: Int) = checked(setFuzzyNative(id(), flags))
+    fun focusSlot(slot: Int) = checked(focusSlotNative(id(), slot))
     fun setContext(context: String?) = checked(setContextNative(id(), context))
     fun key(codePoint: Int) = checked(keyNative(id(), codePoint))
     fun keyDeferred(codePoint: Int) = checked(keyDeferredNative(id(), codePoint))
@@ -73,6 +75,8 @@ class MigalaNative private constructor() : Closeable {
     private external fun openNative(dict: String, user: String, scheme: String?): Long
     private external fun destroyNative(id: Long)
     private external fun setModeNative(id: Long, mode: Int): Int
+    private external fun setFuzzyNative(id: Long, flags: Int): Int
+    private external fun focusSlotNative(id: Long, slot: Int): Int
     private external fun setContextNative(id: Long, context: String?): Int
     private external fun keyNative(id: Long, scalar: Int): Int
     private external fun keyDeferredNative(id: Long, scalar: Int): Int

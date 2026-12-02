@@ -10,6 +10,7 @@ import org.zacard.migalaime.spi.KeyboardUiState
 import org.zacard.migalaime.spi.Panels
 import java.io.Closeable
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.atomic.AtomicLong
 
 /** Editor operations and panel state belong to the UI thread. The engine belongs to [worker]. */
 internal class InputSessionCoordinator(
@@ -30,22 +31,33 @@ internal class InputSessionCoordinator(
     private var panel = Panels.Chinese
     private val previousPanels = ArrayDeque<String>()
     private var state = KeyboardUiState()
-    private var rollingContext = "" // UI thread only (last 24 committed chars)
+    private var rollingContext = ""
+        set(value) {
+            field = value
+            rollingContextVolatile = value
+        }
+    @Volatile private var rollingContextVolatile = ""
+    @Volatile private var allowAiVolatile = false
+    private val compositionRevision = AtomicLong(0L)
+    private var activeUiCompRev = 0L // UI thread only
     private var engine: SessionEngine? = null
     private var engineGeneration = -1L
     private var engineSchemeRevision = -1L // worker only
     private var engineMode: ChineseInputMode? = null // worker only
+    private var engineFuzzyFlags: Int = -1 // worker only
     private var composition = Composition()
-    private var preferredTopCandidate: Candidate? = null // worker only (synced from Stage-2 reranker)
+    private var preferredTopCandidate: Candidate? = null // worker only
     private var pendingCommit: Long? = null // worker only
     private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
     @Volatile private var desiredSchemeRevision = 0L
     @Volatile private var desiredMode = ChineseInputMode.T9Shuangpin
+    @Volatile private var desiredFuzzyFlags = 0
     private var closed = false
 
-    fun start(bridge: EditorActionBridge, schemeRevision: Long = 0) {
+    fun start(bridge: EditorActionBridge, schemeRevision: Long = 0, clipboardSnippet: String? = null) {
         generation++
+        compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         val changedScheme = desiredSchemeRevision != schemeRevision
         desiredSchemeRevision = schemeRevision
@@ -59,14 +71,17 @@ internal class InputSessionCoordinator(
         } else {
             ""
         }
+        allowAiVolatile = isAiActiveFor(bridge)
+        val safeClip = clipboardSnippet?.takeIf { !bridge.route.privateInput && bridge.route.allowLearning }
         state = state.copy(
             composition = Composition(),
             enterLabel = bridge.route.enterLabel,
             allowChinese = bridge.route.allowChinese,
             privateInput = bridge.route.privateInput,
             schemeHints = state.schemeHints.takeUnless { changedScheme },
-            aiModelActive = isAiActiveFor(bridge),
+            aiModelActive = allowAiVolatile,
             aiPromotedText = null,
+            clipboardSuggestion = safeClip,
         )
         publish()
         if (bridge.route.allowChinese) {
@@ -80,17 +95,20 @@ internal class InputSessionCoordinator(
 
     fun finish() {
         val token = ++generation
+        compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         rollingContext = ""
+        allowAiVolatile = false
         editor?.detach()
         editor = null
-        state = state.copy(composition = Composition(), aiPromotedText = null)
+        state = state.copy(composition = Composition(), aiPromotedText = null, clipboardSuggestion = null)
         publish()
         resetEngine(token, clearContext = true)
     }
 
     fun refreshAiStatus() {
         val active = isAiActiveFor(editor)
+        allowAiVolatile = active
         if (state.aiModelActive != active) {
             state = state.copy(aiModelActive = active, aiPromotedText = if (active) state.aiPromotedText else null)
             publish()
@@ -106,22 +124,30 @@ internal class InputSessionCoordinator(
 
     fun settings(settings: KeyboardSettings) {
         val modeChanged = state.settings.chineseMode != settings.chineseMode
+        val fuzzyChanged = state.settings.fuzzyFlags != settings.fuzzyFlags
         if (!settings.neuralRerankEnabled) reranker?.cancelPending()
         desiredMode = settings.chineseMode
+        desiredFuzzyFlags = settings.fuzzyFlags
+        val activeAi = settings.neuralRerankEnabled && reranker?.isModelReady() == true &&
+            (editor?.let { it.route.allowChinese && it.route.allowLearning && !it.route.privateInput } ?: true)
+        allowAiVolatile = activeAi
         state = state.copy(
             settings = settings,
-            aiModelActive = settings.neuralRerankEnabled && reranker?.isModelReady() == true &&
-                (editor?.let { it.route.allowChinese && it.route.allowLearning && !it.route.privateInput } ?: true),
+            aiModelActive = activeAi,
             aiPromotedText = if (settings.neuralRerankEnabled) state.aiPromotedText else null,
         )
         if (modeChanged && Panels.isChinese(panel) && editor?.route?.allowChinese == true) {
             panel = chinesePanel()
             invalidateComposition(clearContext = false)
         } else {
-            if (modeChanged) {
+            if (modeChanged || fuzzyChanged) {
                 submit { token ->
-                    prepareEngine(token)
-                    Effect()
+                    val native = prepareEngine(token)
+                    if (fuzzyChanged && composition.active) {
+                        Effect(composition = native.snapshot().composition)
+                    } else {
+                        Effect()
+                    }
                 }
             }
             publish()
@@ -157,10 +183,11 @@ internal class InputSessionCoordinator(
 
     private fun invalidateComposition(clearContext: Boolean = false) {
         val token = ++generation
+        compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         if (clearContext) rollingContext = ""
         editor?.discardComposition()
-        state = state.copy(composition = Composition())
+        state = state.copy(composition = Composition(), aiPromotedText = null)
         publish()
         resetEngine(token, clearContext)
     }
@@ -192,6 +219,27 @@ internal class InputSessionCoordinator(
     fun accept(action: KeyboardAction) {
         val bridge = editor?.takeIf { it.isCurrent() } ?: return
         when (action) {
+            KeyboardAction.DismissClipboard -> {
+                if (state.clipboardSuggestion != null) {
+                    state = state.copy(clipboardSuggestion = null)
+                    publish()
+                }
+            }
+            KeyboardAction.PasteClipboard -> {
+                val snippet = state.clipboardSuggestion
+                state = state.copy(clipboardSuggestion = null)
+                publish()
+                if (!snippet.isNullOrEmpty() && !bridge.route.privateInput) {
+                    deliverDirect(bridge, KeyboardAction.Text(snippet))
+                }
+            }
+            is KeyboardAction.EditCommand -> {
+                if (Panels.isChinese(panel) && state.composition.active) {
+                    invalidateComposition(clearContext = true)
+                }
+                rollingContext = ""
+                bridge.performEdit(action.kind)
+            }
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
                 if (previousPanels.isNotEmpty()) {
@@ -201,10 +249,17 @@ internal class InputSessionCoordinator(
                 } else if (panel == Panels.Number && !bridge.route.privateInput) {
                     panel = Panels.English
                     publish()
+                } else if ((panel == Panels.Edit || panel == Panels.Phrases) && bridge.route.allowChinese) {
+                    panel = chinesePanel()
+                    publish()
                 }
             }
             KeyboardAction.Voice -> if (!bridge.route.privateInput) voice()
             else -> {
+                // Auto-hide clipboard banner once user begins typing
+                if (state.clipboardSuggestion != null && (action is KeyboardAction.Digit || action is KeyboardAction.Pinyin || action is KeyboardAction.Text)) {
+                    state = state.copy(clipboardSuggestion = null)
+                }
                 if (!bridge.route.allowChinese) {
                     deliverDirect(bridge, action)
                     return
@@ -255,6 +310,7 @@ internal class InputSessionCoordinator(
             engine = null
             engineGeneration = -1L
             engineMode = null
+            engineFuzzyFlags = -1
             engineSchemeRevision = revision
         }
         val value = engine ?: engineFactory().also { engine = it }
@@ -264,6 +320,11 @@ internal class InputSessionCoordinator(
             engineMode = mode
             composition = Composition()
             preferredTopCandidate = null
+        }
+        val fuzzy = desiredFuzzyFlags
+        if (engineFuzzyFlags != fuzzy) {
+            value.setFuzzy(fuzzy)
+            engineFuzzyFlags = fuzzy
         }
         if (engineGeneration != token) {
             value.clear()
@@ -292,10 +353,39 @@ internal class InputSessionCoordinator(
     private fun runOperation(token: Long, operation: (Long) -> Effect) {
         if (generation != token) return
         try {
-            val effect = operation(token)
+            var effect = operation(token)
+            val compRev = compositionRevision.incrementAndGet()
             val hints = engine?.schemeHints.takeIf { engineSchemeRevision == desiredSchemeRevision }
+
+            // Nova #1/#2: Run Stage-2 AI rerank inside a 10 ms synchronous anti-flicker window
+            // on the background decoder thread (zero UI block!), falling back to async if > 10 ms.
+            val stage1Comp = effect.composition
+            if (!effect.candidate && stage1Comp != null && stage1Comp.active && allowAiVolatile && reranker != null) {
+                val ctxSnapshot = rollingContextVolatile
+                val syncOutcome = reranker.rerankWithSyncWindow(ctxSnapshot, stage1Comp, syncBudgetMs = 10L) { _, lateOutcome ->
+                    postToUi {
+                        applyLateAsyncRerank(token, compRev, stage1Comp.preedit, lateOutcome)
+                    }
+                }
+                if (syncOutcome != null && generation == token && compositionRevision.get() == compRev) {
+                    val mergedComp = stage1Comp.copy(
+                        candidates = syncOutcome.candidates,
+                        pinyinChoices = syncOutcome.pinyinChoices,
+                    )
+                    preferredTopCandidate = syncOutcome.candidates.firstOrNull()
+                    effect = effect.copy(
+                        composition = mergedComp,
+                        aiPromoted = syncOutcome.candidates.firstOrNull()?.text?.takeIf { syncOutcome.promoted },
+                    )
+                }
+            } else if (stage1Comp != null) {
+                reranker?.cancelPending()
+            }
+
+            // Keep `composition` on `worker` strictly aligned with the native engine's unreranked
+            // index table so `Select` and Spacebar `preferredTopCandidate` resolve the exact native index!
             if (effect.candidate) pendingCommit = token
-            else effect.composition?.let { composition = it }
+            else stage1Comp?.let { composition = it }
             postToUi {
                 val bridge = if (generation == token) editor?.takeIf { it.isCurrent() } else null
                 if (bridge != null) {
@@ -303,7 +393,7 @@ internal class InputSessionCoordinator(
                         state = state.copy(schemeHints = hints)
                         publish()
                     }
-                    deliver(bridge, effect, token)
+                    deliver(bridge, effect, token, compRev)
                 } else if (effect.candidate) {
                     settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
@@ -312,6 +402,36 @@ internal class InputSessionCoordinator(
             resetAfterError(token)
         } catch (_: LinkageError) {
             resetAfterError(token)
+        }
+    }
+
+    private fun applyLateAsyncRerank(
+        token: Long,
+        expectedRev: Long,
+        expectedPreedit: String,
+        outcome: NeuralRerankerSession.RerankOutcome,
+    ) {
+        val bridge = editor ?: return
+        if (closed || generation != token || activeUiCompRev != expectedRev || compositionRevision.get() != expectedRev) return
+        if (!state.composition.active || state.composition.preedit != expectedPreedit) return
+        if (!state.settings.neuralRerankEnabled) return
+        val top = outcome.candidates.firstOrNull()
+        state = state.copy(
+            composition = state.composition.copy(
+                candidates = outcome.candidates,
+                pinyinChoices = outcome.pinyinChoices,
+            ),
+            aiPromotedText = top?.text?.takeIf { outcome.promoted },
+            aiModelActive = isAiActiveFor(bridge),
+        )
+        publish()
+        if (top != null) {
+            worker.execute {
+                if (generation == token && compositionRevision.get() == expectedRev &&
+                    composition.active && composition.preedit == expectedPreedit) {
+                    preferredTopCandidate = top
+                }
+            }
         }
     }
 
@@ -344,17 +464,18 @@ internal class InputSessionCoordinator(
         engineGeneration = -1L
         composition = Composition()
         preferredTopCandidate = null
+        compositionRevision.incrementAndGet()
         postToUi {
             if (generation != token) return@postToUi
             reranker?.cancelPending()
             editor?.discardComposition()
-            state = state.copy(composition = Composition())
+            state = state.copy(composition = Composition(), aiPromotedText = null)
             publish()
             reportEngineError()
         }
     }
 
-    private fun deliver(bridge: EditorActionBridge, effect: Effect, token: Long) {
+    private fun deliver(bridge: EditorActionBridge, effect: Effect, token: Long, compRev: Long) {
         if (effect.commit != null) {
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
             else bridge.commit(effect.commit)
@@ -391,52 +512,35 @@ internal class InputSessionCoordinator(
             }
         }
         effect.composition?.let {
-            reranker?.cancelPending()
+            activeUiCompRev = compRev
             if (!it.active) {
                 bridge.discardComposition()
             } else if (!state.composition.active) bridge.startComposition()
-            state = state.copy(composition = it, aiPromotedText = null, aiModelActive = isAiActiveFor(bridge))
+            val activeAi = isAiActiveFor(bridge)
+            allowAiVolatile = activeAi
+            state = state.copy(
+                composition = it,
+                aiPromotedText = effect.aiPromoted,
+                aiModelActive = activeAi,
+            )
             publish()
-            scheduleNeuralRerank(bridge, it, token)
         }
         effect.direct?.let { deliverDirect(bridge, it) }
-    }
-
-    private fun scheduleNeuralRerank(bridge: EditorActionBridge, comp: Composition, token: Long) {
-        val session = reranker ?: return
-        if (!comp.active || !state.settings.neuralRerankEnabled || !bridge.route.allowLearning || bridge.route.privateInput) return
-        val expectedPreedit = comp.preedit
-        val contextSnapshot = rollingContext
-        session.rerankAsync(contextSnapshot, comp.candidates) { _, reranked, promoted ->
-            postToUi {
-                if (closed || generation != token || editor !== bridge) return@postToUi
-                if (!state.composition.active || state.composition.preedit != expectedPreedit) return@postToUi
-                if (!state.settings.neuralRerankEnabled) return@postToUi
-                val top = reranked.firstOrNull()
-                state = state.copy(
-                    composition = state.composition.copy(candidates = reranked),
-                    aiPromotedText = top?.text?.takeIf { promoted },
-                    aiModelActive = isAiActiveFor(bridge),
-                )
-                publish()
-                if (top != null) {
-                    worker.execute {
-                        if (generation == token && composition.active && composition.preedit == expectedPreedit) {
-                            preferredTopCandidate = top
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
         when (action) {
             is KeyboardAction.Text -> {
-                val result = bridge.commit(action.value, action.cursorInsidePair, dictated)
+                // Smart decimal point: typing Chinese '。' right after an ASCII digit (e.g. `3` + `。`) commits `.` (`3.14`)!
+                val resolved = if (!dictated && action.value == "。" && !action.cursorInsidePair && bridge.endsWithAsciiDigit()) {
+                    "."
+                } else {
+                    action.value
+                }
+                val result = bridge.commit(resolved, action.cursorInsidePair, dictated)
                 if (!result.blocked && result != EditorActionBridge.CommitResult.Unconfirmed &&
                     bridge.route.allowLearning && !bridge.route.privateInput) {
-                    rollingContext = (rollingContext + action.value).takeLast(MAX_ROLLING_CONTEXT)
+                    rollingContext = (rollingContext + resolved).takeLast(MAX_ROLLING_CONTEXT)
                 }
                 reportCommitIssue(result)
             }
@@ -444,12 +548,31 @@ internal class InputSessionCoordinator(
                 rollingContext = ""
                 bridge.moveCursorBy(action.delta)
             }
+            is KeyboardAction.EditCommand -> {
+                rollingContext = ""
+                bridge.performEdit(action.kind)
+            }
             KeyboardAction.Backspace -> {
                 if (rollingContext.isNotEmpty()) rollingContext = rollingContext.dropLast(1)
                 bridge.backspace()
             }
-            KeyboardAction.Enter -> bridge.enter()
+            KeyboardAction.Enter -> {
+                rollingContext = ""
+                bridge.enter()
+                if (panel == Panels.Phrases) switch(Panels.Chinese)
+            }
             else -> Unit
+        }
+        if (panel == Panels.Phrases && action is KeyboardAction.Text) {
+            // Auto-return from Quick Phrases panel after inserting a phrase
+            if (previousPanels.isNotEmpty()) {
+                val prev = previousPanels.removeLast()
+                panel = if (Panels.isChinese(prev)) chinesePanel() else prev
+                publish()
+            } else if (bridge.route.allowChinese) {
+                panel = chinesePanel()
+                publish()
+            }
         }
     }
 
@@ -466,6 +589,7 @@ internal class InputSessionCoordinator(
         if (closed) return
         closed = true
         generation++
+        compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         rollingContext = ""
         editor?.detach()
@@ -484,6 +608,7 @@ internal class InputSessionCoordinator(
         val learning: ConfirmedPhrase? = null,
         val candidate: Boolean = false,
         val checkpoint: Boolean = false,
+        val aiPromoted: String? = null,
     )
 
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {
@@ -510,12 +635,14 @@ internal class InputSessionCoordinator(
                     if (operation.choice !in composition.pinyinChoices) return Effect()
                     native.lock(operation.choice)
                 }
+                is KeyboardAction.FocusSlot -> {
+                    native.focusSlot(operation.index)
+                }
                 is KeyboardAction.Pin -> native.pin(operation.candidate)
                 is KeyboardAction.Block -> native.block(operation.candidate)
                 KeyboardAction.Backspace -> native.backspace()
                 KeyboardAction.Clear -> native.clear()
                 is KeyboardAction.Text -> {
-                    // P0-1: Space confirms candidate #1 while composing (idle Space already routed to direct).
                     if (operation.value == " ") {
                         return finishComposition(selectedTop)
                     }
@@ -572,6 +699,14 @@ internal class InputSessionCoordinator(
 
     private companion object {
         const val MAX_ROLLING_CONTEXT = 24
-        val panelIds = setOf(Panels.Chinese, Panels.FullPinyin, Panels.English, Panels.Number, Panels.Symbols)
+        val panelIds = setOf(
+            Panels.Chinese,
+            Panels.FullPinyin,
+            Panels.English,
+            Panels.Number,
+            Panels.Symbols,
+            Panels.Edit,
+            Panels.Phrases,
+        )
     }
 }

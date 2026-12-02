@@ -2,8 +2,10 @@ package org.zacard.migalaime.ui
 
 import android.graphics.RectF
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardUiState
+import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.Panels
 
 internal enum class Gesture { Tap, Backspace, Cursor, SideScroll, StripScroll, GridScroll }
@@ -13,6 +15,7 @@ internal data class Key(
     val label: String,
     val bounds: RectF,
     val action: KeyboardAction? = null,
+    val secondaryAction: KeyboardAction? = null,
     val hint: String = "",
     val cornerHint: String = "",
     val gesture: Gesture = Gesture.Tap,
@@ -21,10 +24,11 @@ internal data class Key(
     val plain: Boolean = false,
     val mutedText: Boolean = false,
     val aiHighlight: Boolean = false,
+    val typoHighlight: Boolean = false,
     val clip: RectF? = null,
 )
 
-const val KEYBOARD_HEADER_DP = 52
+const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 18
 
@@ -58,7 +62,18 @@ internal class KeyboardLayout(private val dp: Float) {
     private val hiddenFinals = setOf("a", "e", "i", "o", "u")
     private val t9StandardLetters = listOf("", "", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz")
     private val punctuation = "， 。 ？ ！ 、 ： ； … ～ “ ” @".split(' ')
+    private val fallbackFourPunct = listOf("，", "。", "？", "！")
     private val math = "+ − * / = % ¥ $ : #".split(' ')
+    private val qwertyRowSecondary = listOf(
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+        listOf("@", "#", "¥", "%", "&", "-", "+", "（", "）"),
+        listOf("*", "“", "’", "：", "；", "！", "？"),
+    )
+    private val enRowSecondary = listOf(
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+        listOf("@", "#", "$", "%", "&", "-", "+", "(", ")"),
+        listOf("*", "\"", "'", ":", ";", "!", "?"),
+    )
     internal val symbolTabs = listOf("中文常用", "英文半角", "成对括号", "数字序号")
     private val symbols = listOf(
         punctuation + "（ ） 《 》 「 」 · — 【 】 〈 〉 ￥".split(' '),
@@ -82,25 +97,53 @@ internal class KeyboardLayout(private val dp: Float) {
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
+        preeditSlotWidths: List<Float> = emptyList(),
         candidateWidth: (String) -> Float,
     ): List<Key> {
         keys.clear()
         sideLimit = 0f
         stripLimit = 0f
         gridLimit = 0f
+
+        val oneHanded = state.settings.oneHanded
+        val useOneHanded = oneHanded != OneHandedMode.Off && width >= 260 * dp
+        val activeWidth = if (useOneHanded) width * 0.82f else width
+        val offsetX = if (useOneHanded && oneHanded == OneHandedMode.Right) width - activeWidth else 0f
+
         when (panel) {
-            Panels.Chinese -> chinese(width, height, state, expanded, sideOffset, stripOffset, gridOffset, candidateWidth)
-            Panels.FullPinyin -> fullPinyin(width, height, state, expanded, stripOffset, gridOffset, candidateWidth)
-            Panels.English -> english(width, height, state, shift)
-            Panels.Number -> number(width, height, state, sideOffset)
-            Panels.Symbols -> symbols(width, height, state, symbolTab)
+            Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
+            Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
+            Panels.English -> english(activeWidth, height, state, shift)
+            Panels.Number -> number(activeWidth, height, state, sideOffset)
+            Panels.Symbols -> symbols(activeWidth, height, state, symbolTab)
+            Panels.Edit -> editPad(activeWidth, height)
+            Panels.Phrases -> quickPhrases(activeWidth, height, state, gridOffset)
+        }
+
+        if (offsetX != 0f) {
+            for (i in keys.indices) {
+                val k = keys[i]
+                val shiftedBounds = RectF(k.bounds).apply { offset(offsetX, 0f) }
+                val shiftedClip = k.clip?.let { RectF(it).apply { offset(offsetX, 0f) } }
+                keys[i] = k.copy(bounds = shiftedBounds, clip = shiftedClip)
+            }
+        }
+        if (useOneHanded) {
+            val gutterLeft = if (oneHanded == OneHandedMode.Left) activeWidth else 0f
+            val gutterRight = if (oneHanded == OneHandedMode.Left) width else offsetX
+            keys += Key(
+                if (oneHanded == OneHandedMode.Left) "⇥" else "⇤",
+                RectF(gutterLeft, headerHeight, gutterRight, height),
+                KeyboardAction.SetOneHanded(OneHandedMode.Off),
+                control = "one_handed_expand",
+                plain = true,
+            )
         }
         return keys.toList()
     }
 
     private fun buildToolbar(width: Float, state: KeyboardUiState) {
         if (state.voiceStatus.isNotEmpty()) {
-            // Voice status pill occupies the header; add an explicit cancel button on the right.
             val cancelWidth = 42 * dp
             keys += Key(
                 "✕",
@@ -110,55 +153,105 @@ internal class KeyboardLayout(private val dp: Float) {
             )
             return
         }
-        val padX = 6 * dp
-        val iconW = 42 * dp
+        val padX = 5 * dp
+        val iconW = 38 * dp
         val top = 4 * dp
         val bottom = headerHeight - 4 * dp
 
-        // Left: Settings icon button
-        val settingsLeft = padX
-        val settingsRight = settingsLeft + iconW
-        keys += Key("⚙", RectF(settingsLeft, top, settingsRight, bottom), KeyboardAction.OpenSettings, plain = true)
+        // Left cluster: [Settings Icon] [Input Mode Icon] [✦ AI Badge?] [Clipboard Pill?]
+        var leftCursor = padX
+        keys += Key("⚙", RectF(leftCursor, top, leftCursor + iconW, bottom), KeyboardAction.OpenSettings, plain = true)
+        leftCursor += iconW + 2 * dp
 
-        // Right cluster: Dismiss button + Voice button
-        var rightCursor = width - padX
-        val dismissLeft = rightCursor - iconW
-        keys += Key("⌄", RectF(dismissLeft, top, rightCursor, bottom), KeyboardAction.DismissKeyboard, plain = true)
-        rightCursor = dismissLeft - 2 * dp
-        if (!state.privateInput) {
-            val voiceLeft = rightCursor - iconW
-            keys += Key("🎤", RectF(voiceLeft, top, rightCursor, bottom), KeyboardAction.Voice, plain = true)
-            rightCursor = voiceLeft - 4 * dp
-        }
-
-        // Left-center: Mode switcher pill (or brand title in non-Chinese fields)
-        val availableCenter = (rightCursor - (settingsRight + 6 * dp)).coerceAtLeast(48 * dp)
-        val modeLeft = settingsRight + 6 * dp
-        val modeWidth = (if (state.allowChinese) 96 * dp else 84 * dp).coerceAtMost(availableCenter)
-        val modeRight = modeLeft + modeWidth
         if (state.allowChinese) {
+            // Pure vector mode icon in status bar (internal label kept for test lookup compatibility)
             keys += Key(
                 "${state.settings.chineseMode.shortLabel} ▾",
-                RectF(modeLeft, top, modeRight, bottom),
+                RectF(leftCursor, top, leftCursor + iconW, bottom),
                 KeyboardAction.TogglePinyin,
+                control = "mode_icon",
                 plain = true,
                 accent = true,
             )
-            // Compact AI active status pill right beside mode switcher when local neural LM is ready
-            if (state.aiModelActive && rightCursor - (modeRight + 6 * dp) >= 52 * dp) {
-                val aiLeft = modeRight + 6 * dp
-                val aiRight = (aiLeft + 54 * dp).coerceAtMost(rightCursor)
+            leftCursor += iconW + 4 * dp
+            if (state.aiModelActive) {
+                val aiW = 46 * dp
                 keys += Key(
                     "✦ AI",
-                    RectF(aiLeft, top, aiRight, bottom),
+                    RectF(leftCursor, top, leftCursor + aiW, bottom),
                     KeyboardAction.OpenSettings,
                     control = "ai_badge",
                     plain = true,
                     aiHighlight = true,
                 )
+                leftCursor += aiW + 4 * dp
             }
-        } else {
-            keys += Key("米旮旯", RectF(modeLeft, top, modeRight, bottom), null, plain = true, mutedText = true)
+        }
+
+        // Right cluster: [Phrases] [Edit Cursor] [One-Handed] [Mic] [Dismiss]
+        var rightCursor = width - padX
+        keys += Key("⌄", RectF(rightCursor - iconW, top, rightCursor, bottom), KeyboardAction.DismissKeyboard, plain = true)
+        rightCursor -= iconW + 1 * dp
+
+        if (!state.privateInput) {
+            keys += Key("🎤", RectF(rightCursor - iconW, top, rightCursor, bottom), KeyboardAction.Voice, plain = true)
+            rightCursor -= iconW + 1 * dp
+        }
+
+        if (rightCursor - leftCursor >= iconW * 3 + 6 * dp) {
+            keys += Key(
+                "单手",
+                RectF(rightCursor - iconW, top, rightCursor, bottom),
+                KeyboardAction.SetOneHanded(state.settings.oneHanded.next()),
+                control = "tool_one_handed",
+                plain = true,
+                accent = state.settings.oneHanded != OneHandedMode.Off,
+            )
+            rightCursor -= iconW + 1 * dp
+        }
+        if (rightCursor - leftCursor >= iconW * 2 + 4 * dp) {
+            keys += Key(
+                "编辑",
+                RectF(rightCursor - iconW, top, rightCursor, bottom),
+                KeyboardAction.Switch(Panels.Edit),
+                control = "tool_edit",
+                plain = true,
+            )
+            rightCursor -= iconW + 1 * dp
+        }
+        if (!state.privateInput && rightCursor - leftCursor >= iconW + 4 * dp) {
+            keys += Key(
+                "短语",
+                RectF(rightCursor - iconW, top, rightCursor, bottom),
+                KeyboardAction.Switch(Panels.Phrases),
+                control = "tool_phrases",
+                plain = true,
+            )
+            rightCursor -= iconW + 4 * dp
+        }
+
+        // Clipboard quick-paste pill in center space if available and fits cleanly
+        val clip = state.clipboardSuggestion
+        if (!clip.isNullOrEmpty() && !state.privateInput && rightCursor - leftCursor >= 76 * dp) {
+            val dismissW = 24 * dp
+            val maxPillW = (rightCursor - leftCursor).coerceAtMost(160 * dp)
+            val pillRight = leftCursor + maxPillW
+            keys += Key(
+                "粘贴: $clip",
+                RectF(leftCursor, top + 3 * dp, pillRight - dismissW, bottom - 3 * dp),
+                KeyboardAction.PasteClipboard,
+                control = "clipboard_paste",
+                plain = true,
+                accent = true,
+            )
+            keys += Key(
+                "×",
+                RectF(pillRight - dismissW, top + 3 * dp, pillRight, bottom - 3 * dp),
+                KeyboardAction.DismissClipboard,
+                control = "clipboard_dismiss",
+                plain = true,
+                mutedText = true,
+            )
         }
     }
 
@@ -169,16 +262,36 @@ internal class KeyboardLayout(private val dp: Float) {
         expanded: Boolean,
         stripOffset: Float,
         gridOffset: Float,
+        preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty() || (!state.composition.active && state.composition.candidates.isEmpty())) {
             buildToolbar(width, state)
             return false
         }
+        // Clickable per-syllable preedit hitboxes so user can tap any syllable to re-select its pinyin!
+        if (state.composition.active && preeditSlotWidths.isNotEmpty()) {
+            var px = 10 * dp
+            val maxRight = width - 64 * dp
+            preeditSlotWidths.forEachIndexed { idx, w ->
+                if (px < maxRight && w > 0f) {
+                    val right = (px + w).coerceAtMost(maxRight)
+                    keys += Key(
+                        "",
+                        RectF(px, 0f, right, preeditHeight),
+                        KeyboardAction.FocusSlot(idx),
+                        control = "preedit_slot_$idx",
+                        plain = true,
+                    )
+                    px = right
+                }
+            }
+        }
+
         val candidates = state.composition.candidates
         val candidateTop = if (state.composition.active) preeditHeight else 0f
         if (candidates.isNotEmpty()) {
-            val edge = (width - 44 * dp).coerceAtLeast(0f)
+            val edge = (width - 42 * dp).coerceAtLeast(0f)
             val strip = RectF(0f, candidateTop, edge, headerHeight)
             val widths = candidates.mapIndexed { idx, cand ->
                 val extra = if (idx == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
@@ -198,6 +311,7 @@ internal class KeyboardLayout(private val dp: Float) {
                         accent = index == 0 || candidate.pinned,
                         plain = true,
                         aiHighlight = promoted,
+                        typoHighlight = candidate.corrected,
                         clip = strip,
                     )
                 }
@@ -208,6 +322,15 @@ internal class KeyboardLayout(private val dp: Float) {
                 RectF(edge, candidateTop, width, headerHeight),
                 control = "expand",
                 plain = true,
+            )
+        } else if (state.composition.active) {
+            // Keep header divider & clear button even if 0 candidates match an unusual prefix
+            keys += Key(
+                "清空",
+                RectF(width - 56 * dp, candidateTop, width - 6 * dp, headerHeight),
+                KeyboardAction.Clear,
+                plain = true,
+                mutedText = true,
             )
         }
         if (expanded && candidates.isNotEmpty()) {
@@ -229,6 +352,7 @@ internal class KeyboardLayout(private val dp: Float) {
                         accent = index == 0 || candidate.pinned,
                         plain = true,
                         aiHighlight = promoted,
+                        typoHighlight = candidate.corrected,
                         clip = viewport,
                     )
                 }
@@ -236,6 +360,28 @@ internal class KeyboardLayout(private val dp: Float) {
             return true
         }
         return false
+    }
+
+    private data class SideItem(
+        val label: String,
+        val action: KeyboardAction?,
+        val muted: Boolean = false,
+        val locked: Boolean = false,
+    )
+
+    private fun padSideToFour(items: List<SideItem>): List<SideItem> {
+        if (items.size >= 4) return items
+        val result = items.toMutableList()
+        for (punct in fallbackFourPunct) {
+            if (result.size >= 4) break
+            if (result.none { it.label == punct }) {
+                result += SideItem(punct, KeyboardAction.Text(punct), muted = items.isNotEmpty())
+            }
+        }
+        while (result.size < 4) {
+            result += SideItem("·", KeyboardAction.Text("·"), muted = true)
+        }
+        return result
     }
 
     private fun chinese(
@@ -246,46 +392,59 @@ internal class KeyboardLayout(private val dp: Float) {
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
+        preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ) {
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
-        val x = floatArrayOf(0f, .14f, .39f, .64f, .87f, 1f).map { it * width }
+        val x = floatArrayOf(0f, .145f, .395f, .645f, .87f, 1f).map { it * width }
         val composition = state.composition
         val isT9Quanpin = state.settings.chineseMode == ChineseInputMode.T9Quanpin
 
-        val side: List<Triple<String, KeyboardAction?, Boolean>> = when {
-            composition.digits.isEmpty() -> punctuation.map { Triple(it, KeyboardAction.Text(it), false) }
-            isT9Quanpin -> {
-                if (composition.pinyinChoices.isNotEmpty()) {
-                    composition.pinyinChoices.map { Triple(it.spelling, KeyboardAction.Lock(it), false) }
-                } else {
-                    val digit = composition.digits.last()
-                    listOf(Triple(digit.toString(), null, true))
+        // Bug #1 & #2 Fix:
+        // 1) Whenever `pinyinChoices` has options (even on odd digits >= 3 or when all slots are locked!),
+        //    keep them clickable so per-syllable pinyin selection NEVER fails or disappears!
+        // 2) Always pad to >= 4 slots so the left column NEVER collapses or leaves empty holes!
+        val rawSide: List<SideItem> = when {
+            composition.digits.isEmpty() -> punctuation.map { SideItem(it, KeyboardAction.Text(it)) }
+            composition.pinyinChoices.isNotEmpty() -> {
+                composition.pinyinChoices.map { choice ->
+                    val isLocked = composition.locks[choice.slot] == choice.spelling
+                    SideItem(choice.spelling, KeyboardAction.Lock(choice), muted = false, locked = isLocked)
                 }
             }
-            composition.digits.size % 2 == 1 -> {
+            isT9Quanpin -> {
                 val digit = composition.digits.last()
-                listOf(Triple(digit.toString(), null, true)) + initials(digit, state).map { Triple(it, null, true) }
+                listOf(SideItem(digit.toString(), null, muted = true))
             }
-            else -> composition.pinyinChoices.map { Triple(it.spelling, KeyboardAction.Lock(it), false) }
+            else -> {
+                val digit = composition.digits.last()
+                listOf(SideItem(digit.toString(), null, muted = true)) +
+                    initials(digit, state).map { SideItem(it, null, muted = true) }
+            }
         }
-        sideKeys(side, x[1], top, row * 4, sideOffset, 4)
+        sideKeys(padSideToFour(rawSide), x[1], top, row * 4, sideOffset, 4)
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
 
         for (index in 0..8) {
             val digit = index + 1
+            val directDigitAction = KeyboardAction.Text(digit.toString())
             if (isT9Quanpin) {
                 val label = if (state.settings.showKeyHints) t9Labels[index] else "$digit"
                 val hint = if (state.settings.showKeyHints) t9QuanpinHints[index] else ""
-                keys += Key(label, cell(1 + index % 3, index / 3), KeyboardAction.Digit(digit), hint = hint)
+                keys += Key(
+                    label,
+                    cell(1 + index % 3, index / 3),
+                    KeyboardAction.Digit(digit),
+                    secondaryAction = directDigitAction,
+                    hint = hint,
+                )
             } else {
                 val custom = state.schemeHints?.digits?.getOrNull(digit)
                 val initials = custom?.initials.orEmpty().split(' ').filter { it.isNotEmpty() }
-                // P1-2: Always preserve standard T9 primary labels (2 abc .. 9 wxyz) so a/e/i/o/u never vanish!
                 val label = if (state.settings.showKeyHints) t9Labels[index] else "$digit"
                 val rawFinals = custom?.finals?.split(' ')?.filter { it.isNotEmpty() }
                 val hint = if (rawFinals != null) {
@@ -305,6 +464,7 @@ internal class KeyboardLayout(private val dp: Float) {
                     label,
                     cell(1 + index % 3, index / 3),
                     KeyboardAction.Digit(digit),
+                    secondaryAction = directDigitAction,
                     hint = hint.takeIf { state.settings.showKeyHints }.orEmpty(),
                     cornerHint = corner.takeIf { state.settings.showKeyHints }.orEmpty(),
                 )
@@ -313,7 +473,13 @@ internal class KeyboardLayout(private val dp: Float) {
         val numeric = cell(1, 3)
         keys += Key("符", RectF(numeric.left, numeric.top, numeric.centerX(), numeric.bottom), KeyboardAction.Switch(Panels.Symbols))
         keys += Key("123", RectF(numeric.centerX(), numeric.top, numeric.right, numeric.bottom), KeyboardAction.Switch(Panels.Number))
-        keys += Key("空格", cell(2, 3), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
+        keys += Key(
+            "空格",
+            cell(2, 3),
+            KeyboardAction.Text(" "),
+            secondaryAction = KeyboardAction.Text("0"),
+            gesture = Gesture.Cursor,
+        )
         keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         if (!state.privateInput) keys += Key("🎤", cell(4, 1), KeyboardAction.Voice)
@@ -325,34 +491,50 @@ internal class KeyboardLayout(private val dp: Float) {
         height: Float,
         state: KeyboardUiState,
         expanded: Boolean,
+        shift: Shift,
         stripOffset: Float,
         gridOffset: Float,
+        preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ) {
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
         val unit = width / 10f
         listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { line, letters ->
             val start = (width - letters.length * unit) / 2f
             letters.forEachIndexed { index, letter ->
-                val label = letter.toString()
+                val ch = if (shift == Shift.Lower) letter else letter.uppercaseChar()
+                val sec = qwertyRowSecondary.getOrNull(line)?.getOrNull(index)
                 keys += Key(
-                    label,
+                    ch.toString(),
                     RectF(start + index * unit, top + line * row, start + (index + 1) * unit, top + (line + 1) * row),
-                    KeyboardAction.Pinyin(letter),
+                    KeyboardAction.Pinyin(ch),
+                    secondaryAction = sec?.let { KeyboardAction.Text(it) },
+                    cornerHint = if (state.settings.showKeyHints && line == 0) sec.orEmpty() else "",
                 )
             }
         }
-        keys += Key("分词", RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row), KeyboardAction.Pinyin('\''))
+        // Seamless Chinese+English mixed input: when idle or shifted, expose iOS Shift (`⇧`) so user can type
+        // capitalized English (`iPhone`, `WiFi`, `OK`) directly; when composing lowercase Chinese, expose `分词` (`'`).
+        if (!state.composition.active || shift != Shift.Lower) {
+            keys += Key(
+                if (shift == Shift.Caps) "⇪" else "⇧",
+                RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row),
+                control = "shift",
+                accent = shift != Shift.Lower,
+            )
+        } else {
+            keys += Key("分词", RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row), KeyboardAction.Pinyin('\''))
+        }
         keys += Key("⌫", RectF(width - unit * 1.5f, top + 2 * row, width, top + 3 * row), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         val bottom = buildList {
             add(Key("123", RectF(), KeyboardAction.Switch(Panels.Number)) to 1.15f)
             add(Key("符", RectF(), KeyboardAction.Switch(Panels.Symbols)) to .85f)
             add(Key("中 / 英", RectF(), KeyboardAction.Switch(Panels.English)) to 1.25f)
             add(Key("空格", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.45f)
-            add(Key("，", RectF(), KeyboardAction.Text("，")) to .8f)
-            add(Key("。", RectF(), KeyboardAction.Text("。")) to .8f)
+            add(Key("，", RectF(), KeyboardAction.Text("，"), secondaryAction = KeyboardAction.Text(",")) to .8f)
+            add(Key("。", RectF(), KeyboardAction.Text("。"), secondaryAction = KeyboardAction.Text(".")) to .8f)
             add(Key(state.enterLabel, RectF(), KeyboardAction.Enter, accent = true) to 1.7f)
         }
         weightedRow(bottom, width, top + 3 * row, height)
@@ -367,10 +549,13 @@ internal class KeyboardLayout(private val dp: Float) {
             val start = (width - letters.length * unit) / 2f
             letters.forEachIndexed { index, letter ->
                 val label = if (shift == Shift.Lower) letter.toString() else letter.uppercase()
+                val sec = enRowSecondary.getOrNull(line)?.getOrNull(index)
                 keys += Key(
                     label,
                     RectF(start + index * unit, top + line * row, start + (index + 1) * unit, top + (line + 1) * row),
                     KeyboardAction.Text(label),
+                    secondaryAction = sec?.let { KeyboardAction.Text(it) },
+                    cornerHint = if (state.settings.showKeyHints && line == 0) sec.orEmpty() else "",
                 )
             }
         }
@@ -400,7 +585,7 @@ internal class KeyboardLayout(private val dp: Float) {
         val row = bodyHeight / 4f
         val side = width * .16f
         val center = width * .22f
-        sideKeys(math.map { Triple(it, KeyboardAction.Text(if (it == "−") "-" else it), false) }, side, top, bodyHeight, sideOffset, 5)
+        sideKeys(math.map { SideItem(it, KeyboardAction.Text(if (it == "−") "-" else it)) }, side, top, bodyHeight, sideOffset, 5)
         "1234567890.@".forEachIndexed { i, char ->
             val x = side + (i % 3) * center
             val y = top + i / 3 * row
@@ -442,6 +627,62 @@ internal class KeyboardLayout(private val dp: Float) {
         )
     }
 
+    private fun editPad(width: Float, height: Float) {
+        // Clean header with title & Return button
+        keys += Key("光标与文本编辑", RectF(12 * dp, 0f, width - 68 * dp, headerHeight), null, plain = true, mutedText = true)
+        keys += Key("返回", RectF(width - 64 * dp, 6 * dp, width - 8 * dp, headerHeight - 6 * dp), KeyboardAction.Return, plain = true, accent = true)
+
+        val top = headerHeight
+        val row = (height - top).coerceAtLeast(0f) / 4f
+        val col = width / 4f
+        fun rect(c: Int, r: Int, cw: Int = 1, rh: Int = 1) =
+            RectF(c * col, top + r * row, (c + cw) * col, top + (r + rh) * row)
+
+        // Left 3 columns: D-pad + Home/End
+        keys += Key("行首", rect(0, 0), KeyboardAction.EditCommand(EditKind.LineStart))
+        keys += Key("↑", rect(1, 0), KeyboardAction.EditCommand(EditKind.Up))
+        keys += Key("行尾", rect(2, 0), KeyboardAction.EditCommand(EditKind.LineEnd))
+
+        keys += Key("←", rect(0, 1), KeyboardAction.EditCommand(EditKind.Left))
+        keys += Key("全选", rect(1, 1), KeyboardAction.EditCommand(EditKind.SelectAll), accent = true)
+        keys += Key("→", rect(2, 1), KeyboardAction.EditCommand(EditKind.Right))
+
+        keys += Key("复制", rect(0, 2), KeyboardAction.EditCommand(EditKind.Copy))
+        keys += Key("↓", rect(1, 2), KeyboardAction.EditCommand(EditKind.Down))
+        keys += Key("粘贴", rect(2, 2), KeyboardAction.EditCommand(EditKind.Paste))
+
+        keys += Key("剪切", rect(0, 3), KeyboardAction.EditCommand(EditKind.Cut))
+        keys += Key("␣", rect(1, 3, 2, 1), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
+
+        // Right column: Backspace & Return
+        keys += Key("⌫", rect(3, 0, 1, 2), KeyboardAction.Backspace, gesture = Gesture.Backspace)
+        keys += Key("完成", rect(3, 2, 1, 2), KeyboardAction.Return, accent = true)
+    }
+
+    private fun quickPhrases(width: Float, height: Float, state: KeyboardUiState, gridOffset: Float) {
+        keys += Key("常用短语（点击直接上屏）", RectF(12 * dp, 0f, width - 120 * dp, headerHeight), null, plain = true, mutedText = true)
+        keys += Key("管理", RectF(width - 118 * dp, 6 * dp, width - 66 * dp, headerHeight - 6 * dp), KeyboardAction.OpenSettings, plain = true, accent = true)
+        keys += Key("返回", RectF(width - 62 * dp, 6 * dp, width - 8 * dp, headerHeight - 6 * dp), KeyboardAction.Return, plain = true, accent = true)
+
+        val phrases = state.settings.quickPhrases
+        val viewport = RectF(0f, headerHeight, width, height)
+        val cellHeight = 44 * dp
+        gridLimit = (phrases.size * cellHeight - viewport.height()).coerceAtLeast(0f)
+        phrases.forEachIndexed { index, phrase ->
+            val y = headerHeight + index * cellHeight - gridOffset.coerceIn(0f, gridLimit)
+            if (y + cellHeight > headerHeight && y < height) {
+                keys += Key(
+                    phrase,
+                    RectF(8 * dp, y + 2 * dp, width - 8 * dp, y + cellHeight - 2 * dp),
+                    KeyboardAction.Text(phrase),
+                    gesture = Gesture.GridScroll,
+                    control = "phrase_item",
+                    clip = viewport,
+                )
+            }
+        }
+    }
+
     private fun weightedRow(row: List<Pair<Key, Float>>, width: Float, top: Float, bottom: Float) {
         var x = 0f
         val unit = width / row.sumOf { it.second.toDouble() }.toFloat()
@@ -453,7 +694,7 @@ internal class KeyboardLayout(private val dp: Float) {
     }
 
     private fun sideKeys(
-        items: List<Triple<String, KeyboardAction?, Boolean>>,
+        items: List<SideItem>,
         width: Float,
         top: Float,
         height: Float,
@@ -463,15 +704,16 @@ internal class KeyboardLayout(private val dp: Float) {
         val viewport = RectF(0f, top, width, top + height)
         val row = maxOf(30 * dp, height / visibleRows.coerceAtLeast(1))
         sideLimit = (items.size * row - height).coerceAtLeast(0f)
-        items.forEachIndexed { i, (label, action, muted) ->
+        items.forEachIndexed { i, item ->
             val y = top + i * row - offset.coerceIn(0f, sideLimit)
             if (y < viewport.bottom && y + row > viewport.top) {
                 keys += Key(
-                    label,
+                    item.label,
                     RectF(0f, y, width, y + row),
-                    action,
+                    item.action,
                     gesture = Gesture.SideScroll,
-                    mutedText = muted,
+                    accent = item.locked,
+                    mutedText = item.muted,
                     clip = viewport,
                 )
             }
