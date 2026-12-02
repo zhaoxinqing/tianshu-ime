@@ -147,13 +147,14 @@ internal class KeyboardLayout(private val dp: Float) {
     }
 
     private fun voicePanel(width: Float, height: Float, state: KeyboardUiState) {
-        val btnTop = (height - 58 * dp).coerceAtLeast(headerHeight + 24 * dp)
-        val btnBottom = (height - 8 * dp).coerceAtLeast(btnTop + 36 * dp)
+        val btnH = (66 * dp).coerceAtMost(height * 0.34f)
+        val btnBottom = (height - 14 * dp).coerceAtLeast(btnH)
+        val btnTop = (btnBottom - btnH).coerceAtLeast(8 * dp)
         val pad = 10 * dp
-        val cancelRight = width * 0.28f
+        val cancelRight = width * 0.285f
         val primaryLeft = width * 0.30f
         val primaryRight = width * 0.70f
-        val backLeft = width * 0.72f
+        val backLeft = width * 0.715f
 
         keys += Key(
             "取消",
@@ -294,6 +295,7 @@ internal class KeyboardLayout(private val dp: Float) {
         stripOffset: Float,
         gridOffset: Float,
         preeditSlotWidths: List<Float>,
+        showPreedit: Boolean = false,
         gridLeft: Float = 0f,
         candidateWidth: (String) -> Float,
     ): Boolean {
@@ -356,9 +358,9 @@ internal class KeyboardLayout(private val dp: Float) {
             )
             return false
         }
-        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo] [ren]`) so user can tap ANY character's
-        // syllable to switch the left pinyin column and re-select that character's pinyin!
-        if (state.composition.active && preeditSlotWidths.isNotEmpty()) {
+        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo] [ren]`) on 26-key FullPinyin
+        // (9-key T9 exposes pinyin directly in the left column, giving candidates the full 50dp header height)
+        if (showPreedit && state.composition.active && preeditSlotWidths.isNotEmpty()) {
             var px = 8 * dp
             val gap = 4 * dp
             val maxRight = width - 58 * dp
@@ -378,7 +380,7 @@ internal class KeyboardLayout(private val dp: Float) {
         }
 
         val candidates = state.composition.candidates
-        val candidateTop = if (state.composition.active) preeditHeight else 0f
+        val candidateTop = if (showPreedit && state.composition.active) preeditHeight else 0f
         if (candidates.isNotEmpty()) {
             val edge = (width - 42 * dp).coerceAtLeast(0f)
             val strip = RectF(0f, candidateTop, edge, headerHeight)
@@ -514,7 +516,7 @@ internal class KeyboardLayout(private val dp: Float) {
         }
         sideKeys(padSideToFour(rawSide), x[1], top, row * 4, sideOffset, 4)
 
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, gridLeft = x[1], candidateWidth = candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, showPreedit = false, gridLeft = x[1], candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
@@ -587,7 +589,7 @@ internal class KeyboardLayout(private val dp: Float) {
         preeditSlotWidths: List<Float>,
         candidateWidth: (String) -> Float,
     ) {
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, gridLeft = 0f, candidateWidth = candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, showPreedit = true, gridLeft = 0f, candidateWidth = candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
         val unit = width / 10f

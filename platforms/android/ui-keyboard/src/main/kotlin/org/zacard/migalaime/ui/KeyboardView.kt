@@ -380,14 +380,19 @@ internal class KeyboardView(
         val activeLeft = if (useOneHanded && oneHanded == OneHandedMode.Right) width * 0.18f else 0f
         val activeRight = if (useOneHanded && oneHanded == OneHandedMode.Left) width * 0.82f else width.toFloat()
 
-        // Clean iOS-style header strip
-        paint.color = headerSurface
-        canvas.drawRect(activeLeft, 0f, activeRight, layout.headerHeight, paint)
-        paint.color = separator
-        canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
-        canvas.drawRect(activeLeft, layout.headerHeight - 0.6f * dp, activeRight, layout.headerHeight, paint)
+        // Clean iOS-style header strip (hidden during immersive voice mode for a unified clean canvas)
+        if (state.voiceStatus.isEmpty()) {
+            paint.color = headerSurface
+            canvas.drawRect(activeLeft, 0f, activeRight, layout.headerHeight, paint)
+            paint.color = separator
+            canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
+            canvas.drawRect(activeLeft, layout.headerHeight - 0.6f * dp, activeRight, layout.headerHeight, paint)
+        } else {
+            paint.color = separator
+            canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
+        }
 
-        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
+        if (panel == Panels.FullPinyin && state.composition.active && state.voiceStatus.isEmpty()) {
             drawPreeditBar(canvas, activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
@@ -503,9 +508,9 @@ internal class KeyboardView(
         if (key.control == "voice_panel_primary" || key.control == "voice_panel_cancel" || key.control == "voice_panel_back") {
             canvas.save()
             bounds.inset(3 * dp, 3 * dp)
-            val r = 12 * dp
+            val r = 15 * dp
             paint.color = shadow
-            canvas.drawRoundRect(bounds.left, bounds.top + dp, bounds.right, bounds.bottom + dp, r, r, paint)
+            canvas.drawRoundRect(bounds.left, bounds.top + 1.2f * dp, bounds.right, bounds.bottom + 1.2f * dp, r, r, paint)
             if (key.control == "voice_panel_primary") {
                 val base = when {
                     state.voiceRecording -> voiceSurface
@@ -518,13 +523,13 @@ internal class KeyboardView(
                     state.voiceRecording -> "■  说完了"
                     state.voiceError -> "重新开始"
                     state.voiceStatus.contains("识别") -> "正在识别…"
-                    else -> "结束语音"
+                    else -> "说完了"
                 }
-                drawLabel(canvas, primaryText, bounds, 15.5f, Color.WHITE, bold = true, shrink = true)
+                drawLabel(canvas, primaryText, bounds, 17f, Color.WHITE, bold = true, shrink = true)
             } else {
                 paint.color = if (down) pressed else controlSurface
                 canvas.drawRoundRect(bounds, r, r, paint)
-                drawLabel(canvas, key.label, bounds, 14.5f, foreground, bold = true, shrink = true)
+                drawLabel(canvas, key.label, bounds, 16f, foreground, bold = true, shrink = true)
             }
             canvas.restore()
             return
@@ -585,14 +590,16 @@ internal class KeyboardView(
                     canvas.drawRoundRect(labelBounds, 8 * dp, 8 * dp, paint)
                 }
                 key.aiHighlight -> {
-                    bounds.inset(3 * dp, 4 * dp)
+                    val vInset = if (bounds.height() >= 40 * dp) 7 * dp else 4 * dp
+                    bounds.inset(3 * dp, vInset)
                     paint.color = if (down) pressed else aiPill
-                    canvas.drawRoundRect(bounds, 7 * dp, 7 * dp, paint)
+                    canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
                 down || key.accent -> {
-                    bounds.inset(3 * dp, 4 * dp)
+                    val vInset = if (bounds.height() >= 40 * dp) 7 * dp else 4 * dp
+                    bounds.inset(3 * dp, vInset)
                     paint.color = if (down) pressed else if (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "tool_one_handed") accentPill else selected
-                    canvas.drawRoundRect(bounds, 7 * dp, 7 * dp, paint)
+                    canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
             }
             if (key.gesture == Gesture.StripScroll && !key.accent && !key.aiHighlight && !down) {
@@ -683,6 +690,7 @@ internal class KeyboardView(
                         key.control == "clipboard_dismiss" || key.control == "clear_predictions" -> 14f
                         key.control == "phrase_item" -> 14.5f
                         key.gesture == Gesture.SideScroll -> if (key.mutedText) 13.5f else 14.5f
+                        key.plain && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) && bounds.height() >= 40 * dp -> 18f
                         key.plain -> 16.5f
                         key.action == KeyboardAction.Enter -> 16f
                         key.action == KeyboardAction.Clear ||
@@ -728,69 +736,55 @@ internal class KeyboardView(
     }
 
     private fun drawVoicePanel(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
-        val headerCy = layout.headerHeight / 2f
-        val dotColor = when {
-            state.voiceRecording -> voiceSurface
-            state.voiceError -> voiceErrorSurface
-            else -> returnSurface
-        }
-        paint.color = dotColor
-        canvas.drawCircle(leftEdge + 18 * dp, headerCy, 4.2f * dp, paint)
-        labelBounds.set(leftEdge + 26 * dp, 0f, rightEdge - 118 * dp, layout.headerHeight)
-        drawLabel(canvas, "天枢离线语音", labelBounds, 14.5f, foreground, centered = false, bold = true, shrink = true)
+        val availW = (rightEdge - leftEdge).coerceAtLeast(120 * dp)
+        val btnH = (66 * dp).coerceAtMost(height * 0.34f)
+        val btnTop = ((height - 14 * dp).coerceAtLeast(btnH) - btnH).coerceAtLeast(8 * dp)
 
-        val badgeW = 104 * dp
-        val badgeH = 22 * dp
-        labelBounds.set(rightEdge - badgeW - 10 * dp, headerCy - badgeH / 2f, rightEdge - 10 * dp, headerCy + badgeH / 2f)
-        paint.color = selected
-        canvas.drawRoundRect(labelBounds, 11 * dp, 11 * dp, paint)
-        drawLabel(canvas, "本地识别 · 不落盘", labelBounds, 10.5f, muted, bold = true, shrink = true)
+        // Compact centered voice status capsule (no top bar text, no verbose subtitle)
+        val maxCardW = if (state.voiceError) 276 * dp else 216 * dp
+        val cardW = (availW - 56 * dp).coerceIn(156 * dp, maxCardW).coerceAtMost(availW - 24 * dp)
+        val cardH = (76 * dp).coerceAtMost((btnTop - 16 * dp).coerceAtLeast(48 * dp))
+        val cx = (leftEdge + rightEdge) / 2f
+        val cy = btnTop * 0.52f
+        val cardLeft = cx - cardW / 2f
+        val cardRight = cx + cardW / 2f
+        val cardTop = cy - cardH / 2f
+        val cardBottom = cy + cardH / 2f
 
-        // Immersive central card above bottom action buttons
-        val cardLeft = leftEdge + 12 * dp
-        val cardRight = rightEdge - 12 * dp
-        val cardTop = layout.headerHeight + 10 * dp
-        val cardBottom = (height - 64 * dp).coerceAtLeast(cardTop + 60 * dp)
-        labelBounds.set(cardLeft, cardTop, cardRight, cardBottom)
+        paint.color = shadow
+        canvas.drawRoundRect(cardLeft, cardTop + dp, cardRight, cardBottom + dp, 18 * dp, 18 * dp, paint)
         paint.color = surface
-        canvas.drawRoundRect(labelBounds, 14 * dp, 14 * dp, paint)
+        canvas.drawRoundRect(cardLeft, cardTop, cardRight, cardBottom, 18 * dp, 18 * dp, paint)
 
-        val cx = (cardLeft + cardRight) / 2f
-        val waveCy = cardTop + (cardBottom - cardTop) * 0.34f
+        val waveCy = cardTop + cardH * 0.38f
         if (state.voiceRecording) {
             val norm = (state.voiceLevel / 9000f).coerceIn(0.08f, 1f)
-            val weights = floatArrayOf(0.28f, 0.45f, 0.62f, 0.80f, 0.94f, 1.0f, 0.86f, 1.0f, 0.90f, 0.76f, 0.58f, 0.42f, 0.26f)
-            val barW = 3.6f * dp
-            val step = 8.4f * dp
+            val weights = floatArrayOf(0.32f, 0.54f, 0.78f, 0.96f, 1.0f, 0.94f, 0.76f, 0.52f, 0.30f)
+            val barW = 3.2f * dp
+            val step = 7.2f * dp
             val startX = cx - (weights.size - 1) * step / 2f
             paint.color = voiceSurface
             for (i in weights.indices) {
                 val x = startX + i * step
-                val halfH = (3.5f + 16f * norm * weights[i]) * dp
-                canvas.drawRoundRect(x - barW / 2f, waveCy - halfH, x + barW / 2f, waveCy + halfH, 1.8f * dp, 1.8f * dp, paint)
+                val halfH = (2.8f + 10.5f * norm * weights[i]) * dp
+                canvas.drawRoundRect(x - barW / 2f, waveCy - halfH, x + barW / 2f, waveCy + halfH, 1.6f * dp, 1.6f * dp, paint)
             }
         } else {
             paint.color = if (state.voiceError) Color.argb(36, Color.red(voiceErrorSurface), Color.green(voiceErrorSurface), Color.blue(voiceErrorSurface)) else accentPill
-            canvas.drawCircle(cx, waveCy, 18 * dp, paint)
-            iconBounds.set(cx - 12 * dp, waveCy - 12 * dp, cx + 12 * dp, waveCy + 12 * dp)
-            drawMicrophone(canvas, iconBounds, 0.95f)
+            canvas.drawCircle(cx, waveCy, 13 * dp, paint)
+            iconBounds.set(cx - 9 * dp, waveCy - 9 * dp, cx + 9 * dp, waveCy + 9 * dp)
+            drawMicrophone(canvas, iconBounds, 0.72f)
         }
 
-        val titleTop = cardTop + (cardBottom - cardTop) * 0.56f
-        val titleBottom = cardTop + (cardBottom - cardTop) * 0.78f
-        labelBounds.set(cardLeft + 14 * dp, titleTop, cardRight - 14 * dp, titleBottom)
+        val conciseStatus = when {
+            state.voiceError -> state.voiceStatus
+            state.voiceStatus.contains("松开") -> "正在录音 · 松开上屏"
+            state.voiceRecording -> "正在录音…"
+            else -> state.voiceStatus
+        }
+        labelBounds.set(cardLeft + 12 * dp, cardTop + cardH * 0.60f, cardRight - 12 * dp, cardBottom - 6 * dp)
         val titleColor = if (state.voiceError) voiceErrorSurface else foreground
-        drawLabel(canvas, state.voiceStatus, labelBounds, 16f, titleColor, bold = true, shrink = true)
-
-        val subtitle = when {
-            state.voiceError -> "请完成麦克风权限或离线语音模型配置后重试"
-            state.voiceStatus.contains("松开") -> "按住说话中 · 松手立即上屏，左滑或上滑取消"
-            state.voiceRecording -> "请直接说话，说完点击下方「说完了」自动带标点上屏"
-            state.voiceStatus.contains("识别") -> "正在本地转写文字，完成后自动返回键盘…"
-            else -> "离线语音引擎准备中 · 录音仅在内存处理"
-        }
-        labelBounds.set(cardLeft + 14 * dp, titleBottom - 2 * dp, cardRight - 14 * dp, cardBottom - 6 * dp)
-        drawLabel(canvas, subtitle, labelBounds, 12f, muted, shrink = true)
+        drawLabel(canvas, conciseStatus, labelBounds, 13.5f, titleColor, bold = true, shrink = true)
     }
 
     private fun drawInputModeIcon(canvas: Canvas, bounds: RectF, mode: ChineseInputMode, color: Int) {
