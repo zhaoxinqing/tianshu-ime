@@ -339,17 +339,30 @@ class KeyboardViewTest {
         }
         val pinyin = PinyinChoice(0, "zhou")
         view.render(KeyboardUiState(Composition("8166", listOf(8, 1, 6, 6), candidates = candidates, pinyinChoices = listOf(pinyin))))
+        // 9-key Chinese hides top preedit bar so candidates occupy the full 50dp header height!
+        val topStripCand = view.keys.first { it.gesture == Gesture.StripScroll }
+        assertEquals(0f, topStripCand.bounds.top)
+        assertEquals(50f * view.resources.displayMetrics.density, topStripCand.bounds.height(), 0.5f)
+        assertFalse(view.keys.any { it.control.startsWith("preedit_slot_") })
         view.tap("zhou")
         view.tap("∨")
         assertTrue(view.keys.any { it.label == "候选8" && it.gesture == Gesture.GridScroll })
         val gridCandidate = view.keys.single { it.label == "候选8" && it.gesture == Gesture.GridScroll }
         // Expanded candidate grid keeps left pinyin column (`SideScroll`) visible so user can still pick pinyin!
         assertTrue(view.keys.any { it.gesture == Gesture.SideScroll && it.label == "zhou" })
-        // Multi-syllable preedit renders distinct clickable capsule slots (`preedit_slot_0`, `preedit_slot_1`)
-        assertTrue(view.keys.any { it.control == "preedit_slot_0" })
-        assertTrue(view.keys.any { it.control == "preedit_slot_1" })
         view.tap(gridCandidate.bounds)
         assertEquals(listOf(KeyboardAction.Lock(pinyin), KeyboardAction.Select(8, candidates[8])), actions)
+
+        // 26-key FullPinyin retains compact top preedit capsules since it has no left pinyin column
+        val qwerty = keyboard(Panels.FullPinyin)
+        qwerty.render(
+            KeyboardUiState(
+                Composition("zhoumo", candidates = candidates),
+                settings = KeyboardSettings(haptics = false, chineseMode = org.zacard.migalaime.spi.ChineseInputMode.QwertyQuanpin),
+            ),
+        )
+        assertTrue(qwerty.keys.any { it.control == "preedit_slot_0" })
+        assertTrue(qwerty.keys.any { it.control == "preedit_slot_1" })
     }
 
     @Test fun englishShiftIsOneShotAndDoubleTapLocksCaps() {
@@ -488,6 +501,8 @@ class KeyboardViewTest {
         assertTrue(zh.keys.any { it.control == "voice_panel_cancel" && it.label == "取消" })
         assertTrue(zh.keys.any { it.control == "voice_panel_primary" && it.label == "🎤" })
         assertTrue(zh.keys.any { it.control == "voice_panel_back" && it.label == "返回键盘" })
+        val primaryVoiceBtn = zh.keys.single { it.control == "voice_panel_primary" }
+        assertTrue("Voice bottom buttons should be enlarged (~66dp outer / ~60dp inner)", primaryVoiceBtn.bounds.height() >= 60f * zh.resources.displayMetrics.density)
         render(zh)
         actions.clear()
         zh.tap("取消")
