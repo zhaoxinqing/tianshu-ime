@@ -30,6 +30,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private var previousPanels: [String] = []
     public private(set) var state = KeyboardUiState()
     private var rollingContext: String = ""
+    private var englishPrefix: String = ""
 
     private var engine: MigalaCoreBridge?
     private var engineSchemeRevision: Int64 = -1
@@ -88,6 +89,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         state.composition = Composition()
         state.predictions = []
+        englishPrefix = ""
         state.enterLabel = route.enterLabel
         state.allowChinese = route.allowChinese
         state.privateInput = route.privateInput
@@ -98,7 +100,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.clipboardSuggestion = safeClip
         publish()
 
-        if route.allowChinese {
+        if route.allowChinese || route.allowEnglishSuggestions {
             let token = generation
             let mode = state.settings.chineseMode
             let fuzzy = state.settings.fuzzyFlags
@@ -118,6 +120,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         compositionRevision &+= 1
         reranker?.cancelPending()
         rollingContext = ""
+        englishPrefix = ""
         editor = nil
         state.composition = Composition()
         state.predictions = []
@@ -177,6 +180,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     public func refreshUserDictionary() {
+        if !englishPrefix.isEmpty && panel == MigalaPanels.english {
+            worker.async { [weak self] in
+                self?.engine?.refreshUserDictionary()
+            }
+            refreshEnglishSuggestions()
+            return
+        }
         let compRev = nextCompositionRevision()
         let ctx = rollingContext
         let allowAi = state.aiModelActive
@@ -191,6 +201,16 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     public func textDidChangeExternally() {
         guard let editor else { return }
+        if !englishPrefix.isEmpty {
+            if let sel = editor.selectedText(), !sel.isEmpty {
+                clearEnglishComposition(publishNow: true)
+                return
+            }
+            if let before = editor.documentContextBeforeInput(), !before.hasSuffix(englishPrefix) {
+                clearEnglishComposition(publishNow: true)
+            }
+            return
+        }
         if state.composition.active {
             // Keep active internal preedit unless selection jumped to a range
             if let sel = editor.selectedText(), !sel.isEmpty {
@@ -232,6 +252,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         guard let editor, !editor.route.privateInput else { return }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if !englishPrefix.isEmpty {
+            clearEnglishComposition(publishNow: false)
+        }
         let finalString = autoPunctuate ? Self.punctuateDictation(trimmed) : trimmed
         commitTextDirectly(finalString, editor: editor, triggerPrediction: true)
     }
@@ -259,6 +282,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .pasteClipboard:
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
+            }
             let snippet = state.clipboardSuggestion
             state.clipboardSuggestion = nil
             publish()
@@ -267,16 +293,22 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .editCommand(let kind):
-            if MigalaPanels.isChinese(panel) && state.composition.active {
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
+            } else if MigalaPanels.isChinese(panel) && state.composition.active {
                 invalidateComposition(clearContext: true)
             }
             rollingContext = ""
             editor.performEdit(kind)
+            publish()
 
         case .switchPanel(let targetPanel):
             switchToPanel(targetPanel)
 
         case .returnPanel:
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
+            }
             if let prev = previousPanels.popLast() {
                 panel = MigalaPanels.isChinese(prev) ? state.settings.chineseMode.panelId : prev
                 publish()
@@ -316,7 +348,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             commitTextDirectly(word, editor: editor, triggerPrediction: true)
 
         case .clear:
-            if state.composition.active {
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: true)
+            } else if state.composition.active {
                 invalidateComposition(clearContext: false)
             } else if !state.predictions.isEmpty {
                 state.predictions = []
@@ -326,12 +360,17 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         case .cursor(let delta):
             guard delta != 0 else { return }
-            if state.composition.active {
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: true)
+            } else if state.composition.active {
                 invalidateComposition(clearContext: true)
             }
             editor.adjustTextPosition(byCharacterOffset: delta)
 
         case .digit(let value):
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
+            }
             if MigalaPanels.isChinese(panel) && editor.route.allowChinese && state.settings.chineseMode != .qwertyQuanpin {
                 guard let ch = String(value).first else { return }
                 runEngineMutation { native in
@@ -350,7 +389,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 commitTextDirectly(String(letter), editor: editor, triggerPrediction: false)
             }
 
-        case .select(let index, _):
+        case .select(let index, let candidate):
+            if !englishPrefix.isEmpty && panel == MigalaPanels.english {
+                selectEnglishCandidate(index: index, fallback: candidate, editor: editor)
+                return
+            }
             guard state.composition.active else { return }
             runEngineMutation { native in
                 native.selectCandidate(index)
@@ -379,6 +422,23 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .backspace:
+            if !englishPrefix.isEmpty && panel == MigalaPanels.english {
+                englishPrefix.removeLast()
+                state.predictions = []
+                state.aiPromotedText = nil
+                if !rollingContext.isEmpty {
+                    rollingContext.removeLast()
+                }
+                editor.deleteBackward()
+                if englishPrefix.isEmpty {
+                    _ = nextCompositionRevision()
+                    state.composition = Composition()
+                    publish()
+                } else {
+                    refreshEnglishSuggestions()
+                }
+                return
+            }
             if MigalaPanels.isChinese(panel) && state.composition.active {
                 runEngineMutation { native in
                     native.backspace()
@@ -394,6 +454,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .enter:
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
+            }
             if MigalaPanels.isChinese(panel) && state.composition.active {
                 // Dynamic Chinese Return (`确定`): commit raw ASCII letters in 26-key mode, or top candidate in T9!
                 let rawPreedit = state.composition.preedit
@@ -433,6 +496,16 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                         commitTextDirectly(topText, editor: editor, triggerPrediction: false)
                     }
                 }
+            } else if isEnglishSuggestEligible && !cursorInsidePair && value.count == 1, let ch = value.first {
+                let isWordChar = Self.isAsciiEnglishLetter(ch)
+                    || (ch == "'" && !englishPrefix.isEmpty && !englishPrefix.hasSuffix("'"))
+                if isWordChar {
+                    handleEnglishWordChar(ch, rawText: value, editor: editor)
+                    return
+                }
+            }
+            if !englishPrefix.isEmpty {
+                clearEnglishComposition(publishNow: false)
             }
             commitTextDirectly(value, editor: editor, cursorInsidePair: cursorInsidePair, triggerPrediction: false)
 
@@ -449,7 +522,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             ? state.settings.chineseMode.panelId
             : target
         guard resolved != panel else { return }
-        if state.composition.active {
+        if !englishPrefix.isEmpty {
+            clearEnglishComposition(publishNow: false)
+        } else if state.composition.active {
             invalidateComposition(clearContext: false)
         }
         previousPanels.append(panel)
@@ -464,6 +539,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         generation &+= 1
         _ = nextCompositionRevision()
         reranker?.cancelPending()
+        englishPrefix = ""
         if clearContext {
             rollingContext = ""
         }
@@ -476,6 +552,146 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             self?.engine?.clear()
             if clearContext {
                 self?.engine?.setContext(nil)
+            }
+        }
+    }
+
+    // MARK: - Offline English Word Prediction & Completion
+
+    private static func isAsciiEnglishLetter(_ ch: Character) -> Bool {
+        guard let ascii = ch.asciiValue else { return false }
+        return (ascii >= 65 && ascii <= 90) || (ascii >= 97 && ascii <= 122)
+    }
+
+    private var isEnglishSuggestEligible: Bool {
+        guard let route = editor?.route else { return false }
+        return panel == MigalaPanels.english && route.allowEnglishSuggestions
+    }
+
+    private static func trailingEnglishWord(in before: String?) -> String {
+        guard let before, !before.isEmpty else { return "" }
+        let chars = Array(before.suffix(32))
+        var idx = chars.count
+        while idx > 0 {
+            let ch = chars[idx - 1]
+            if isAsciiEnglishLetter(ch) {
+                idx -= 1
+            } else if ch == "'" && idx >= 2 && isAsciiEnglishLetter(chars[idx - 2]) && idx < chars.count {
+                idx -= 1
+            } else {
+                break
+            }
+        }
+        return String(chars[idx..<chars.count])
+    }
+
+    private func handleEnglishWordChar(_ ch: Character, rawText: String, editor: MigalaEditorClient) {
+        if englishPrefix.isEmpty {
+            let seed = Self.trailingEnglishWord(in: editor.documentContextBeforeInput())
+            englishPrefix = seed.count <= 31 ? (seed + String(ch)) : String(ch)
+        } else {
+            englishPrefix.append(ch)
+        }
+        editor.insertText(rawText)
+        state.predictions = []
+        state.aiPromotedText = nil
+
+        if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
+            rollingContext = String((rollingContext + rawText).suffix(Self.maxRollingContext))
+            let ctxSnapshot = rollingContext
+            worker.async { [weak self] in
+                self?.engine?.setContext(ctxSnapshot)
+            }
+        }
+
+        if englishPrefix.count > 48 {
+            clearEnglishComposition(publishNow: true)
+        } else {
+            refreshEnglishSuggestions()
+        }
+    }
+
+    private func selectEnglishCandidate(index: Int, fallback: Candidate, editor: MigalaEditorClient) {
+        let prefix = englishPrefix
+        let chosen = (index >= 0 && index < state.composition.candidates.count)
+            ? state.composition.candidates[index]
+            : fallback
+        englishPrefix = ""
+        _ = nextCompositionRevision()
+        state.composition = Composition()
+        state.predictions = []
+        state.aiPromotedText = nil
+
+        if !prefix.isEmpty && chosen.text != prefix {
+            let before = editor.documentContextBeforeInput()
+            if before == nil || before?.hasSuffix(prefix) == true {
+                for _ in 0..<prefix.count {
+                    editor.deleteBackward()
+                }
+                editor.insertText(chosen.text)
+                if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
+                    if rollingContext.hasSuffix(prefix) {
+                        rollingContext.removeLast(prefix.count)
+                    }
+                    rollingContext = String((rollingContext + chosen.text).suffix(Self.maxRollingContext))
+                    let ctxSnapshot = rollingContext
+                    worker.async { [weak self] in
+                        self?.engine?.setContext(ctxSnapshot)
+                    }
+                }
+            }
+        }
+
+        if editor.route.allowLearning && !editor.route.privateInput && (index > 0 || chosen.text.count >= 2) {
+            let wordToLearn = chosen.text
+            let rev = desiredSchemeRevision
+            let mode = state.settings.chineseMode
+            let fuzzy = state.settings.fuzzyFlags
+            worker.async { [weak self] in
+                guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
+                native.learn(word: wordToLearn, pinyin: "@en")
+            }
+        }
+
+        publish()
+    }
+
+    private func clearEnglishComposition(publishNow: Bool) {
+        englishPrefix = ""
+        _ = nextCompositionRevision()
+        state.composition = Composition()
+        if publishNow {
+            publish()
+        }
+    }
+
+    private func refreshEnglishSuggestions() {
+        let prefixSnapshot = englishPrefix
+        guard !prefixSnapshot.isEmpty else {
+            clearEnglishComposition(publishNow: true)
+            return
+        }
+        let compRev = nextCompositionRevision()
+        let rev = desiredSchemeRevision
+        let mode = state.settings.chineseMode
+        let fuzzy = state.settings.fuzzyFlags
+
+        worker.async { [weak self] in
+            guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
+            let cands = native.suggestEnglish(prefix: prefixSnapshot, limit: 16)
+            self.postToMain {
+                guard self.compositionRevision == compRev, self.englishPrefix == prefixSnapshot else { return }
+                if cands.isEmpty {
+                    self.state.composition = Composition()
+                } else {
+                    self.state.composition = Composition(
+                        preedit: prefixSnapshot,
+                        candidates: cands
+                    )
+                }
+                self.state.predictions = []
+                self.state.aiPromotedText = nil
+                self.publish()
             }
         }
     }

@@ -72,7 +72,14 @@ public struct LayoutKey: Equatable, Sendable {
 public final class KeyboardLayoutEngine {
     public static let defaultHeaderPt: CGFloat = 50
     public static let defaultBodyPt: CGFloat = 216
-    public static let defaultPreeditPt: CGFloat = 24
+    public static let defaultPreeditPt: CGFloat = 16
+
+    // Unified bottom-row horizontal zone boundaries across Chinese T9, Chinese 26-key, English 26-key, Number, and Symbol panels:
+    // [ 123 (0..0.158) ] [ 符 (0.158..0.285) ] [ Space (0.285..0.680) ] [ 中/英 (0.680..0.836) ] [ Enter (0.836..1.0) ]
+    private static let bottomNumRight: CGFloat = 0.158
+    private static let bottomSymRight: CGFloat = 0.285
+    private static let bottomSpaceRight: CGFloat = 0.680
+    private static let bottomLangRight: CGFloat = 0.836
 
     public let pt: CGFloat
     public var headerHeight: CGFloat { Self.defaultHeaderPt * pt }
@@ -182,7 +189,11 @@ public final class KeyboardLayoutEngine {
                     preeditSlotWidths: preeditSlotWidths, candidateWidth: candidateWidth
                 )
             case MigalaPanels.english:
-                buildEnglish(width: activeWidth, height: height, state: state, shift: shift)
+                buildEnglish(
+                    width: activeWidth, height: height, state: state, expanded: expanded,
+                    shift: shift, stripOffset: stripOffset, gridOffset: gridOffset,
+                    candidateWidth: candidateWidth
+                )
             case MigalaPanels.number:
                 buildNumber(width: activeWidth, height: height, state: state, sideOffset: sideOffset)
             case MigalaPanels.symbols:
@@ -474,8 +485,7 @@ public final class KeyboardLayoutEngine {
             return false
         }
 
-        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo]`) on 26-key FullPinyin only;
-        // 9-key T9 exposes pinyin directly in the left vertical column, giving candidates the full 50pt header height!
+        // Compact clickable per-syllable preedit capsules (`[zhong ▾] [guo]`) across T9 & 26-key Chinese (16pt height, leaving 34pt for candidates)
         if showPreedit && state.composition.active && !preeditSlotWidths.isEmpty {
             var px = 8 * pt
             let gap = 4 * pt
@@ -606,10 +616,11 @@ public final class KeyboardLayoutEngine {
         let viewport = CGRect(x: 0, y: top, width: width, height: height)
         sideLimit = max(0, CGFloat(items.count) * slotH - height)
         let clamped = min(max(offset, 0), sideLimit)
+        let eps = 0.5 * pt
 
         for (idx, item) in items.enumerated() {
             let y = top + CGFloat(idx) * slotH - clamped
-            if y + slotH > top && y < top + height {
+            if y + slotH > top + eps && y < top + height - eps {
                 keys.append(LayoutKey(
                     label: item.label,
                     bounds: CGRect(x: 0, y: y, width: width, height: slotH),
@@ -637,7 +648,7 @@ public final class KeyboardLayoutEngine {
     ) {
         let top = headerHeight
         let row = max(0, height - top) / 4.0
-        let x: [CGFloat] = [0.0, 0.158, 0.384, 0.610, 0.836, 1.0].map { $0 * width }
+        let x: [CGFloat] = [0.0, Self.bottomNumRight, 0.384, 0.610, Self.bottomLangRight, 1.0].map { $0 * width }
         let comp = state.composition
         let isQuanpin = state.settings.chineseMode == .t9Quanpin
 
@@ -657,12 +668,13 @@ public final class KeyboardLayoutEngine {
         } else {
             rawSide = []
         }
-        buildSideColumn(padSideToFour(rawSide), width: x[1], top: top, height: row * 4, offset: sideOffset, visibleSlots: 4)
+        let sideRows: CGFloat = (expanded && !comp.candidates.isEmpty) ? 4.0 : 3.0
+        buildSideColumn(padSideToFour(rawSide), width: x[1], top: top, height: row * sideRows, offset: sideOffset, visibleSlots: 4)
 
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, showPreedit: false, gridLeft: x[1], candidateWidth: candidateWidth
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: x[1], candidateWidth: candidateWidth
         ) {
             return
         }
@@ -720,23 +732,28 @@ public final class KeyboardLayoutEngine {
             }
         }
 
-        let numericCell = cell(1, 3)
-        let halfW = numericCell.width / 2
-        keys.append(LayoutKey(
-            label: "符",
-            bounds: CGRect(x: numericCell.minX, y: numericCell.minY, width: halfW, height: numericCell.height),
-            action: .switchPanel(MigalaPanels.symbols),
-            control: "fn_key"
-        ))
+        let bottomY = top + 3 * row
+        let numR = width * Self.bottomNumRight
+        let symR = width * Self.bottomSymRight
+        let spaceR = width * Self.bottomSpaceRight
+        let langR = width * Self.bottomLangRight
+
         keys.append(LayoutKey(
             label: "123",
-            bounds: CGRect(x: numericCell.minX + halfW, y: numericCell.minY, width: halfW, height: numericCell.height),
+            bounds: CGRect(x: 0, y: bottomY, width: numR, height: row),
             action: .switchPanel(MigalaPanels.number),
             control: "fn_key"
         ))
         keys.append(LayoutKey(
+            label: "符",
+            bounds: CGRect(x: numR, y: bottomY, width: symR - numR, height: row),
+            action: .switchPanel(MigalaPanels.symbols),
+            secondaryAction: .text("，"),
+            control: "fn_key"
+        ))
+        keys.append(LayoutKey(
             label: "空格",
-            bounds: cell(2, 3),
+            bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
             secondaryAction: .text("0"),
             gesture: .cursorAndSpaceVoice,
@@ -744,8 +761,9 @@ public final class KeyboardLayoutEngine {
         ))
         keys.append(LayoutKey(
             label: "中 / 英",
-            bounds: cell(3, 3),
+            bounds: CGRect(x: spaceR, y: bottomY, width: langR - spaceR, height: row),
             action: .switchPanel(MigalaPanels.english),
+            secondaryAction: .text("。"),
             control: "fn_key"
         ))
         keys.append(LayoutKey(
@@ -829,23 +847,58 @@ public final class KeyboardLayoutEngine {
         ))
 
         let bottomY = top + 3 * row
-        keys.append(LayoutKey(label: "123", bounds: CGRect(x: 0, y: bottomY, width: unit * 1.35, height: row), action: .switchPanel(MigalaPanels.number), control: "fn_key"))
-        keys.append(LayoutKey(label: "符", bounds: CGRect(x: unit * 1.35, y: bottomY, width: unit * 1.15, height: row), action: .switchPanel(MigalaPanels.symbols), control: "fn_key"))
-        keys.append(LayoutKey(label: "，", bounds: CGRect(x: unit * 2.50, y: bottomY, width: unit * 1.0, height: row), action: .text("，"), secondaryAction: .text(",")))
+        let numR = width * Self.bottomNumRight
+        let symR = width * Self.bottomSymRight
+        let spaceR = width * Self.bottomSpaceRight
+        let langR = width * Self.bottomLangRight
+
+        keys.append(LayoutKey(
+            label: "123",
+            bounds: CGRect(x: 0, y: bottomY, width: numR, height: row),
+            action: .switchPanel(MigalaPanels.number),
+            control: "fn_key"
+        ))
+        keys.append(LayoutKey(
+            label: "符",
+            bounds: CGRect(x: numR, y: bottomY, width: symR - numR, height: row),
+            action: .switchPanel(MigalaPanels.symbols),
+            secondaryAction: .text("，"),
+            control: "fn_key"
+        ))
         keys.append(LayoutKey(
             label: "空格",
-            bounds: CGRect(x: unit * 3.50, y: bottomY, width: unit * 3.0, height: row),
+            bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
             gesture: .cursorAndSpaceVoice,
             control: "space_key"
         ))
-        keys.append(LayoutKey(label: "。", bounds: CGRect(x: unit * 6.50, y: bottomY, width: unit * 1.0, height: row), action: .text("。"), secondaryAction: .text(".")))
-        keys.append(LayoutKey(label: "中 / 英", bounds: CGRect(x: unit * 7.50, y: bottomY, width: unit * 1.15, height: row), action: .switchPanel(MigalaPanels.english), control: "fn_key"))
-        keys.append(makeEnterKey(state: state, bounds: CGRect(x: unit * 8.65, y: bottomY, width: width - unit * 8.65, height: row), composingConfirm: true))
+        keys.append(LayoutKey(
+            label: "中 / 英",
+            bounds: CGRect(x: spaceR, y: bottomY, width: langR - spaceR, height: row),
+            action: .switchPanel(MigalaPanels.english),
+            secondaryAction: .text("。"),
+            control: "fn_key"
+        ))
+        keys.append(makeEnterKey(state: state, bounds: CGRect(x: langR, y: bottomY, width: width - langR, height: row), composingConfirm: true))
     }
 
-    private func buildEnglish(width: CGFloat, height: CGFloat, state: KeyboardUiState, shift: KeyboardShiftState) {
-        buildToolbar(width: width, state: state)
+    private func buildEnglish(
+        width: CGFloat,
+        height: CGFloat,
+        state: KeyboardUiState,
+        expanded: Bool,
+        shift: KeyboardShiftState,
+        stripOffset: CGFloat,
+        gridOffset: CGFloat,
+        candidateWidth: (String) -> CGFloat
+    ) {
+        if buildChineseHeader(
+            width: width, height: height, state: state, expanded: expanded,
+            stripOffset: stripOffset, gridOffset: gridOffset,
+            preeditSlotWidths: [], showPreedit: false, gridLeft: 0, candidateWidth: candidateWidth
+        ) {
+            return
+        }
         let top = headerHeight
         let row = max(0, height - top) / 4.0
         let unit = width / 10.0
@@ -881,29 +934,48 @@ public final class KeyboardLayoutEngine {
         ))
 
         let bottomY = top + 3 * row
-        keys.append(LayoutKey(label: "123", bounds: CGRect(x: 0, y: bottomY, width: unit * 1.4, height: row), action: .switchPanel(MigalaPanels.number), control: "fn_key"))
-        keys.append(LayoutKey(label: "符", bounds: CGRect(x: unit * 1.4, y: bottomY, width: unit * 1.1, height: row), action: .switchPanel(MigalaPanels.symbols), control: "fn_key"))
-        keys.append(LayoutKey(label: ",", bounds: CGRect(x: unit * 2.5, y: bottomY, width: unit * 1.0, height: row), action: .text(",")))
-        let spaceRight: CGFloat = state.allowChinese ? 6.5 : 7.5
+        let numR = width * Self.bottomNumRight
+        let symR = width * Self.bottomSymRight
+        let spaceR = width * Self.bottomSpaceRight
+        let langR = width * Self.bottomLangRight
+
+        keys.append(LayoutKey(
+            label: "123",
+            bounds: CGRect(x: 0, y: bottomY, width: numR, height: row),
+            action: .switchPanel(MigalaPanels.number),
+            control: "fn_key"
+        ))
+        keys.append(LayoutKey(
+            label: "符",
+            bounds: CGRect(x: numR, y: bottomY, width: symR - numR, height: row),
+            action: .switchPanel(MigalaPanels.symbols),
+            secondaryAction: .text(","),
+            control: "fn_key"
+        ))
         keys.append(LayoutKey(
             label: "space",
-            bounds: CGRect(x: unit * 3.5, y: bottomY, width: unit * (spaceRight - 3.5), height: row),
+            bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
             gesture: .cursorAndSpaceVoice,
             control: "space_key"
         ))
-        keys.append(LayoutKey(label: ".", bounds: CGRect(x: unit * spaceRight, y: bottomY, width: unit * 1.0, height: row), action: .text(".")))
         if state.allowChinese {
             keys.append(LayoutKey(
-                label: "英 / 中",
-                bounds: CGRect(x: unit * 7.5, y: bottomY, width: unit * 1.2, height: row),
+                label: "中 / 英",
+                bounds: CGRect(x: spaceR, y: bottomY, width: langR - spaceR, height: row),
                 action: .switchPanel(MigalaPanels.chinese),
+                secondaryAction: .text("."),
                 control: "fn_key"
             ))
-            keys.append(makeEnterKey(state: state, bounds: CGRect(x: unit * 8.7, y: bottomY, width: width - unit * 8.7, height: row)))
         } else {
-            keys.append(makeEnterKey(state: state, bounds: CGRect(x: unit * 8.5, y: bottomY, width: width - unit * 8.5, height: row)))
+            keys.append(LayoutKey(
+                label: ".",
+                bounds: CGRect(x: spaceR, y: bottomY, width: langR - spaceR, height: row),
+                action: .text("."),
+                secondaryAction: .text(",")
+            ))
         }
+        keys.append(makeEnterKey(state: state, bounds: CGRect(x: langR, y: bottomY, width: width - langR, height: row)))
     }
 
     // MARK: - Number Pad, Symbols, Edit Pad, Quick Phrases
@@ -912,11 +984,12 @@ public final class KeyboardLayoutEngine {
         buildToolbar(width: width, state: state)
         let top = headerHeight
         let row = max(0, height - top) / 4.0
-        let x: [CGFloat] = [0.0, 0.16, 0.40, 0.64, 0.88, 1.0].map { $0 * width }
+        let x: [CGFloat] = [0.0, Self.bottomNumRight, 0.384, 0.610, Self.bottomLangRight, 1.0].map { $0 * width }
 
+        let sideRows: CGFloat = state.privateInput ? 4.0 : 3.0
         buildSideColumn(
             mathSymbols.map { SideItem(label: $0, action: .text($0), muted: false, locked: false) },
-            width: x[1], top: top, height: row * 4, offset: sideOffset, visibleSlots: 4
+            width: x[1], top: top, height: row * sideRows, offset: sideOffset, visibleSlots: 4
         )
         for index in 0..<9 {
             let d = String(index + 1)
@@ -924,12 +997,18 @@ public final class KeyboardLayoutEngine {
             let r = index / 3
             keys.append(LayoutKey(label: d, bounds: CGRect(x: x[c], y: top + CGFloat(r) * row, width: x[c + 1] - x[c], height: row), action: .text(d)))
         }
-        keys.append(LayoutKey(label: ".", bounds: CGRect(x: x[1], y: top + 3 * row, width: x[2] - x[1], height: row), action: .text(".")))
-        keys.append(LayoutKey(label: "0", bounds: CGRect(x: x[2], y: top + 3 * row, width: x[3] - x[2], height: row), action: .text("0")))
+        let bottomY = top + 3 * row
         if !state.privateInput {
-            keys.append(LayoutKey(label: "返回", bounds: CGRect(x: x[3], y: top + 3 * row, width: x[4] - x[3], height: row), action: .returnPanel, control: "fn_key"))
+            let symR = width * Self.bottomSymRight
+            let spaceR = width * Self.bottomSpaceRight
+            keys.append(LayoutKey(label: "返回", bounds: CGRect(x: 0, y: bottomY, width: x[1], height: row), action: .returnPanel, control: "fn_key"))
+            keys.append(LayoutKey(label: "符", bounds: CGRect(x: x[1], y: bottomY, width: symR - x[1], height: row), action: .switchPanel(MigalaPanels.symbols), control: "fn_key"))
+            keys.append(LayoutKey(label: "0", bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row), action: .text("0")))
+            keys.append(LayoutKey(label: ".", bounds: CGRect(x: spaceR, y: bottomY, width: x[4] - spaceR, height: row), action: .text("."), secondaryAction: .text(",")))
         } else {
-            keys.append(LayoutKey(label: ",", bounds: CGRect(x: x[3], y: top + 3 * row, width: x[4] - x[3], height: row), action: .text(",")))
+            keys.append(LayoutKey(label: ".", bounds: CGRect(x: x[1], y: bottomY, width: x[2] - x[1], height: row), action: .text(".")))
+            keys.append(LayoutKey(label: "0", bounds: CGRect(x: x[2], y: bottomY, width: x[3] - x[2], height: row), action: .text("0")))
+            keys.append(LayoutKey(label: ",", bounds: CGRect(x: x[3], y: bottomY, width: x[4] - x[3], height: row), action: .text(",")))
         }
         keys.append(LayoutKey(label: "⌫", bounds: CGRect(x: x[4], y: top, width: x[5] - x[4], height: row), action: .backspace, gesture: .backspace, control: "backspace_key"))
         keys.append(LayoutKey(label: "空格", bounds: CGRect(x: x[4], y: top + row, width: x[5] - x[4], height: row), action: .text(" "), gesture: .cursorAndSpaceVoice, control: "space_key"))
@@ -969,11 +1048,16 @@ public final class KeyboardLayoutEngine {
         }
 
         let footerY = top + CGFloat(rows) * cellH
-        keys.append(LayoutKey(label: "返回", bounds: CGRect(x: 0, y: footerY, width: width * 0.22, height: cellH), action: .returnPanel, control: "fn_key"))
-        keys.append(LayoutKey(label: "123", bounds: CGRect(x: width * 0.22, y: footerY, width: width * 0.18, height: cellH), action: .switchPanel(MigalaPanels.number), control: "fn_key"))
-        keys.append(LayoutKey(label: "空格", bounds: CGRect(x: width * 0.40, y: footerY, width: width * 0.24, height: cellH), action: .text(" "), control: "space_key"))
-        keys.append(LayoutKey(label: "⌫", bounds: CGRect(x: width * 0.64, y: footerY, width: width * 0.18, height: cellH), action: .backspace, gesture: .backspace, control: "backspace_key"))
-        keys.append(makeEnterKey(state: state, bounds: CGRect(x: width * 0.82, y: footerY, width: width * 0.18, height: cellH)))
+        let numR = width * Self.bottomNumRight
+        let symR = width * Self.bottomSymRight
+        let spaceR = width * Self.bottomSpaceRight
+        let langR = width * Self.bottomLangRight
+
+        keys.append(LayoutKey(label: "123", bounds: CGRect(x: 0, y: footerY, width: numR, height: cellH), action: .switchPanel(MigalaPanels.number), control: "fn_key"))
+        keys.append(LayoutKey(label: "返回", bounds: CGRect(x: numR, y: footerY, width: symR - numR, height: cellH), action: .returnPanel, control: "fn_key"))
+        keys.append(LayoutKey(label: "空格", bounds: CGRect(x: symR, y: footerY, width: spaceR - symR, height: cellH), action: .text(" "), control: "space_key"))
+        keys.append(LayoutKey(label: "⌫", bounds: CGRect(x: spaceR, y: footerY, width: langR - spaceR, height: cellH), action: .backspace, gesture: .backspace, control: "backspace_key"))
+        keys.append(makeEnterKey(state: state, bounds: CGRect(x: langR, y: footerY, width: width - langR, height: cellH)))
     }
 
     private func buildEditPad(width: CGFloat, height: CGFloat, state: KeyboardUiState) {

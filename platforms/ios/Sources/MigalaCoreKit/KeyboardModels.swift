@@ -486,6 +486,10 @@ public struct EditorRoute: Equatable, Sendable {
     public let allowLearning: Bool
     public let privateInput: Bool
 
+    public var allowEnglishSuggestions: Bool {
+        !privateInput && panel != MigalaPanels.number
+    }
+
     public init(
         panel: String = MigalaPanels.chinese,
         enterLabel: String = "换行",

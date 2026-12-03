@@ -247,12 +247,27 @@ final class MigalaCoreKitTests: XCTestCase {
             preeditSlotWidths: [44, 44],
             candidateWidth: { CGFloat($0.count * 18 + 24) }
         )
-        // Dynamic Chinese return key becomes `确定` while composing, and 9-key T9 candidates get full 50pt height!
+        // Dynamic Chinese return key becomes `确定` while composing, with compact 16pt preedit strip + 34pt candidate strip!
         XCTAssertEqual(t9Keys.first(where: { $0.control == "return_key" })?.label, "确定")
-        XCTAssertFalse(t9Keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }))
+        XCTAssertEqual(t9Keys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height, 16)
         let firstT9Cand = t9Keys.first(where: { if case .select = $0.action { return true }; return false })
-        XCTAssertEqual(firstT9Cand?.bounds.minY, 0)
-        XCTAssertEqual(firstT9Cand?.bounds.height, 50)
+        XCTAssertEqual(firstT9Cand?.bounds.minY, 16)
+        XCTAssertEqual(firstT9Cand?.bounds.height, 34)
+
+        // Unified bottom-row horizontal zones across T9 Chinese, 26-key Chinese, and 26-key English
+        let idleState = KeyboardUiState()
+        let idleT9 = engine.build(panel: MigalaPanels.chinese, width: 390, height: 266, state: idleState, candidateWidth: { _ in 60 })
+        let idleQwertyCn = engine.build(panel: MigalaPanels.fullPinyin, width: 390, height: 266, state: idleState, candidateWidth: { _ in 60 })
+        let idleEn = engine.build(panel: MigalaPanels.english, width: 390, height: 266, state: idleState, candidateWidth: { _ in 60 })
+        for label in ["123", "符", "中 / 英"] {
+            let b1 = try XCTUnwrap(idleT9.first(where: { $0.label == label })?.bounds)
+            let b2 = try XCTUnwrap(idleQwertyCn.first(where: { $0.label == label })?.bounds)
+            let b3 = try XCTUnwrap(idleEn.first(where: { $0.label == label })?.bounds)
+            XCTAssertEqual(b1.minX, b2.minX, accuracy: 0.01)
+            XCTAssertEqual(b2.minX, b3.minX, accuracy: 0.01)
+            XCTAssertEqual(b1.width, b2.width, accuracy: 0.01)
+            XCTAssertEqual(b2.width, b3.width, accuracy: 0.01)
+        }
 
         checkCommit = true
         coord.accept(.text(" ")) // Spacebar commits top candidate `中国`
@@ -270,6 +285,21 @@ final class MigalaCoreKitTests: XCTestCase {
         let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
         XCTAssertEqual(firstPred?.bounds.minX, 4)
 
+        // Offline English word prediction, contraction mapping (`dont -> don't`), and prefix replacement
+        editor.before = ""
+        coord.accept(.switchPanel(MigalaPanels.english))
+        XCTAssertEqual(renderedPanel, MigalaPanels.english)
+        for ch in ["d", "o", "n", "t"] {
+            coord.accept(.text(ch))
+        }
+        Thread.sleep(forTimeInterval: 0.08)
+        XCTAssertEqual(editor.before, "dont")
+        XCTAssertEqual(renderedState.composition.candidates.first?.text, "dont")
+        let dontIdx = try XCTUnwrap(renderedState.composition.candidates.firstIndex(where: { $0.text == "don't" }))
+        coord.accept(.select(index: dontIdx, candidate: renderedState.composition.candidates[dontIdx]))
+        XCTAssertEqual(editor.before, "don't")
+        XCTAssertFalse(renderedState.composition.active)
+
         var voiceState = renderedState
         voiceState.voiceStatus = "正在录音…"
         voiceState.voiceRecording = true
@@ -277,12 +307,16 @@ final class MigalaCoreKitTests: XCTestCase {
         XCTAssertFalse(voiceKeys.contains(where: { $0.control == "tool_settings" }))
         XCTAssertEqual(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height, 66)
 
-        // Secure password editor disables Chinese, clipboard, and voice!
+        // Secure password editor disables Chinese, clipboard, voice, and English word suggestions!
         let passwordEditor = MockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))
         coord.start(editor: passwordEditor, clipboardSnippet: "secret")
         XCTAssertFalse(renderedState.allowChinese)
         XCTAssertNil(renderedState.clipboardSuggestion)
         XCTAssertFalse(coord.permitsVoice)
+        for ch in ["p", "a", "s", "s"] { coord.accept(.text(ch)) }
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertFalse(renderedState.composition.active)
+        XCTAssertTrue(renderedState.composition.candidates.isEmpty)
 
         let pwKeys = engine.build(panel: renderedPanel, width: 390, height: 266, state: renderedState, candidateWidth: { _ in 60 })
         XCTAssertNil(pwKeys.first(where: { $0.control == "toolbar_mic" }))

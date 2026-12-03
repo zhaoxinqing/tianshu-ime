@@ -310,6 +310,29 @@ public final class MigalaCoreBridge {
         return list
     }
 
+    /// Offline English word completions, contractions, case-preserving variants, and typo corrections.
+    public func suggestEnglish(prefix: String, limit: Int = 16) -> [Candidate] {
+        guard !prefix.isEmpty else { return [] }
+        let clamped = UInt32(max(1, min(limit, 32)))
+        guard let json = prefix.withCString({ Self.takeOwnedString(migala_engine_suggest_english_json(engineHandle, $0, clamped)) }),
+              let data = json.data(using: .utf8),
+              let dtos = try? JSONDecoder().decode([RawCandidateDTO].self, from: data) else {
+            return []
+        }
+        return dtos.map { c in
+            Candidate(
+                text: c.text,
+                pinyin: c.pinyin,
+                kind: c.kind,
+                consumedSyllables: c.consumed_syllables,
+                pinned: c.pinned,
+                score: c.score,
+                corrected: c.corrected,
+                userBoosted: c.user_boosted
+            )
+        }
+    }
+
     /// Post-commit next-word predictions combining Stage-1 lexicon/bigrams with optional Stage-2 local LM.
     public func predictNext(context: String, limit: Int = 10) -> MigalaPredictionResult {
         let clamped = UInt32(max(1, min(limit, 20)))

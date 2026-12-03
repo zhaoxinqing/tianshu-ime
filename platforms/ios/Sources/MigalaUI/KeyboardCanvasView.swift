@@ -220,12 +220,18 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func recomputePreeditMetrics() {
+        guard MigalaPanels.isChinese(panel) else {
+            preeditSegments = []
+            pendingInitialLabel = ""
+            preeditSlotWidths = []
+            return
+        }
         let display = PreeditFormatter.buildDisplay(for: uiState, layout: layoutEngine)
         preeditSegments = display.segments
         pendingInitialLabel = display.pendingInitialLabel
 
-        let font = UIFont.systemFont(ofSize: 12 * theme.fontScale, weight: .bold)
-        let pillPadX: CGFloat = 6.5
+        let font = UIFont.systemFont(ofSize: 10.2 * theme.fontScale, weight: .bold)
+        let pillPadX: CGFloat = 4.5
         let multi = preeditSegments.count > 1
         preeditSlotWidths = preeditSegments.map { seg in
             let label: String
@@ -237,13 +243,13 @@ public final class KeyboardCanvasView: UIView {
                 label = seg.text
             }
             let textW = (label as NSString).size(withAttributes: [.font: font]).width
-            return max(32, textW + pillPadX * 2)
+            return max(24, textW + pillPadX * 2)
         }
     }
 
     private func rebuildKeys() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let candFont = UIFont.systemFont(ofSize: 18 * theme.fontScale, weight: .regular)
+        let candFont = UIFont.systemFont(ofSize: 17.5 * theme.fontScale, weight: .regular)
         keys = layoutEngine.build(
             panel: panel,
             width: bounds.width,
@@ -257,7 +263,7 @@ public final class KeyboardCanvasView: UIView {
             gridOffset: gridOffset,
             preeditSlotWidths: preeditSlotWidths,
             candidateWidth: { word in
-                (word as NSString).size(withAttributes: [.font: candFont]).width + 24
+                (word as NSString).size(withAttributes: [.font: candFont]).width + 22
             }
         )
     }
@@ -387,8 +393,8 @@ public final class KeyboardCanvasView: UIView {
             ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 0.6))
         }
 
-        // Preedit syllable bar ONLY on 26-key FullPinyin (9-key T9 exposes pinyin in left column)
-        if panel == MigalaPanels.fullPinyin && uiState.composition.active && uiState.voiceStatus.isEmpty {
+        // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty {
             drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
@@ -434,46 +440,38 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func drawPreeditBar(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
-        let right = rightEdge - 10
+        let right = rightEdge - 8
         var labelRight = right
-        if !pendingInitialLabel.isEmpty {
-            let font = UIFont.systemFont(ofSize: 11 * theme.fontScale, weight: .bold)
-            let measured = (pendingInitialLabel as NSString).size(withAttributes: [.font: font]).width
-            let pendingW = min(measured + 10, (rightEdge - leftEdge) * 0.45)
-            let pendingRect = CGRect(x: right - pendingW, y: 2, width: pendingW, height: layoutEngine.preeditHeight - 4)
-            UIBezierPath(roundedRect: pendingRect, cornerRadius: 6).fill(with: p.accentPill)
-            drawLabel(pendingInitialLabel, in: pendingRect, size: 11, color: p.accent, bold: true, shrink: true)
-            labelRight = pendingRect.minX - 6
-        } else if uiState.aiPromotedText != nil {
+        if uiState.aiPromotedText != nil {
             let tag = "✦ AI"
-            let font = UIFont.systemFont(ofSize: 10 * theme.fontScale, weight: .bold)
-            let tagW = (tag as NSString).size(withAttributes: [.font: font]).width + 8
-            let tagRect = CGRect(x: right - tagW, y: 2, width: tagW, height: layoutEngine.preeditHeight - 4)
-            UIBezierPath(roundedRect: tagRect, cornerRadius: 6).fill(with: p.aiPill)
-            drawLabel(tag, in: tagRect, size: 10, color: p.aiAccent, bold: true)
-            labelRight = tagRect.minX - 6
+            let font = UIFont.systemFont(ofSize: 9 * theme.fontScale, weight: .bold)
+            let tagW = (tag as NSString).size(withAttributes: [.font: font]).width + 6
+            let tagRect = CGRect(x: right - tagW, y: 1.5, width: tagW, height: layoutEngine.preeditHeight - 3)
+            UIBezierPath(roundedRect: tagRect, cornerRadius: 4.5).fill(with: p.aiPill)
+            drawLabel(tag, in: tagRect, size: 9, color: p.aiAccent, bold: true)
+            labelRight = tagRect.minX - 5
         }
 
         ctx.setFillColor(p.candidateDivider.cgColor)
         ctx.fill(CGRect(x: leftEdge + 8, y: layoutEngine.preeditHeight - 0.6, width: max(0, rightEdge - leftEdge - 16), height: 0.6))
 
         var x = leftEdge + 8
-        let gap: CGFloat = 4
+        let gap: CGFloat = 3
         let multi = preeditSegments.count > 1
-        let pillFont = UIFont.systemFont(ofSize: 12 * theme.fontScale, weight: .bold)
+        let pillFont = UIFont.systemFont(ofSize: 10.2 * theme.fontScale, weight: .bold)
 
         for (idx, seg) in preeditSegments.enumerated() {
             if x >= labelRight { break }
-            let pillW = idx < preeditSlotWidths.count ? preeditSlotWidths[idx] : 34
+            let pillW = idx < preeditSlotWidths.count ? preeditSlotWidths[idx] : 28
             let pillRight = min(x + pillW, labelRight)
-            if pillRight - x < 16 { break }
-            let pillRect = CGRect(x: x, y: 2.2, width: pillRight - x, height: layoutEngine.preeditHeight - 4.6)
+            if pillRight - x < 14 { break }
+            let pillRect = CGRect(x: x, y: 1.5, width: pillRight - x, height: layoutEngine.preeditHeight - 3)
             let fill: UIColor = seg.focused ? p.accentPill : (seg.locked ? p.selected : p.controlSurface)
-            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 6)
+            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 4.5)
             path.fill(with: fill)
             if seg.focused {
                 p.accent.setStroke()
-                path.lineWidth = 1.1
+                path.lineWidth = 0.9
                 path.stroke()
             }
             let text: String
@@ -486,10 +484,18 @@ public final class KeyboardCanvasView: UIView {
             }
             let txtColor = (seg.locked || seg.focused) ? p.accent : p.foreground
             let size = (text as NSString).size(withAttributes: [.font: pillFont])
-            let tx = max(pillRect.minX + 3, pillRect.midX - size.width / 2)
+            let tx = max(pillRect.minX + 2.5, pillRect.midX - size.width / 2)
             let ty = pillRect.midY - size.height / 2
             (text as NSString).draw(at: CGPoint(x: tx, y: ty), withAttributes: [.font: pillFont, .foregroundColor: txtColor])
             x = pillRight + gap
+        }
+
+        if !pendingInitialLabel.isEmpty && x + 16 < labelRight {
+            let measured = (pendingInitialLabel as NSString).size(withAttributes: [.font: pillFont]).width
+            let pendingW = min(measured + 9, labelRight - x)
+            let pendingRect = CGRect(x: x, y: 1.5, width: pendingW, height: layoutEngine.preeditHeight - 3)
+            UIBezierPath(roundedRect: pendingRect, cornerRadius: 4.5).fill(with: p.accentPill)
+            drawLabel(pendingInitialLabel, in: pendingRect, size: 10, color: p.accent, bold: true, shrink: true)
         }
     }
 
@@ -658,12 +664,12 @@ public final class KeyboardCanvasView: UIView {
                 let iconBox = CGRect(x: keyRect.midX - 15, y: keyRect.midY - 15, width: 30, height: 30)
                 UIBezierPath(roundedRect: iconBox, cornerRadius: 8).fill(with: down ? p.pressed : p.accentPill)
             } else if key.aiHighlight {
-                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 4
+                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 3
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
-                UIBezierPath(roundedRect: pillRect, cornerRadius: 8).fill(with: down ? p.pressed : p.aiPill)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 7).fill(with: down ? p.pressed : p.aiPill)
                 keyRect = pillRect
             } else if down || key.accent {
-                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 4
+                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 3
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
                 let fill: UIColor
                 if down {
@@ -673,7 +679,7 @@ public final class KeyboardCanvasView: UIView {
                 } else {
                     fill = p.selected
                 }
-                UIBezierPath(roundedRect: pillRect, cornerRadius: 8).fill(with: fill)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 7).fill(with: fill)
                 keyRect = pillRect
             }
 
@@ -765,6 +771,8 @@ public final class KeyboardCanvasView: UIView {
                     fontSize = key.mutedText ? 13.5 : 14.5
                 } else if key.plain && (isSelectCandidate || isSelectPrediction) && key.bounds.height >= 40 {
                     fontSize = 18
+                } else if key.plain && (isSelectCandidate || isSelectPrediction) {
+                    fontSize = 17.5
                 } else if key.plain {
                     fontSize = 16.5
                 } else if key.action == .enter {
@@ -1186,7 +1194,7 @@ public final class KeyboardCanvasView: UIView {
                 scheduleVoiceHold(for: press)
             } else if hit.gesture == .cursorAndSpaceVoice && !uiState.privateInput && !uiState.composition.active && uiState.voiceStatus.isEmpty {
                 scheduleSpacebarPushToTalk(for: press)
-            } else if case .select(_, let cand) = hit.action {
+            } else if case .select(_, let cand) = hit.action, MigalaPanels.isChinese(panel) {
                 scheduleCandidateLongPress(candidate: cand, for: press)
             } else if hit.gesture == .tap && hit.secondaryAction != nil {
                 scheduleSecondaryHold(for: press)

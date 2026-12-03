@@ -23,6 +23,9 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     name: Build Unsigned iOS IPA with ONNX (Xcode 16.4)
@@ -174,3 +177,15 @@ jobs:
           name: MigalaFFI-xcframework
           path: platforms/ios/build/ipa-out/MigalaFFI.xcframework.zip
           if-no-files-found: error
+
+      - name: Attach unsigned iOS IPA to GitHub Release v1.2.4 if present
+        if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.bundle_id == '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IPA_FILE="platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.4-onnx-unsigned.ipa"
+          if gh release view "v1.2.4" >/dev/null 2>&1; then
+            echo "Attaching $IPA_FILE to GitHub Release v1.2.4..."
+            gh release upload "v1.2.4" "$IPA_FILE" --clobber
+          fi

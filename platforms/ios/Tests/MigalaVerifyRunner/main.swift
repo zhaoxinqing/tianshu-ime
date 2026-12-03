@@ -249,9 +249,9 @@ func runAllChecks() throws {
         candidateWidth: { CGFloat($0.count * 18 + 24) }
     )
     verify(keys.first(where: { $0.control == "return_key" })?.label == "确定", "Return key switches to 确定 during composition")
-    verify(!keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }), "9-key T9 omits top preedit capsules")
+    verify(keys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height == 16, "9-key T9 renders compact 16pt clickable preedit capsules")
     let topT9Cand = keys.first(where: { if case .select = $0.action { return true }; return false })
-    verify(topT9Cand?.bounds.minY == 0 && topT9Cand?.bounds.height == 50, "9-key T9 candidate occupies full 50pt header height")
+    verify(topT9Cand?.bounds.minY == 16 && topT9Cand?.bounds.height == 34, "9-key T9 candidate occupies 34pt below 16pt preedit strip")
 
     let fullPinyinKeys = layout.build(
         panel: MigalaPanels.fullPinyin,
@@ -261,7 +261,34 @@ func runAllChecks() throws {
         preeditSlotWidths: [44, 44],
         candidateWidth: { CGFloat($0.count * 18 + 24) }
     )
-    verify(fullPinyinKeys.contains(where: { $0.control == "preedit_slot_0" }), "26-key FullPinyin retains clickable preedit capsules")
+    verify(fullPinyinKeys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height == 16, "26-key FullPinyin renders compact 16pt preedit capsules")
+
+    // Verify strict bottom-row horizontal alignment across T9 Chinese, 26-key Chinese, English, Number & Symbols
+    let idleUi = KeyboardUiState()
+    let bT9 = layout.build(panel: MigalaPanels.chinese, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
+    let bQwerty = layout.build(panel: MigalaPanels.fullPinyin, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
+    let bEn = layout.build(panel: MigalaPanels.english, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
+    let bNum = layout.build(panel: MigalaPanels.number, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
+    let bSym = layout.build(panel: MigalaPanels.symbols, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
+
+    for fnLabel in ["123", "符", "中 / 英"] {
+        guard let k1 = bT9.first(where: { $0.label == fnLabel })?.bounds,
+              let k2 = bQwerty.first(where: { $0.label == fnLabel })?.bounds,
+              let k3 = bEn.first(where: { $0.label == fnLabel })?.bounds else {
+            verify(false, "Missing unified bottom key \(fnLabel)")
+            return
+        }
+        verify(abs(k1.minX - k2.minX) < 0.01 && abs(k2.minX - k3.minX) < 0.01, "\(fnLabel) minX aligned across CN T9, CN 26-key & EN")
+        verify(abs(k1.maxX - k2.maxX) < 0.01 && abs(k2.maxX - k3.maxX) < 0.01, "\(fnLabel) maxX aligned across CN T9, CN 26-key & EN")
+    }
+    if let numKey = bT9.first(where: { $0.label == "123" })?.bounds,
+       let numBack = bNum.first(where: { $0.label == "返回" })?.bounds {
+        verify(abs(numKey.minX - numBack.minX) < 0.01 && abs(numKey.maxX - numBack.maxX) < 0.01, "Number 返回 aligns with 123 key")
+    }
+    if let symKey = bT9.first(where: { $0.label == "符" })?.bounds,
+       let symBack = bSym.first(where: { $0.label == "返回" })?.bounds {
+        verify(abs(symKey.minX - symBack.minX) < 0.01 && abs(symKey.maxX - symBack.maxX) < 0.01, "Symbols 返回 aligns with 符 key")
+    }
 
     coord.accept(.text(" ")) // Spacebar commits top candidate
     Thread.sleep(forTimeInterval: 0.08)
@@ -279,6 +306,37 @@ func runAllChecks() throws {
     let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
     verify(firstPred?.bounds.minX == 4 && firstPred?.bounds.height == 50, "Predictions start cleanly at left edge (4pt) with full 50pt height")
 
+    // Verify offline English word prediction, contractions (`dont -> don't`), typo rescue (`Teh -> The`), Space non-corruption & learning
+    editor.before = ""
+    coord.accept(.switchPanel(MigalaPanels.english))
+    verify(latestPanel == MigalaPanels.english, "Switched to English panel")
+    for ch in ["d", "o", "n", "t"] { coord.accept(.text(ch)) }
+    Thread.sleep(forTimeInterval: 0.08)
+    verify(editor.before == "dont" && latestState.composition.candidates.first?.text == "dont", "Literal English prefix sits at slot 0")
+    if let dontIdx = latestState.composition.candidates.firstIndex(where: { $0.text == "don't" }) {
+        let enCandKeys = layout.build(panel: MigalaPanels.english, width: 390, height: 266, state: latestState, candidateWidth: { CGFloat($0.count * 10 + 24) })
+        let firstEnCand = enCandKeys.first(where: { if case .select = $0.action { return true }; return false })
+        verify(firstEnCand?.bounds.height == 50, "English candidate strip occupies full 50pt header height")
+        coord.accept(.select(index: dontIdx, candidate: latestState.composition.candidates[dontIdx]))
+        verify(editor.before == "don't" && !latestState.composition.active, "Selecting don't replaces prefix cleanly")
+    } else {
+        verify(false, "Expected contraction don't for dont")
+    }
+    coord.accept(.text(" "))
+    for ch in ["T", "e", "h"] { coord.accept(.text(ch)) }
+    Thread.sleep(forTimeInterval: 0.08)
+    if let theIdx = latestState.composition.candidates.firstIndex(where: { $0.text == "The" }) {
+        coord.accept(.select(index: theIdx, candidate: latestState.composition.candidates[theIdx]))
+        verify(editor.before == "don't The", "Case-preserved typo rescue Teh -> The")
+    } else {
+        verify(false, "Expected case-preserved typo rescue The for Teh")
+    }
+    coord.accept(.text(" "))
+    for ch in ["d", "e", "v"] { coord.accept(.text(ch)) }
+    Thread.sleep(forTimeInterval: 0.08)
+    coord.accept(.text(" ")) // Spacebar on English must NOT overwrite literal `dev`
+    verify(editor.before == "don't The dev " && !latestState.composition.active, "English Spacebar preserves literal word without forced auto-correction")
+
     var voiceState = latestState
     voiceState.voiceStatus = "正在录音…"
     voiceState.voiceRecording = true
@@ -286,10 +344,13 @@ func runAllChecks() throws {
     verify(!voiceKeys.contains(where: { $0.control == "tool_settings" || $0.control == "mode_icon" }), "v1.2.2 voice mode hides top toolbar")
     verify(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height == 66, "v1.2.2 voice primary button enlarged to 66pt")
 
-    // Password field blocks Chinese, clipboard, and voice
+    // Password field blocks Chinese, clipboard, voice, and English word suggestions
     let pwEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))
     coord.start(editor: pwEditor, clipboardSnippet: "secret")
     verify(!latestState.allowChinese && latestState.clipboardSuggestion == nil && !coord.permitsVoice, "Secure field enforces strict privacy")
+    for ch in ["p", "a", "s", "s"] { coord.accept(.text(ch)) }
+    Thread.sleep(forTimeInterval: 0.05)
+    verify(!latestState.composition.active && latestState.composition.candidates.isEmpty, "Password field suppresses English word suggestions")
 
     print("[4/5] Verifying Jump-Free Speech Recognition (Standby Privacy Gate + Short-Tap VAD + Spacebar PTT)...")
     let tmp4 = FileManager.default.temporaryDirectory.appendingPathComponent("migala-v4-\(UUID().uuidString)")
