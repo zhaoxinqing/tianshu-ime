@@ -84,7 +84,7 @@ import AppIntents
 
 /// Required Swift Package bridge so Xcode 16 `appintentsmetadataprocessor` exports all Tianshu IME App Intents
 /// into `MigalaHostApp.app/Metadata.appintents` and extension bundles!
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 public struct MigalaVoiceIntentsPackage: AppIntentsPackage {
     public init() {}
 }
