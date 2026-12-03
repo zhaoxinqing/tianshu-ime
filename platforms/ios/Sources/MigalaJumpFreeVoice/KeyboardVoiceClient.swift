@@ -15,6 +15,24 @@ public final class KeyboardVoiceClient {
         public let isError: Bool
         public let needsBootstrap: Bool
 
+        public init(
+            status: String,
+            subtitle: String,
+            engineBadge: String,
+            level: Int,
+            recording: Bool,
+            isError: Bool,
+            needsBootstrap: Bool
+        ) {
+            self.status = status
+            self.subtitle = subtitle
+            self.engineBadge = engineBadge
+            self.level = level
+            self.recording = recording
+            self.isError = isError
+            self.needsBootstrap = needsBootstrap
+        }
+
         public static let hidden = UiSnapshot(
             status: "",
             subtitle: "",

@@ -854,7 +854,7 @@ public struct MigalaHostRootView: View {
             Spacer()
             Text(detail)
                 .font(.caption2)
-                .foregroundStyle(ok ? .secondary : .orange)
+                .foregroundStyle(ok ? Color.secondary : Color.orange)
         }
     }
 
