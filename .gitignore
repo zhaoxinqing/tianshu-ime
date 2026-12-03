@@ -28,7 +28,8 @@ xcuserdata/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
 build/
-/platforms/ios/.build/
+.build/
+**/.build/
 /platforms/ios/.swiftpm/
 /platforms/ios/MigalaFFI.xcframework/
 /platforms/ios/third-party/

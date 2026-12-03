@@ -1132,3 +1132,128 @@ fn english_lexicon_completions_case_contractions_fuzzy_and_user_boost() {
     );
     assert!(samples[23] < Duration::from_millis(5));
 }
+
+#[test]
+fn candidate_selection_ranking_single_chars_shuangpin_lock_and_deep_grid_pool() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+
+    // 1. QwertyQuanpin: exact single syllable `shan` must beat `-ng` prefix `shang` (`上`),
+    //    and `zhang` must surface top single characters (`张`, `章`, `长`, `涨`) ahead of jianpin `战国`!
+    e.set_mode(InputMode::QwertyQuanpin);
+    input(&mut e, "shan");
+    let shan_top: Vec<String> = e
+        .snapshot()
+        .candidates
+        .iter()
+        .take(6)
+        .map(|c| c.text.clone())
+        .collect();
+    assert_eq!(
+        shan_top[0], "山",
+        "exact syllable shan must put 山 at #1 instead of prefix shang 上: {shan_top:?}"
+    );
+    assert!(
+        !shan_top[..3].contains(&"上".to_owned()),
+        "shang prefix 上 must not crowd top 3 of exact shan: {shan_top:?}"
+    );
+
+    e.clear();
+    input(&mut e, "zhang");
+    let zhang_top: Vec<String> = e
+        .snapshot()
+        .candidates
+        .iter()
+        .take(8)
+        .map(|c| c.text.clone())
+        .collect();
+    for ch in ["张", "章", "长"] {
+        assert!(
+            zhang_top.contains(&ch.to_owned()),
+            "zhang top 8 must include single character {ch}, got {zhang_top:?}"
+        );
+    }
+
+    // 2. Deep homophone character pool (> 150 candidates for `shi` / `yi` so expanded grid has full coverage)
+    e.clear();
+    input(&mut e, "shi");
+    assert!(
+        e.snapshot().candidates.len() >= 150,
+        "shi should expose >= 150 candidates in expanded grid, got {}",
+        e.snapshot().candidates.len()
+    );
+
+    // 3. Multi-syllable QwertyQuanpin surfaces partial prefix / 1st-char selection in top 10
+    e.clear();
+    input(&mut e, "woxiangchifan");
+    let wxcf = e.snapshot().candidates;
+    assert_eq!(wxcf[0].text, "我想吃饭");
+    assert!(
+        wxcf.iter()
+            .take(10)
+            .any(|c| c.kind == CandidateKind::Prefix || c.kind == CandidateKind::Character),
+        "long Qwerty sentence must surface prefix/1st-char options within top 10: {:?}",
+        wxcf.iter().take(10).map(|c| &c.text).collect::<Vec<_>>()
+    );
+
+    // 4. T9Quanpin: `744` (`shi`) & `94664` (`zhong`) surface single characters right in top 6
+    e.set_mode(InputMode::T9Quanpin);
+    e.clear();
+    input(&mut e, "744");
+    let t9_shi: Vec<String> = e
+        .snapshot()
+        .candidates
+        .iter()
+        .take(6)
+        .map(|c| c.text.clone())
+        .collect();
+    for ch in ["是", "时", "事"] {
+        assert!(
+            t9_shi.contains(&ch.to_owned()),
+            "T9 744 must surface {ch} in top 6, got {t9_shi:?}"
+        );
+    }
+
+    e.clear();
+    input(&mut e, "94664");
+    let t9_zhong: Vec<String> = e
+        .snapshot()
+        .candidates
+        .iter()
+        .take(6)
+        .map(|c| c.text.clone())
+        .collect();
+    for ch in ["中", "种", "重"] {
+        assert!(
+            t9_zhong.contains(&ch.to_owned()),
+            "T9 94664 must surface {ch} in top 6, got {t9_zhong:?}"
+        );
+    }
+
+    // 5. T9Shuangpin: locking both syllables of a 2-char word (`8484` -> `zhi` + `shi`) keeps REAL
+    //    dictionary words (`知识`, `只是`, `指示`, `直视`) in top 6 without fake char-splice pollution (`知是`)!
+    e.set_mode(InputMode::T9Shuangpin);
+    e.clear();
+    input(&mut e, "8484");
+    e.lock_syllable(0, "zhi").unwrap();
+    e.lock_syllable(1, "shi").unwrap();
+    let zhishi_top: Vec<String> = e
+        .snapshot()
+        .candidates
+        .iter()
+        .take(6)
+        .map(|c| c.text.clone())
+        .collect();
+    for real_word in ["知识", "只是", "指示"] {
+        assert!(
+            zhishi_top.contains(&real_word.to_owned()),
+            "locking zhi+shi on 8484 must keep real word {real_word} in top 6, got {zhishi_top:?}"
+        );
+    }
+    assert!(
+        !zhishi_top.contains(&"知是".to_owned()),
+        "synthetic splice 知是 must never pollute real 2-char words in top 6: {zhishi_top:?}"
+    );
+}

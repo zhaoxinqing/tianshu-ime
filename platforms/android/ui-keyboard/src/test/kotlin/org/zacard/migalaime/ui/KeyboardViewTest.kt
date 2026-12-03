@@ -334,28 +334,43 @@ class KeyboardViewTest {
 
     @Test fun candidatesRetainIndexAndPinyinChoiceAndExpandToGrid() {
         val view = keyboard()
+        val density = view.resources.displayMetrics.density
         val candidates = (0 until 50).map {
             Candidate("候选$it", "zhou mo", if (it == 0) CandidateKind.WholeSentence else CandidateKind.Prefix, 1)
         }
         val pinyin = PinyinChoice(0, "zhou")
         view.render(KeyboardUiState(Composition("8166", listOf(8, 1, 6, 6), candidates = candidates, pinyinChoices = listOf(pinyin))))
-        // Both 9-key T9 and 26-key Chinese display a compact 16dp top preedit strip (`preedit_slot_0`, `preedit_slot_1`),
-        // leaving a generous 34dp height for candidate characters!
+        // Top 14dp pinyin strip is visual-only; every candidate & `[∨]` gets the full 0..50dp vertical touch hit-box
+        // with zero `preedit_slot_*` touch landmines!
         val topStripCand = view.keys.first { it.gesture == Gesture.StripScroll }
-        assertEquals(16f * view.resources.displayMetrics.density, topStripCand.bounds.top, 0.5f)
-        assertEquals(34f * view.resources.displayMetrics.density, topStripCand.bounds.height(), 0.5f)
-        assertTrue(view.keys.any { it.control == "preedit_slot_0" })
-        assertTrue(view.keys.any { it.control == "preedit_slot_1" })
+        assertEquals(0f, topStripCand.bounds.top, 0.5f)
+        assertEquals(50f * density, topStripCand.bounds.height(), 0.5f)
+        assertFalse(view.keys.any { it.control.startsWith("preedit_slot_") })
+
+        // Tapping in the upper 0..14dp preedit zone above Candidate #1 selects Candidate #1 cleanly,
+        // even with vertical thumb roll (`dy = 12dp`)!
+        val secondCand = view.keys.filter { it.gesture == Gesture.StripScroll }[1]
+        val upperTap = Finger(0, secondCand.bounds.centerX(), 5f * density)
+        view.touch(MotionEvent.ACTION_DOWN, upperTap)
+        view.touch(MotionEvent.ACTION_MOVE, upperTap.copy(y = upperTap.y + 12f * density))
+        view.touch(MotionEvent.ACTION_UP, upperTap.copy(y = upperTap.y + 12f * density))
+        assertEquals(listOf(KeyboardAction.Select(1, candidates[1])), actions)
+        actions.clear()
+
         view.tap("zhou")
         view.tap("∨")
         assertTrue(view.keys.any { it.label == "候选8" && it.gesture == Gesture.GridScroll })
         val gridCandidate = view.keys.single { it.label == "候选8" && it.gesture == Gesture.GridScroll }
         // Expanded candidate grid keeps left pinyin column (`SideScroll`) visible so user can still pick pinyin!
         assertTrue(view.keys.any { it.gesture == Gesture.SideScroll && it.label == "zhou" })
-        view.tap(gridCandidate.bounds)
+        // Horizontal thumb roll (`dx = 12dp`) on vertical GridScroll still selects the candidate cleanly
+        val gridStart = gridCandidate.bounds.finger(0)
+        view.touch(MotionEvent.ACTION_DOWN, gridStart)
+        view.touch(MotionEvent.ACTION_MOVE, gridStart.copy(x = gridStart.x + 12f * density))
+        view.touch(MotionEvent.ACTION_UP, gridStart.copy(x = gridStart.x + 12f * density))
         assertEquals(listOf(KeyboardAction.Lock(pinyin), KeyboardAction.Select(8, candidates[8])), actions)
 
-        // 26-key FullPinyin retains compact top preedit capsules since it has no left pinyin column
+        // 26-key FullPinyin also exposes full 50dp candidate hit-boxes and paints visual preedit cleanly
         val qwerty = keyboard(Panels.FullPinyin)
         qwerty.render(
             KeyboardUiState(
@@ -363,8 +378,11 @@ class KeyboardViewTest {
                 settings = KeyboardSettings(haptics = false, chineseMode = org.zacard.migalaime.spi.ChineseInputMode.QwertyQuanpin),
             ),
         )
-        assertTrue(qwerty.keys.any { it.control == "preedit_slot_0" })
-        assertTrue(qwerty.keys.any { it.control == "preedit_slot_1" })
+        render(qwerty)
+        val qwertyFirst = qwerty.keys.first { it.gesture == Gesture.StripScroll }
+        assertEquals(0f, qwertyFirst.bounds.top, 0.5f)
+        assertEquals(50f * density, qwertyFirst.bounds.height(), 0.5f)
+        assertFalse(qwerty.keys.any { it.control.startsWith("preedit_slot_") })
     }
 
     @Test fun englishShiftIsOneShotAndDoubleTapLocksCaps() {

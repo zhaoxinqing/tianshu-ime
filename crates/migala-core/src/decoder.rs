@@ -16,10 +16,11 @@ use crate::{
 };
 
 const BEAM: usize = 24;
-const CANDIDATE_LIMIT: usize = 128;
+const CANDIDATE_LIMIT: usize = 320;
 const MAX_WHOLE_SENTENCES: usize = 8;
 const MAX_WORD_DEPTH: usize = 8;
 const MAX_EDGES_PER_SPAN: usize = 64;
+const MAX_SINGLE_CHAR_EDGES: usize = 256;
 
 // Calibrated so high-frequency 2-char sequences beat obscure 120k tail words (freq <= 10),
 // while genuine multi-char words and bigram collocations remain strongly favored.
@@ -29,6 +30,7 @@ const UNSEEN_BIGRAM: f32 = -2.6;
 const RARE_WORD_THRESHOLD: f32 = -14.6;
 const RARE_WORD_SLOPE: f32 = 0.75;
 const PREFIX_EDGE_PENALTY: f32 = 2.2;
+const COMPETING_SINGLE_PREFIX_PENALTY: f32 = 6.5;
 const TYPO_EDGE_PENALTY: f32 = 2.35;
 
 pub(crate) type UserCache = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
@@ -345,13 +347,19 @@ fn promote_shuangpin_per_char_selection(
     let total_units = session.digits.len();
     let completed = total_units / 2;
 
-    // Part A: If user actively focused or locked a non-zero completed slot `k > 0`, generate
-    // in-place single-char substitutions for slot `k` on top of the best full-span sentence!
-    if let Some(target_k) = session
+    // Part A: If user actively focused or locked a non-zero completed slot `k > 0` on a 3+ syllable
+    // phrase (or an OOV 2-char name with < 3 real dictionary words), generate in-place single-char
+    // substitutions AFTER real dictionary words so real 2-char words (`知识/只是/指示/直视`) are never
+    // displaced by synthetic character splices (`知是/知时`)!
+    let real_dict_words = results
+        .iter()
+        .filter(|c| c.segment.consumed_units == total_units && c.kind == CandidateKind::Word)
+        .count();
+    let edited_later_slot = session
         .last_edited_slot
         .or(session.focus_slot)
-        .filter(|&k| k > 0 && k < completed)
-    {
+        .filter(|&k| k > 0 && k < completed);
+    if let Some(target_k) = edited_later_slot.filter(|_| size >= 3 || real_dict_words < 3) {
         if let Some(base) = results
             .iter()
             .find(|c| {
@@ -405,34 +413,39 @@ fn promote_shuangpin_per_char_selection(
                         consumed_units: total_units,
                     },
                 });
-                if variants.len() >= 5 {
+                if variants.len() >= 4 {
                     break;
                 }
             }
+            let insert_base = real_dict_words.clamp(1, 3);
             let mut inserted = 0usize;
             for var in variants {
                 if results.iter().any(|c| c.text == var.text) {
                     continue;
                 }
-                let pos = (1 + inserted).min(results.len());
+                let pos = (insert_base + inserted).min(results.len());
                 results.insert(pos, var);
                 inserted += 1;
             }
         }
     }
 
-    // Part B: Surface prefix words & 1st-syllable single characters right behind the top 2~3
-    // whole-sentence candidates so the user is NEVER trapped in 8+ full-sentence combinations!
+    // Part B: Surface prefix words & 1st-syllable single characters right behind the top full-span
+    // candidates so progressive selection is always reachable without burying real 2-char words!
     let slot0_explicit =
-        session.last_edited_slot == Some(0) || session.locks.iter().any(|&(idx, _)| idx == 0);
+        session.last_edited_slot == Some(0) || (session.locks.len() == 1 && session.locks[0].0 == 0);
     if size < 2 {
         return;
     }
 
-    let keep_full = if size == 2 && !slot0_explicit {
+    let keep_full = if edited_later_slot.is_some() {
+        if size == 2 { 8usize } else { 4usize }
+    } else if size == 2 && !slot0_explicit {
         3usize
-    } else {
+    } else if slot0_explicit {
         2usize
+    } else {
+        3usize
     };
     let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
     let mut deferred_full: Vec<Candidate> = Vec::new();
@@ -460,20 +473,20 @@ fn promote_shuangpin_per_char_selection(
 
     results.extend(head);
     if slot0_explicit {
-        // User explicitly locked/focused syllable 0 -> put top 5 single chars right at #3!
-        let take_singles = singles.len().min(5);
+        // User explicitly locked/focused ONLY syllable 0 -> put top 4 single chars + top 2 prefixes next!
+        let take_singles = singles.len().min(4);
         results.extend(singles.drain(..take_singles));
-        let take_prefixes = prefixes.len().min(3);
+        let take_prefixes = prefixes.len().min(2);
         results.extend(prefixes.drain(..take_prefixes));
     } else if size == 2 {
-        // 2-char Shuangpin -> keep top 3 2-char words at #1..#3, then surface top 3 single chars at #4..#6!
+        // 2-char Shuangpin -> keep top 3 (or 8 if both syllables locked) 2-char words, then top 3 single chars!
         let take_singles = singles.len().min(3);
         results.extend(singles.drain(..take_singles));
     } else {
-        // Multi-char input (3+ syllables) -> put top 2 prefix phrases + top 4 single chars right at #3..#8!
+        // Multi-char input (3+ syllables) -> put top 2 prefix phrases + top 3 single chars right at #4..#8!
         let take_prefixes = prefixes.len().min(2);
         results.extend(prefixes.drain(..take_prefixes));
-        let take_singles = singles.len().min(4);
+        let take_singles = singles.len().min(3);
         results.extend(singles.drain(..take_singles));
     }
     // Keep remaining full-span candidates, prefixes, and characters accessible in expanded grid
@@ -607,7 +620,7 @@ fn decode_dag(
             }
         }
         if !edges.is_empty() {
-            dedup_and_trim_edges(&mut edges);
+            dedup_and_trim_edges(&mut edges, start == 0);
         }
         lattice.push(edges);
     }
@@ -618,8 +631,62 @@ fn decode_dag(
         .map_or_else(Vec::new, |pos| {
             rank_dag_pinyin(dag, &lattice, &beams, pos, n)
         });
-    let results = collect_candidates(&lattice, &beams, n, user_cache, |node_end| node_end);
+    let mut results = collect_candidates(&lattice, &beams, n, user_cache, |node_end| node_end);
+    promote_dag_per_char_selection(&mut results, n);
     Ok((results, pinyin_candidates))
+}
+
+/// Ensures multi-syllable `T9Quanpin` and `QwertyQuanpin` compositions always surface prefix phrases
+/// and 1st-syllable single characters right after the top 4 full-span candidates so progressive
+/// character-by-character selection (`分段选词`) never requires scrolling past 50+ full sentences.
+fn promote_dag_per_char_selection(results: &mut Vec<Candidate>, total_units: usize) {
+    if total_units < 2 || results.len() <= 6 {
+        return;
+    }
+    let has_exact_full_single = results.iter().take(4).any(|c| {
+        c.segment.consumed_units == total_units
+            && c.consumed_syllables == 1
+            && c.kind == CandidateKind::Character
+            && !c.corrected
+    });
+    if has_exact_full_single {
+        return;
+    }
+
+    let keep_full = 4usize;
+    let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
+    let mut deferred_full: Vec<Candidate> = Vec::new();
+    let mut prefixes: Vec<Candidate> = Vec::new();
+    let mut singles: Vec<Candidate> = Vec::new();
+    let mut others: Vec<Candidate> = Vec::new();
+
+    for cand in results.drain(..) {
+        if cand.pinned && head.len() < 5 {
+            head.push(cand);
+        } else if cand.segment.consumed_units == total_units {
+            if head.len() < keep_full {
+                head.push(cand);
+            } else {
+                deferred_full.push(cand);
+            }
+        } else if cand.kind == CandidateKind::Prefix {
+            prefixes.push(cand);
+        } else if cand.kind == CandidateKind::Character {
+            singles.push(cand);
+        } else {
+            others.push(cand);
+        }
+    }
+
+    results.extend(head);
+    let take_prefixes = prefixes.len().min(2);
+    results.extend(prefixes.drain(..take_prefixes));
+    let take_singles = singles.len().min(4);
+    results.extend(singles.drain(..take_singles));
+    results.extend(deferred_full);
+    results.extend(prefixes);
+    results.extend(singles);
+    results.extend(others);
 }
 
 fn inject_t9_english(digits: &[u8], results: &mut Vec<Candidate>) {
@@ -752,17 +819,32 @@ fn inject_qwerty_super_jianpin(
         return;
     }
 
-    // Keep genuine exact full-pinyin head (e.g. `da` -> `#1 大`, then `#2 答案`; `aq` -> `#1 安全`)
+    // Keep genuine exact full-pinyin head:
+    // - 2-letter syllable (e.g. `da` -> `#1 大, #2 打`, then `#3 答案`)
+    // - 3+ letter exact single syllable (e.g. `shi`, `shan`, `zhang` -> preserve top 6 single chars!)
+    let exact_single_front = results
+        .iter()
+        .take_while(|c| {
+            c.segment.consumed_units == total
+                && !c.corrected
+                && c.consumed_syllables == 1
+                && c.kind == CandidateKind::Character
+        })
+        .count();
     let exact_front = results
         .iter()
         .take_while(|c| {
             c.segment.consumed_units == total && !c.corrected && c.consumed_syllables < total
         })
         .count();
-    let insert_base = if exact_front > 0 && results[0].consumed_syllables == 1 {
-        1
+    let (insert_base, max_inject) = if exact_single_front > 0 {
+        if total <= 2 {
+            (exact_single_front.min(2), 2usize)
+        } else {
+            (exact_single_front.min(6), 3usize)
+        }
     } else {
-        exact_front.min(2)
+        (exact_front.min(2), 4usize)
     };
 
     let mut inserted = 0usize;
@@ -773,7 +855,7 @@ fn inject_qwerty_super_jianpin(
         }) {
             if existing_idx <= target_pos {
                 inserted += 1;
-                if inserted >= 4 {
+                if inserted >= max_inject {
                     break;
                 }
                 continue;
@@ -783,7 +865,7 @@ fn inject_qwerty_super_jianpin(
         let pos = target_pos.min(results.len());
         results.insert(pos, cand);
         inserted += 1;
-        if inserted >= 4 {
+        if inserted >= max_inject {
             break;
         }
     }
@@ -875,27 +957,46 @@ fn inject_t9_super_jianpin(
         return;
     }
 
-    // Preserve genuine single-entry full-pinyin matches (e.g. `4664` -> 工/公, `9473` -> 紫色),
-    // while letting 4-char idioms / phrases take top slots ahead of accidental partial-jianpin splits!
-    let exact_lexical_front = results
+    // Preserve genuine single-syllable & lexical full-pinyin matches:
+    // - 3+ digit exact single syllable (e.g. `744` shi, `94664` zhong, `4664` gong) keeps top 6 single chars first!
+    // - Pure multi-syllable T9 acronym (e.g. `9573` 一路顺风, `2497` 不好意思, `7777` 实事求是) lands at #1..#2!
+    let exact_single_front = results
         .iter()
         .take_while(|c| {
             c.segment.consumed_units == total
-                && c.consumed_syllables.saturating_mul(2) <= total
-                && matches!(c.kind, CandidateKind::Character | CandidateKind::Word)
+                && !c.corrected
+                && c.consumed_syllables == 1
+                && c.kind == CandidateKind::Character
         })
-        .count()
-        .min(2);
+        .count();
+    let (insert_base, max_inject) = if exact_single_front > 0 {
+        if total <= 2 {
+            (exact_single_front.min(3), 3usize)
+        } else {
+            (exact_single_front.min(6), 3usize)
+        }
+    } else {
+        let exact_lexical_front = results
+            .iter()
+            .take_while(|c| {
+                c.segment.consumed_units == total
+                    && c.consumed_syllables.saturating_mul(2) <= total
+                    && matches!(c.kind, CandidateKind::Character | CandidateKind::Word)
+            })
+            .count()
+            .min(2);
+        (exact_lexical_front, 5usize)
+    };
 
     let mut inserted = 0usize;
     for cand in extras {
-        let target_pos = exact_lexical_front + inserted;
+        let target_pos = insert_base + inserted;
         if let Some(existing_idx) = results.iter().position(|existing| {
             existing.text == cand.text && existing.segment.consumed_units == total
         }) {
             if existing_idx <= target_pos {
                 inserted += 1;
-                if inserted >= 5 {
+                if inserted >= max_inject {
                     break;
                 }
                 continue;
@@ -905,7 +1006,7 @@ fn inject_t9_super_jianpin(
         let pos = target_pos.min(results.len());
         results.insert(pos, cand);
         inserted += 1;
-        if inserted >= 5 {
+        if inserted >= max_inject {
             break;
         }
     }
@@ -1060,11 +1161,15 @@ fn static_dag_edges<'a>(
     if pos >= dag.len() || depth >= MAX_WORD_DEPTH {
         return;
     }
+    let has_exact_full_span =
+        pos == 0 && dag[0].iter().any(|e| e.end == dag.len() && e.exact && !e.corrected);
     for edge in &dag[pos] {
         let base_edge_pen = if edge.corrected {
             TYPO_EDGE_PENALTY
         } else if edge.exact {
             0.0
+        } else if pos == 0 && edge.end == dag.len() && has_exact_full_span {
+            COMPETING_SINGLE_PREFIX_PENALTY
         } else {
             PREFIX_EDGE_PENALTY
         };
@@ -1077,7 +1182,9 @@ fn static_dag_edges<'a>(
             let next_penalty = penalty + base_edge_pen + fuz_pen;
             let exact_end = dictionary.exact_end(next.clone(), depth + 1);
             let syl_len = depth + 1;
-            let entry_cap = if edge.exact && !edge.corrected && fuz_pen == 0.0 {
+            let entry_cap = if pos == 0 && depth == 0 && edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                MAX_SINGLE_CHAR_EDGES
+            } else if edge.exact && !edge.corrected && fuz_pen == 0.0 {
                 64
             } else {
                 16
@@ -1202,10 +1309,10 @@ fn sort_edges(edges: &mut [Edge<'_>]) {
     });
 }
 
-fn dedup_and_trim_edges(edges: &mut Vec<Edge<'_>>) {
+fn dedup_and_trim_edges(edges: &mut Vec<Edge<'_>>, is_start_node: bool) {
     sort_edges(edges);
     let mut seen = HashSet::new();
-    let mut per_span: HashMap<usize, usize> = HashMap::new();
+    let mut per_span: HashMap<(usize, bool), usize> = HashMap::new();
     edges.retain(|edge| {
         if !seen.insert((edge.word, edge.end)) {
             return false;
@@ -1213,8 +1320,14 @@ fn dedup_and_trim_edges(edges: &mut Vec<Edge<'_>>) {
         if edge.pinned {
             return true;
         }
-        let count = per_span.entry(edge.end).or_insert(0);
-        if *count < MAX_EDGES_PER_SPAN {
+        let is_single_start = is_start_node && edge.ids.len() == 1 && !edge.corrected;
+        let cap = if is_single_start {
+            MAX_SINGLE_CHAR_EDGES
+        } else {
+            MAX_EDGES_PER_SPAN
+        };
+        let count = per_span.entry((edge.end, is_single_start)).or_insert(0);
+        if *count < cap {
             *count += 1;
             true
         } else {
@@ -1335,6 +1448,25 @@ fn collect_candidates(
         emit(candidate(edge, kind, consumed_units_of(edge.end)));
     }
 
+    // 1b. If the entire input matches exact single-syllable characters (e.g. `zhang`, `shan`, `shi`,
+    // `94664` zhong, `744` shi), surface the top 8 full-span single characters BEFORE multi-syllable
+    // jianpin splits (`zhan+g` 战国, `sha+n` 杀你, `yin+ni` 印尼) so single-character selection is immediate!
+    let full_span_chars: Vec<&Edge<'_>> = first
+        .iter()
+        .filter(|edge| edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned)
+        .collect();
+    if !full_span_chars.is_empty() {
+        for edge in full_span_chars.iter().take(8) {
+            if !is_blocked(edge.word, edge.ids[0].spelling(), Some(edge.ids[0])) {
+                emit(candidate(
+                    edge,
+                    CandidateKind::Character,
+                    consumed_units_of(edge.end),
+                ));
+            }
+        }
+    }
+
     // 2. Migala3 Pinyin-Diverse Full-Span Pool (up to 8 candidates):
     // Gather top Viterbi full paths + direct full-span words, then ensure diverse pinyin
     // interpretations enter the front pool so heterophone T9 collisions (e.g. `8146`:
@@ -1372,6 +1504,11 @@ fn collect_candidates(
         }
     }
 
+    let max_whole = if !full_span_chars.is_empty() {
+        3usize
+    } else {
+        MAX_WHOLE_SENTENCES
+    };
     if !full_pool.is_empty() {
         let best_score = full_pool[0].score;
         let mut chosen = vec![false; full_pool.len()];
@@ -1385,7 +1522,7 @@ fn collect_candidates(
 
         // First pass: guarantee up to 4 distinct plausible pinyin interpretations (within 6.5 nats of #1)
         for (idx, item) in full_pool.iter().enumerate().skip(1) {
-            if count >= MAX_WHOLE_SENTENCES || seen_pinyins.len() >= 4 {
+            if count >= max_whole || seen_pinyins.len() >= 4 {
                 break;
             }
             if item.score >= best_score - 6.5 && seen_pinyins.insert(item.pinyin.clone()) {
@@ -1395,9 +1532,9 @@ fn collect_candidates(
                 }
             }
         }
-        // Second pass: fill remaining Top-8 slots in score/beam order
+        // Second pass: fill remaining slots in score/beam order
         for (idx, item) in full_pool.iter().enumerate().skip(1) {
-            if count >= MAX_WHOLE_SENTENCES {
+            if count >= max_whole {
                 break;
             }
             if !chosen[idx] {
@@ -1405,6 +1542,19 @@ fn collect_candidates(
                 if emit(item.clone()) {
                     count += 1;
                 }
+            }
+        }
+    }
+
+    // If single-syllable input, emit remaining exact full-span characters BEFORE 48 tail jianpin words!
+    if !full_span_chars.is_empty() {
+        for edge in full_span_chars.iter().skip(8).take(MAX_SINGLE_CHAR_EDGES) {
+            if !is_blocked(edge.word, edge.ids[0].spelling(), Some(edge.ids[0])) {
+                emit(candidate(
+                    edge,
+                    CandidateKind::Character,
+                    consumed_units_of(edge.end),
+                ));
             }
         }
     }
@@ -1450,12 +1600,14 @@ fn collect_candidates(
             .then_with(|| b.score.total_cmp(&a.score))
             .then_with(|| a.word.cmp(b.word))
     });
-    for edge in chars.into_iter().take(64) {
-        emit(candidate(
-            edge,
-            CandidateKind::Character,
-            consumed_units_of(edge.end),
-        ));
+    for edge in chars.into_iter().take(MAX_SINGLE_CHAR_EDGES) {
+        if !is_blocked(edge.word, edge.ids[0].spelling(), Some(edge.ids[0])) {
+            emit(candidate(
+                edge,
+                CandidateKind::Character,
+                consumed_units_of(edge.end),
+            ));
+        }
     }
 
     results

@@ -334,18 +334,13 @@ internal class KeyboardView(
             pendingInitialLabel = ""
         }
 
-        // Measure compact per-syllable capsule widths (`pillPadX * 2` + optional `▾` indicator) for clickable FocusSlot pills
-        text.textSize = 10.2f * dp * theme.fontScale
+        // Measure compact per-syllable visual capsule widths (`0..14dp` visual-only top pinyin bar)
+        text.textSize = 9.8f * dp * theme.fontScale
         text.typeface = Typeface.DEFAULT_BOLD
-        val pillPadX = 5f * dp
-        val multi = preeditSegments.size > 1
+        val pillPadX = 4.5f * dp
         preeditSlotWidths = preeditSegments.map { seg ->
-            val label = when {
-                seg.locked -> "✓${seg.text}"
-                seg.focused && multi -> "${seg.text}▾"
-                else -> seg.text
-            }
-            (text.measureText(label) + pillPadX * 2).coerceAtLeast(26 * dp)
+            val label = if (seg.locked) "✓${seg.text}" else seg.text
+            (text.measureText(label) + pillPadX * 2).coerceAtLeast(22 * dp)
         }
     }
 
@@ -366,7 +361,6 @@ internal class KeyboardView(
             sideOffset,
             stripOffset,
             gridOffset,
-            preeditSlotWidths,
         ) {
             text.measureText(it) + 24 * dp
         }
@@ -442,54 +436,50 @@ internal class KeyboardView(
         canvas.drawRect(leftEdge + 8 * dp, layout.preeditHeight - 0.5f * dp, rightEdge - 8 * dp, layout.preeditHeight, paint)
 
         var x = leftEdge + 8 * dp
-        val gap = 3.5f * dp
-        val multi = preeditSegments.size > 1
-        text.textSize = 10.2f * dp * theme.fontScale
+        val gap = 3.2f * dp
+        text.textSize = 9.8f * dp * theme.fontScale
         text.typeface = Typeface.DEFAULT_BOLD
         val y = layout.preeditHeight / 2f - (text.ascent() + text.descent()) / 2f
         preeditSegments.forEachIndexed { index, seg ->
             if (x >= labelRight) return@forEachIndexed
-            val pillW = preeditSlotWidths.getOrElse(index) { 26 * dp }
+            val pillW = preeditSlotWidths.getOrElse(index) { 22 * dp }
             val pillRight = (x + pillW).coerceAtMost(labelRight)
-            if (pillRight - x < 14 * dp) return@forEachIndexed
-            labelBounds.set(x, 1.5f * dp, pillRight, layout.preeditHeight - 1.7f * dp)
+            if (pillRight - x < 12 * dp) return@forEachIndexed
+            labelBounds.set(x, 1.2f * dp, pillRight, layout.preeditHeight - 1.5f * dp)
             paint.color = when {
                 seg.focused -> accentPill
                 seg.locked -> selected
                 else -> controlSurface
             }
-            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
-            if (seg.focused) {
-                iconPaint.color = accent
-                iconPaint.strokeWidth = 1f * dp
-                canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, iconPaint)
-                iconPaint.strokeWidth = 1.6f * dp
-            }
-            val label = when {
-                seg.locked -> "✓${seg.text}"
-                seg.focused && multi -> "${seg.text}▾"
-                else -> seg.text
-            }
+            canvas.drawRoundRect(labelBounds, 4f * dp, 4f * dp, paint)
+            val label = if (seg.locked) "✓${seg.text}" else seg.text
             text.color = if (seg.locked || seg.focused) accent else foreground
             val tw = text.measureText(label)
             val tx = (labelBounds.centerX() - tw / 2f).coerceAtLeast(labelBounds.left + 2.5f * dp)
             canvas.drawText(label, tx, y, text)
             x = pillRight + gap
         }
-        if (pendingInitialLabel.isNotEmpty() && x + 18 * dp <= labelRight) {
-            text.textSize = 9.8f * dp * theme.fontScale
+        if (pendingInitialLabel.isNotEmpty() && x + 16 * dp <= labelRight) {
+            text.textSize = 9.4f * dp * theme.fontScale
             text.typeface = Typeface.DEFAULT_BOLD
-            val pendingWidth = (text.measureText(pendingInitialLabel) + 8 * dp).coerceAtMost(labelRight - x)
-            labelBounds.set(x, 1.5f * dp, x + pendingWidth, layout.preeditHeight - 1.7f * dp)
+            val pendingWidth = (text.measureText(pendingInitialLabel) + 7 * dp).coerceAtMost(labelRight - x)
+            labelBounds.set(x, 1.2f * dp, x + pendingWidth, layout.preeditHeight - 1.5f * dp)
             paint.color = accentPill
-            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
-            drawLabel(canvas, pendingInitialLabel, labelBounds, 9.8f, accent, bold = true, shrink = true)
+            canvas.drawRoundRect(labelBounds, 4f * dp, 4f * dp, paint)
+            drawLabel(canvas, pendingInitialLabel, labelBounds, 9.4f, accent, bold = true, shrink = true)
         }
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
-        if (key.control.startsWith("preedit_slot_")) return
         val bounds = keyBounds.apply { set(key.bounds) }
+        // Keep full 0..50dp touch bounds for Chinese header candidates & expand button, while shifting
+        // their visual box below the 14dp compact pinyin strip (`14dp..50dp` = `36dp` clean visual box)
+        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() &&
+            bounds.top == 0f && bounds.bottom == layout.headerHeight &&
+            (key.gesture == Gesture.StripScroll || key.control == "expand" || key.action == KeyboardAction.Clear)
+        ) {
+            bounds.top = layout.preeditHeight
+        }
         val down = press?.let { !it.leftBounds && it.key.bounds == key.bounds && it.key.action == key.action && it.key.control == key.control } == true
 
         if (key.control == "one_handed_expand") {
@@ -1134,8 +1124,36 @@ internal class KeyboardView(
             }
             return
         }
-        if (abs(dx) <= slop && abs(dy) <= slop && !active.dragged) return
+        // Axis-specific scroll slop: vertical thumb roll during a tap on horizontal StripScroll (or
+        // horizontal roll on vertical SideScroll/GridScroll) must NEVER swallow candidate selection!
+        val scrollThreshold = maxOf(slop.toFloat(), 11f * dp)
+        when (active.key.gesture) {
+            Gesture.StripScroll -> {
+                if (!active.dragged) {
+                    val outY = y < -18f * dp || y > active.key.bounds.bottom + 22f * dp
+                    if (active.leftBounds != outY) {
+                        active.leftBounds = outY
+                        if (outY) removeCallbacks(longPress)
+                        invalidate()
+                    }
+                    if (abs(dx) <= scrollThreshold) return
+                }
+            }
+            Gesture.SideScroll, Gesture.GridScroll -> {
+                if (!active.dragged) {
+                    val outX = x < active.key.bounds.left - 24f * dp || x > active.key.bounds.right + 24f * dp
+                    if (active.leftBounds != outX) {
+                        active.leftBounds = outX
+                        if (outX) removeCallbacks(longPress)
+                        invalidate()
+                    }
+                    if (abs(dy) <= scrollThreshold) return
+                }
+            }
+            else -> if (abs(dx) <= slop && abs(dy) <= slop && !active.dragged) return
+        }
         active.dragged = true
+        active.leftBounds = false
         removeCallbacks(repeat)
         removeCallbacks(longPress)
         removeCallbacks(secondaryHold)
@@ -1293,10 +1311,16 @@ internal class KeyboardView(
                 rebuild()
             }
             key.action != null -> {
+                if (key.action is KeyboardAction.Select && expanded) {
+                    expanded = false
+                    gridOffset = 0f
+                }
                 onAction(key.action)
                 if (shift == Shift.Once && isPopupLetter(key)) {
                     shift = Shift.Lower
                     lastShift = -1
+                    rebuild()
+                } else if (key.action is KeyboardAction.Select) {
                     rebuild()
                 }
             }
