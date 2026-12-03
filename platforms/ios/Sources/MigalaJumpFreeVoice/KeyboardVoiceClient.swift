@@ -117,6 +117,12 @@ public final class KeyboardVoiceClient {
             needsBootstrap: false
         ))
 
+        let existing = ipc.readState()
+        if existing.activeSessionId == sessionId,
+           (existing.phase == .preparing || existing.phase == .listening || existing.phase == .holding) {
+            syncFromDaemonState()
+        }
+
         let watchdog = DispatchWorkItem { [weak self] in
             guard let self, self.activeSessionId == sessionId else { return }
             let daemon = self.ipc.readState()

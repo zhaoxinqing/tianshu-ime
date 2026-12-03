@@ -327,8 +327,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
             coldIntentMicHost?.view.isHidden = true
         }
 
-        // 2. `一键激活` bootstrap button overlay (`OpenVoiceBootstrapIntent`)
-        if #available(iOS 16.0, *),
+        // 2. `一键激活` bootstrap button overlay (`OpenVoiceBootstrapIntent`, iOS 17+; iOS 16 uses responder-chain `openURL:`)
+        if #available(iOS 17.0, *),
            state.voiceNeedsBootstrap,
            let bootRect = canvasView.bootstrapButtonFrame,
            bootRect.width > 10 {
@@ -340,8 +340,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
             bootstrapIntentHost?.view.isHidden = true
         }
 
-        // 3. Toolbar `⚙` settings button overlay (`OpenHostSettingsIntent`)
-        if #available(iOS 16.0, *),
+        // 3. Toolbar `⚙` settings button overlay (`OpenHostSettingsIntent`, iOS 17+; iOS 16 uses responder-chain `openURL:`)
+        if #available(iOS 17.0, *),
            state.voiceStatus.isEmpty,
            let settingsRect = canvasView.settingsButtonFrame,
            settingsRect.width > 10 {
@@ -447,49 +447,59 @@ private struct ColdZeroJumpMicOverlayView: View {
 
     var body: some View {
         Button(intent: StartVoiceDictationIntent(sessionId: sessionId)) {
-            Color.white.opacity(0.001)
+            Color.white.opacity(0.015)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .simultaneousGesture(
             TapGesture().onEnded {
-                onTriggered(sessionId)
+                let launchedSid = sessionId
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) {
+                    onTriggered(launchedSid)
+                }
             }
         )
     }
 }
 
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 private struct BootstrapAppIntentOverlayView: View {
     let onTapped: () -> Void
 
     var body: some View {
         Button(intent: OpenVoiceBootstrapIntent()) {
-            Color.white.opacity(0.001)
+            Color.white.opacity(0.015)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .simultaneousGesture(
             TapGesture().onEnded {
-                onTapped()
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                    onTapped()
+                }
             }
         )
     }
 }
 
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 private struct SettingsAppIntentOverlayView: View {
     let onTapped: () -> Void
 
     var body: some View {
         Button(intent: OpenHostSettingsIntent()) {
-            Color.white.opacity(0.001)
+            Color.white.opacity(0.015)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .simultaneousGesture(
             TapGesture().onEnded {
-                onTapped()
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
+                    onTapped()
+                }
             }
         )
     }
