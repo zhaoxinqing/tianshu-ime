@@ -18,6 +18,7 @@ internal data class EditorRoute(
     val customActionLabel: String? = null,
 ) {
     val allowChinese: Boolean get() = panel == Panels.Chinese && !privateInput
+    val allowEnglishSuggestions: Boolean get() = !privateInput && panel != Panels.Number
     val allowLearning: Boolean get() = !privateInput && !noPersonalizedLearning
     val enterLabel: String get() = customActionLabel ?: when (action) {
         EditorInfo.IME_ACTION_SEARCH -> "搜索"
@@ -348,7 +349,15 @@ internal class EditorActionBridge(
         if (input.setSelection(position, position)) predict(position)
     }
 
-    fun selectionChanged(oldStart: Int, oldEnd: Int, start: Int, end: Int, composingStart: Int, composingEnd: Int): Boolean {
+    fun selectionChanged(
+        oldStart: Int,
+        oldEnd: Int,
+        start: Int,
+        end: Int,
+        composingStart: Int,
+        composingEnd: Int,
+        activeKeyboardSession: Boolean = false,
+    ): Boolean {
         val next = Range(start, end)
         if (route.privateInput) {
             selection = next
@@ -376,7 +385,88 @@ internal class EditorActionBridge(
         reportedComposing = hasComposing
         selection = next
         expectedSelections.clear()
-        return composingOnKeyboard
+        return composingOnKeyboard || activeKeyboardSession
+    }
+
+    fun readEnglishWordBeforeCursor(maxLen: Int = 32): String {
+        if (route.privateInput) return ""
+        val input = activeConnection() ?: return ""
+        val ctx = tryReadContext(input, maxLen + 2, selection) ?: return ""
+        if (ctx.selected) return ""
+        val before = ctx.before
+        var idx = before.length
+        while (idx > 0) {
+            val ch = before[idx - 1]
+            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch == '\'') {
+                idx--
+            } else {
+                break
+            }
+        }
+        while (idx < before.length && before[idx] == '\'') idx++
+        if (idx >= before.length) return ""
+        if (idx > 0) {
+            val prev = before[idx - 1]
+            if (prev.isDigit() || prev == '_') return ""
+        }
+        val word = before.substring(idx)
+        return if (word.length <= maxLen && word.any { it in 'a'..'z' || it in 'A'..'Z' }) word else ""
+    }
+
+    fun replaceEnglishPrefix(expectedPrefix: String, replacement: String): CommitResult {
+        if (route.privateInput || expectedPrefix.isEmpty() || replacement.isEmpty()) return CommitResult.Blocked
+        val input = activeConnection() ?: return CommitResult.Blocked
+        val token = revision
+        val cached = selection
+        val window = CONTEXT + maxOf(expectedPrefix.length, replacement.length)
+        val before = tryReadContext(input, window, cached)
+        if (!isCurrent() || token != revision) return CommitResult.Blocked
+        val range = before?.selection ?: cached
+        val hasSelection = before?.selected == true || (cached.known && cached.start != cached.end)
+        if (hasSelection) return CommitResult.SelectionRequired
+        if (before != null && !before.before.endsWith(expectedPrefix)) {
+            return CommitResult.ContextChanged
+        }
+        if (expectedPrefix == replacement) {
+            return if (before != null) CommitResult.Confirmed else CommitResult.Dispatched
+        }
+
+        val sent = try {
+            input.beginBatchEdit()
+            try {
+                input.finishComposingText()
+                input.deleteSurroundingText(expectedPrefix.length, 0) &&
+                    input.commitText(replacement, 1)
+            } finally {
+                input.endBatchEdit()
+            }
+        } catch (_: RuntimeException) {
+            return CommitResult.Unconfirmed
+        }
+        if (!sent) return CommitResult.Blocked
+        if (!isCurrent() || token != revision) return CommitResult.Dispatched
+
+        val baseStart = if (range.known) (range.first - expectedPrefix.length).coerceAtLeast(0) else -1
+        val expectedEnd = if (baseStart >= 0) baseStart + replacement.length else -1
+        val expected = Range(expectedEnd, expectedEnd)
+        val after = tryReadContext(input, window, expected)
+        val expectedBeforePrefix = before?.before?.dropLast(expectedPrefix.length)
+        val confirmed = before != null && after != null && !after.selected &&
+            (!range.known || after.selection == expected) &&
+            expectedBeforePrefix != null &&
+            after.before == (expectedBeforePrefix + replacement).takeLast(window) &&
+            after.after == before.after &&
+            isCurrent() && token == revision
+
+        if (baseStart >= 0 && isCurrent() && token == revision) {
+            predict(baseStart)
+        }
+        if (after?.absolute == true && isCurrent() && token == revision) {
+            predict(after.selection)
+        } else if (expected.known && isCurrent() && token == revision) {
+            predict(expected)
+        }
+        return if (confirmed) CommitResult.Confirmed else CommitResult.Dispatched
     }
 
     private fun readSelection(input: InputConnection): Range? {

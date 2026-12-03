@@ -89,7 +89,7 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Run Rust workspace unit tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --release --locked
 
       - name: Run Android unit tests, zero-network guard & assemble Debug APK
         run: |

@@ -429,7 +429,11 @@ fn promote_shuangpin_per_char_selection(
         return;
     }
 
-    let keep_full = if size == 2 && !slot0_explicit { 3usize } else { 2usize };
+    let keep_full = if size == 2 && !slot0_explicit {
+        3usize
+    } else {
+        2usize
+    };
     let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
     let mut deferred_full: Vec<Candidate> = Vec::new();
     let mut prefixes: Vec<Candidate> = Vec::new();
@@ -764,10 +768,9 @@ fn inject_qwerty_super_jianpin(
     let mut inserted = 0usize;
     for cand in extras {
         let target_pos = insert_base + inserted;
-        if let Some(existing_idx) = results
-            .iter()
-            .position(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
-        {
+        if let Some(existing_idx) = results.iter().position(|existing| {
+            existing.text == cand.text && existing.segment.consumed_units == total
+        }) {
             if existing_idx <= target_pos {
                 inserted += 1;
                 if inserted >= 4 {
@@ -887,10 +890,9 @@ fn inject_t9_super_jianpin(
     let mut inserted = 0usize;
     for cand in extras {
         let target_pos = exact_lexical_front + inserted;
-        if let Some(existing_idx) = results
-            .iter()
-            .position(|existing| existing.text == cand.text && existing.segment.consumed_units == total)
-        {
+        if let Some(existing_idx) = results.iter().position(|existing| {
+            existing.text == cand.text && existing.segment.consumed_units == total
+        }) {
             if existing_idx <= target_pos {
                 inserted += 1;
                 if inserted >= 5 {

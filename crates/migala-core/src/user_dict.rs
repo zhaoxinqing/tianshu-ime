@@ -10,6 +10,8 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{invalid, Result, SyllableId, MAX_SYLLABLES};
 
+pub const ENGLISH_TAG: &str = "@en";
+
 const COLUMNS: &str = "word,pinyin,freq,pinned,blocked,last_used_at";
 const TABLE: &str = "CREATE TABLE IF NOT EXISTS words (
     word TEXT NOT NULL, pinyin TEXT NOT NULL, freq INTEGER NOT NULL DEFAULT 0,
@@ -159,9 +161,14 @@ impl UserDict {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(crate) fn load_grouped(&self) -> Result<GroupedUserWords> {
+    pub(crate) fn load_all_split(&self) -> Result<(GroupedUserWords, Vec<UserWord>)> {
         let mut grouped: HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>> = HashMap::new();
+        let mut english = Vec::new();
         for row in self.all()? {
+            if row.pinyin == ENGLISH_TAG {
+                english.push(row);
+                continue;
+            }
             let ids: Vec<_> = row
                 .pinyin
                 .split_whitespace()
@@ -171,7 +178,7 @@ impl UserDict {
                 grouped.entry(first).or_default().push((row, ids));
             }
         }
-        Ok(grouped)
+        Ok((grouped, english))
     }
 
     pub fn all(&self) -> Result<Vec<UserWord>> {
@@ -306,6 +313,17 @@ fn normalize(word: &str, pinyin: &str) -> Result<(String, String)> {
     let word = word.trim();
     if word.is_empty() || word.starts_with("# ") || word.contains('\0') || word.len() > 4096 {
         return Err(invalid("invalid user dictionary word"));
+    }
+    if pinyin.trim() == ENGLISH_TAG {
+        if word.len() > 64
+            || !word.chars().any(|c| c.is_ascii_alphabetic())
+            || !word
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, '\'' | '-' | '.' | '+'))
+        {
+            return Err(invalid("invalid English user dictionary word"));
+        }
+        return Ok((word.to_owned(), ENGLISH_TAG.to_owned()));
     }
     Ok((word.to_owned(), normalize_pinyin(pinyin)?))
 }

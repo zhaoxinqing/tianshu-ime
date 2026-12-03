@@ -47,6 +47,10 @@ internal class InputSessionCoordinator(
     private var engineFuzzyFlags: Int = -1 // worker only
     private var composition = Composition()
     private var preferredTopCandidate: Candidate? = null // worker only
+    private var englishPrefix = "" // worker only
+    private var englishWordBroken = false // worker only
+    private var workerEnglishEpoch = -1L // worker only
+    private val englishEpoch = AtomicLong(0L)
     private var pendingCommit: Long? = null // worker only
     private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
@@ -57,6 +61,7 @@ internal class InputSessionCoordinator(
 
     fun start(bridge: EditorActionBridge, schemeRevision: Long = 0, clipboardSnippet: String? = null) {
         generation++
+        englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         val changedScheme = desiredSchemeRevision != schemeRevision
@@ -96,6 +101,7 @@ internal class InputSessionCoordinator(
 
     fun finish() {
         val token = ++generation
+        englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         rollingContext = ""
@@ -156,13 +162,24 @@ internal class InputSessionCoordinator(
     }
 
     fun userDictionaryChanged() {
-        if (editor?.route?.allowChinese != true) return
+        val route = editor?.route ?: return
+        if (!route.allowChinese && !route.allowEnglishSuggestions) return
         submit {
-            val active = engine
-            if (!composition.active || active == null) Effect()
-            else {
+            val active = engine ?: return@submit Effect()
+            if (composition.active) {
                 active.refreshDictionary()
                 Effect(composition = active.snapshot().composition)
+            } else if (englishPrefix.isNotEmpty()) {
+                active.refreshDictionary()
+                Effect(
+                    englishComposition = Composition(
+                        preedit = englishPrefix,
+                        candidates = active.suggestEnglish(englishPrefix, 16),
+                    ),
+                    englishEpoch = workerEnglishEpoch,
+                )
+            } else {
+                Effect()
             }
         }
     }
@@ -177,13 +194,15 @@ internal class InputSessionCoordinator(
         composingEnd: Int = -1,
     ) {
         val bridge = editor ?: return
-        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd)) {
+        val englishActive = panel == Panels.English && state.composition.active
+        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd, activeKeyboardSession = englishActive)) {
             invalidateComposition(clearContext = true)
         }
     }
 
     private fun invalidateComposition(clearContext: Boolean = false) {
         val token = ++generation
+        englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
         if (clearContext) rollingContext = ""
@@ -200,6 +219,8 @@ internal class InputSessionCoordinator(
                 if (clearContext) native.setContext(null)
             }
             preferredTopCandidate = null
+            englishPrefix = ""
+            englishWordBroken = false
             engineGeneration = token
             Effect(composition = Composition())
         }
@@ -207,6 +228,11 @@ internal class InputSessionCoordinator(
 
     fun commitDictation(value: String) {
         val bridge = editor?.takeIf { it.isCurrent() && !it.route.privateInput } ?: return
+        if (panel == Panels.English && state.composition.active) {
+            englishEpoch.incrementAndGet()
+            state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+            publish()
+        }
         deliverDirect(bridge, KeyboardAction.Text(value), dictated = true)
     }
 
@@ -237,12 +263,20 @@ internal class InputSessionCoordinator(
             is KeyboardAction.EditCommand -> {
                 if (Panels.isChinese(panel) && state.composition.active) {
                     invalidateComposition(clearContext = true)
+                } else if (panel == Panels.English && state.composition.active) {
+                    englishEpoch.incrementAndGet()
+                    state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+                    publish()
                 }
                 rollingContext = ""
                 bridge.performEdit(action.kind)
             }
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
+                englishEpoch.incrementAndGet()
+                if (panel == Panels.English && state.composition.active) {
+                    state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+                }
                 if (previousPanels.isNotEmpty()) {
                     val previous = previousPanels.removeLast()
                     panel = if (Panels.isChinese(previous)) chinesePanel() else previous
@@ -282,6 +316,14 @@ internal class InputSessionCoordinator(
                 }
             }
             KeyboardAction.Clear -> {
+                if (panel == Panels.English) {
+                    englishEpoch.incrementAndGet()
+                    if (state.composition.active || state.predictions.isNotEmpty() || state.aiPromotedText != null) {
+                        state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+                        publish()
+                    }
+                    return
+                }
                 if (!state.composition.active) {
                     // One-tap clear of post-commit predictions (`一键清空联想词`)
                     if (state.predictions.isNotEmpty() || state.aiPromotedText != null) {
@@ -299,12 +341,21 @@ internal class InputSessionCoordinator(
                 if (state.clipboardSuggestion != null && (action is KeyboardAction.Digit || action is KeyboardAction.Pinyin || action is KeyboardAction.Text)) {
                     state = state.copy(clipboardSuggestion = null)
                 }
-                if (!bridge.route.allowChinese) {
+                val englishSuggestActive = panel == Panels.English && bridge.route.allowEnglishSuggestions
+                if (!bridge.route.allowChinese && !englishSuggestActive) {
                     deliverDirect(bridge, action)
                     return
                 }
                 val source = panel
+                val allowEn = bridge.route.allowEnglishSuggestions
+                val epochSnap = englishEpoch.get()
                 submit { token ->
+                    if (source == Panels.English) {
+                        if (!allowEn) return@submit Effect(direct = action)
+                        return@submit EnglishAction(action, token, epochSnap).apply()
+                    }
+                    englishPrefix = ""
+                    englishWordBroken = false
                     if (!Panels.isChinese(source) || (!composition.active &&
                             (action is KeyboardAction.Text || action is KeyboardAction.Cursor ||
                                 action == KeyboardAction.Backspace || action == KeyboardAction.Enter))) {
@@ -323,6 +374,10 @@ internal class InputSessionCoordinator(
         if (destination == panel || destination !in panelIds) return
         val bridge = editor ?: return
         if (Panels.isChinese(destination) && !bridge.route.allowChinese) return
+        englishEpoch.incrementAndGet()
+        if (panel == Panels.English && state.composition.active) {
+            state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+        }
         if (Panels.isChinese(panel)) {
             submit { token ->
                 if (!composition.active) Effect()
@@ -369,6 +424,8 @@ internal class InputSessionCoordinator(
             value.clear()
             composition = Composition()
             preferredTopCandidate = null
+            englishPrefix = ""
+            englishWordBroken = false
             engineGeneration = token
         }
         return value
@@ -546,6 +603,8 @@ internal class InputSessionCoordinator(
         engineGeneration = -1L
         composition = Composition()
         preferredTopCandidate = null
+        englishPrefix = ""
+        englishWordBroken = false
         compositionRevision.incrementAndGet()
         postToUi {
             if (generation != token) return@postToUi
@@ -613,12 +672,75 @@ internal class InputSessionCoordinator(
             )
             publish()
         }
+        effect.englishReplace?.let { (prefix, selectedWord) ->
+            if (panel == Panels.English && englishEpoch.get() == effect.englishEpoch) {
+                val result = bridge.replaceEnglishPrefix(prefix, selectedWord)
+                state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+                publish()
+                if (editor !== bridge || generation != token) return
+                if (result.blocked) {
+                    if (bridge.isCurrent()) reportCommitIssue(result)
+                    return
+                }
+                if (result == EditorActionBridge.CommitResult.Unconfirmed) {
+                    if (bridge.isCurrent()) reportCandidateRejected()
+                    return
+                }
+                if (bridge.route.allowLearning && !bridge.route.privateInput) {
+                    val base = if (rollingContext.endsWith(prefix)) rollingContext.dropLast(prefix.length) else rollingContext
+                    rollingContext = (base + selectedWord).takeLast(MAX_ROLLING_CONTEXT)
+                } else {
+                    rollingContext = ""
+                }
+                if (result == EditorActionBridge.CommitResult.Confirmed &&
+                    bridge.route.allowLearning && !bridge.route.privateInput && selectedWord.length >= 2
+                ) {
+                    worker.execute {
+                        try {
+                            prepareEngine(token).learn(ConfirmedPhrase(selectedWord, "@en"))
+                        } catch (_: Exception) {
+                            postToUi(reportEngineError)
+                        } catch (_: LinkageError) {
+                            postToUi(reportEngineError)
+                        }
+                    }
+                }
+            }
+            return
+        }
         effect.direct?.let {
             if (state.predictions.isNotEmpty() || state.aiPromotedText != null) {
                 state = state.copy(predictions = emptyList(), aiPromotedText = null)
                 publish()
             }
             deliverDirect(bridge, it)
+        }
+        effect.englishComposition?.let { enComp ->
+            if (panel == Panels.English && englishEpoch.get() == effect.englishEpoch) {
+                activeUiCompRev = compRev
+                if (state.composition != enComp || state.predictions.isNotEmpty() || state.aiPromotedText != null) {
+                    state = state.copy(composition = enComp, predictions = emptyList(), aiPromotedText = null)
+                    publish()
+                }
+                if (effect.probeEnglishAfterBackspace && !enComp.active && bridge.route.allowEnglishSuggestions) {
+                    val probed = bridge.readEnglishWordBeforeCursor()
+                    if (probed.isNotEmpty()) {
+                        val ep = effect.englishEpoch
+                        submit { tok ->
+                            if (workerEnglishEpoch == ep && englishPrefix.isEmpty() && !englishWordBroken) {
+                                englishPrefix = probed
+                                val cands = prepareEngine(tok).suggestEnglish(probed, 16)
+                                Effect(
+                                    englishComposition = Composition(preedit = probed, candidates = cands),
+                                    englishEpoch = ep,
+                                )
+                            } else {
+                                Effect()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -705,7 +827,109 @@ internal class InputSessionCoordinator(
         val aiPromoted: String? = null,
         val predictions: List<String> = emptyList(),
         val predictContext: String? = null,
+        val englishComposition: Composition? = null,
+        val englishReplace: Pair<String, String>? = null,
+        val englishEpoch: Long = -1L,
+        val probeEnglishAfterBackspace: Boolean = false,
     )
+
+    private inner class EnglishAction(
+        private val action: KeyboardAction,
+        private val token: Long,
+        private val epoch: Long,
+    ) {
+        fun apply(): Effect {
+            if (workerEnglishEpoch != epoch) {
+                workerEnglishEpoch = epoch
+                englishPrefix = ""
+                englishWordBroken = false
+            }
+            return when (val op = action) {
+                is KeyboardAction.Text -> {
+                    val ch = op.value.singleOrNull()
+                    val isLetter = !op.cursorInsidePair && ch != null && (ch in 'a'..'z' || ch in 'A'..'Z')
+                    val isInnerApostrophe = !op.cursorInsidePair && ch == '\'' && englishPrefix.isNotEmpty()
+                    if ((isLetter && !englishWordBroken) || isInnerApostrophe) {
+                        if (englishPrefix.length < 40) {
+                            englishPrefix += ch
+                            val cands = prepareEngine(token).suggestEnglish(englishPrefix, 16)
+                            Effect(
+                                direct = op,
+                                englishComposition = Composition(preedit = englishPrefix, candidates = cands),
+                                englishEpoch = epoch,
+                            )
+                        } else {
+                            englishPrefix = ""
+                            englishWordBroken = true
+                            Effect(direct = op, englishComposition = Composition(), englishEpoch = epoch)
+                        }
+                    } else {
+                        englishPrefix = ""
+                        englishWordBroken = !op.cursorInsidePair && ch != null &&
+                            (ch.isDigit() || ch == '_' || ch in 'a'..'z' || ch in 'A'..'Z')
+                        Effect(direct = op, englishComposition = Composition(), englishEpoch = epoch)
+                    }
+                }
+                KeyboardAction.Backspace -> {
+                    englishWordBroken = false
+                    if (englishPrefix.length > 1) {
+                        englishPrefix = englishPrefix.dropLast(1)
+                        val cands = prepareEngine(token).suggestEnglish(englishPrefix, 16)
+                        Effect(
+                            direct = op,
+                            englishComposition = Composition(preedit = englishPrefix, candidates = cands),
+                            englishEpoch = epoch,
+                        )
+                    } else {
+                        englishPrefix = ""
+                        Effect(
+                            direct = op,
+                            englishComposition = Composition(),
+                            englishEpoch = epoch,
+                            probeEnglishAfterBackspace = true,
+                        )
+                    }
+                }
+                is KeyboardAction.Select -> {
+                    val prefix = englishPrefix
+                    if (prefix.isEmpty()) return Effect()
+                    englishPrefix = ""
+                    englishWordBroken = false
+                    Effect(
+                        englishReplace = prefix to op.candidate.text,
+                        englishComposition = Composition(),
+                        englishEpoch = epoch,
+                    )
+                }
+                is KeyboardAction.Pin -> {
+                    val native = prepareEngine(token)
+                    native.pin(op.candidate)
+                    val comp = if (englishPrefix.isNotEmpty()) {
+                        Composition(preedit = englishPrefix, candidates = native.suggestEnglish(englishPrefix, 16))
+                    } else {
+                        Composition()
+                    }
+                    Effect(englishComposition = comp, englishEpoch = epoch)
+                }
+                is KeyboardAction.Block -> {
+                    val native = prepareEngine(token)
+                    native.block(op.candidate)
+                    val comp = if (englishPrefix.isNotEmpty()) {
+                        Composition(preedit = englishPrefix, candidates = native.suggestEnglish(englishPrefix, 16))
+                    } else {
+                        Composition()
+                    }
+                    Effect(englishComposition = comp, englishEpoch = epoch)
+                }
+                KeyboardAction.Enter, is KeyboardAction.Cursor -> {
+                    englishPrefix = ""
+                    englishWordBroken = false
+                    Effect(direct = op, englishComposition = Composition(), englishEpoch = epoch)
+                }
+                else -> Effect()
+            }
+        }
+    }
 
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {
         fun apply(): Effect {

@@ -39,6 +39,7 @@ char *migala_reranker_predict(uint64_t handle, const char *context, const char *
 /* Strings are caller-owned, or NULL on failure. */
 char *migala_engine_snapshot_json(uint64_t handle);
 char *migala_engine_predict_json(uint64_t handle, const char *context, uint32_t limit);
+char *migala_engine_suggest_english_json(uint64_t handle, const char *prefix, uint32_t limit);
 char *migala_engine_export_tsv(uint64_t handle);
 void migala_string_free(char *value);
 

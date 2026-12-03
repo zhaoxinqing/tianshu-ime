@@ -63,6 +63,7 @@ class MigalaNative private constructor() : Closeable {
     fun learnCommittedPhrase(word: String, pinyin: String) = checked(learnNative(id(), word, pinyin))
     fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
     fun predictJson(context: String?, limit: Int = 10): String = checkNotNull(predictNative(id(), context, limit))
+    fun suggestEnglishJson(prefix: String, limit: Int = 16): String = checkNotNull(suggestEnglishNative(id(), prefix, limit))
     fun pin(word: String, pinyin: String, pinned: Boolean) = checked(pinNative(id(), word, pinyin, pinned))
     fun block(word: String, pinyin: String, blocked: Boolean) = checked(blockNative(id(), word, pinyin, blocked))
     fun exportTsv(): String = checkNotNull(exportNative(id()))
@@ -96,6 +97,7 @@ class MigalaNative private constructor() : Closeable {
     private external fun learnNative(id: Long, word: String, pinyin: String): Int
     private external fun snapshotNative(id: Long): String?
     private external fun predictNative(id: Long, context: String?, limit: Int): String?
+    private external fun suggestEnglishNative(id: Long, prefix: String, limit: Int): String?
     private external fun pinNative(id: Long, word: String, pinyin: String, value: Boolean): Int
     private external fun blockNative(id: Long, word: String, pinyin: String, value: Boolean): Int
     private external fun exportNative(id: Long): String?

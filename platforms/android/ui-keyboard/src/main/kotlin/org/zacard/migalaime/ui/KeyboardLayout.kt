@@ -30,7 +30,7 @@ internal data class Key(
 
 const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
-private const val PREEDIT_DP = 24
+private const val PREEDIT_DP = 16
 
 internal class KeyboardLayout(private val dp: Float) {
     private val keys = mutableListOf<Key>()
@@ -116,7 +116,7 @@ internal class KeyboardLayout(private val dp: Float) {
             when (panel) {
                 Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
                 Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, preeditSlotWidths, candidateWidth)
-                Panels.English -> english(activeWidth, height, state, shift)
+                Panels.English -> english(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, candidateWidth)
                 Panels.Number -> number(activeWidth, height, state, sideOffset)
                 Panels.Symbols -> symbols(activeWidth, height, state, symbolTab)
                 Panels.Edit -> editPad(activeWidth, height)
@@ -358,12 +358,11 @@ internal class KeyboardLayout(private val dp: Float) {
             )
             return false
         }
-        // Clickable per-syllable preedit capsules (`[zhong ▾] [guo] [ren]`) on 26-key FullPinyin
-        // (9-key T9 exposes pinyin directly in the left column, giving candidates the full 50dp header height)
+        // Compact clickable per-syllable preedit capsules (`[zhong▾] [guo] [ren]`) across both 9-key T9 & 26-key Chinese
         if (showPreedit && state.composition.active && preeditSlotWidths.isNotEmpty()) {
             var px = 8 * dp
-            val gap = 4 * dp
-            val maxRight = width - 58 * dp
+            val gap = 3.5f * dp
+            val maxRight = width - 52 * dp
             preeditSlotWidths.forEachIndexed { idx, w ->
                 if (px < maxRight && w > 0f) {
                     val right = (px + w).coerceAtMost(maxRight)
@@ -514,9 +513,10 @@ internal class KeyboardLayout(private val dp: Float) {
                     initials(digit, state).map { SideItem(it, null, muted = true) }
             }
         }
-        sideKeys(padSideToFour(rawSide), x[1], top, row * 4, sideOffset, 4)
+        val sideHeight = if (expanded && composition.candidates.isNotEmpty()) row * 4 else row * 3
+        sideKeys(padSideToFour(rawSide), x[1], top, sideHeight, sideOffset, 4)
 
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, showPreedit = false, gridLeft = x[1], candidateWidth = candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, preeditSlotWidths, showPreedit = true, gridLeft = x[1], candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
@@ -562,20 +562,23 @@ internal class KeyboardLayout(private val dp: Float) {
                 )
             }
         }
-        val numeric = cell(1, 3)
-        keys += Key("符", RectF(numeric.left, numeric.top, numeric.centerX(), numeric.bottom), KeyboardAction.Switch(Panels.Symbols))
-        keys += Key("123", RectF(numeric.centerX(), numeric.top, numeric.right, numeric.bottom), KeyboardAction.Switch(Panels.Number))
-        keys += Key(
-            "空格",
-            cell(2, 3),
-            KeyboardAction.Text(" "),
-            secondaryAction = KeyboardAction.Text("0"),
-            gesture = Gesture.Cursor,
-        )
-        keys += Key("中 / 英", cell(3, 3), KeyboardAction.Switch(Panels.English))
         keys += Key("⌫", cell(4, 0), KeyboardAction.Backspace, gesture = Gesture.Backspace)
         keys += Key("清空", cell(4, 1), KeyboardAction.Clear, control = "clear_key")
-        keys += enterKey(state, cell(4, 2, 2), composingConfirm = true)
+        buildUnifiedBottomRow(
+            width = width,
+            rowTop = top + 3 * row,
+            bottom = height,
+            enterTop = top + 2 * row,
+            state = state,
+            spaceLabel = "空格",
+            spaceSecondary = KeyboardAction.Text("0"),
+            switchTargetPanel = Panels.English,
+            composingConfirm = true,
+            commaHint = "",
+            periodHint = "",
+            commaSecondary = KeyboardAction.Text("，"),
+            periodSecondary = KeyboardAction.Text("。"),
+        )
     }
 
     private fun fullPinyin(
@@ -620,20 +623,35 @@ internal class KeyboardLayout(private val dp: Float) {
             keys += Key("分词", RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row), KeyboardAction.Pinyin('\''))
         }
         keys += Key("⌫", RectF(width - unit * 1.5f, top + 2 * row, width, top + 3 * row), KeyboardAction.Backspace, gesture = Gesture.Backspace)
-        val bottom = buildList {
-            add(Key("123", RectF(), KeyboardAction.Switch(Panels.Number)) to 1.15f)
-            add(Key("符", RectF(), KeyboardAction.Switch(Panels.Symbols)) to .85f)
-            add(Key("中 / 英", RectF(), KeyboardAction.Switch(Panels.English)) to 1.25f)
-            add(Key("空格", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.2f)
-            add(Key("，", RectF(), KeyboardAction.Text("，"), secondaryAction = KeyboardAction.Text(",")) to .8f)
-            add(Key("。", RectF(), KeyboardAction.Text("。"), secondaryAction = KeyboardAction.Text(".")) to .8f)
-            add(enterKey(state, composingConfirm = true) to 1.95f)
-        }
-        weightedRow(bottom, width, top + 3 * row, height)
+        val showHints = state.settings.showKeyHints
+        buildUnifiedBottomRow(
+            width = width,
+            rowTop = top + 3 * row,
+            bottom = height,
+            enterTop = top + 3 * row,
+            state = state,
+            spaceLabel = "空格",
+            spaceSecondary = null,
+            switchTargetPanel = Panels.English,
+            composingConfirm = true,
+            commaHint = if (showHints) "，" else "",
+            periodHint = if (showHints) "。" else "",
+            commaSecondary = KeyboardAction.Text("，"),
+            periodSecondary = KeyboardAction.Text("。"),
+        )
     }
 
-    private fun english(width: Float, height: Float, state: KeyboardUiState, shift: Shift) {
-        buildToolbar(width, state)
+    private fun english(
+        width: Float,
+        height: Float,
+        state: KeyboardUiState,
+        expanded: Boolean,
+        shift: Shift,
+        stripOffset: Float,
+        gridOffset: Float,
+        candidateWidth: (String) -> Float,
+    ) {
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, emptyList(), showPreedit = false, gridLeft = 0f, candidateWidth = candidateWidth)) return
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
         val unit = width / 10f
@@ -658,16 +676,86 @@ internal class KeyboardLayout(private val dp: Float) {
             accent = shift != Shift.Lower,
         )
         keys += Key("⌫", RectF(width - unit * 1.5f, top + 2 * row, width, top + 3 * row), KeyboardAction.Backspace, gesture = Gesture.Backspace)
-        val bottom = buildList {
-            add(Key("123", RectF(), KeyboardAction.Switch(Panels.Number)) to 1.15f)
-            add(Key("符", RectF(), KeyboardAction.Switch(Panels.Symbols)) to .8f)
-            if (state.allowChinese) add(Key("中 / 英", RectF(), KeyboardAction.Switch(Panels.Chinese)) to 1.15f)
-            add(Key(",", RectF(), KeyboardAction.Text(",")) to .8f)
-            add(Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3.35f)
-            add(Key(".", RectF(), KeyboardAction.Text(".")) to .8f)
-            add(enterKey(state) to 1.95f)
+        val showHints = state.settings.showKeyHints
+        buildUnifiedBottomRow(
+            width = width,
+            rowTop = top + 3 * row,
+            bottom = height,
+            enterTop = top + 3 * row,
+            state = state,
+            spaceLabel = "␣",
+            spaceSecondary = null,
+            switchTargetPanel = if (state.allowChinese) Panels.Chinese else null,
+            composingConfirm = false,
+            commaHint = if (showHints) "," else "",
+            periodHint = if (showHints) "." else "",
+            commaSecondary = KeyboardAction.Text(","),
+            periodSecondary = KeyboardAction.Text("."),
+        )
+    }
+
+    /**
+     * Unified bottom-row hit zones (`[123] [符] [空格] [中/英] [↵]`) shared identically across
+     * `Panels.Chinese` (T9), `Panels.FullPinyin` (26-key CN), and `Panels.English` (26-key EN)
+     * so thumb muscle memory and repeated `[中/英]` / `[123]` / `[符]` taps never shift position.
+     */
+    private fun buildUnifiedBottomRow(
+        width: Float,
+        rowTop: Float,
+        bottom: Float,
+        enterTop: Float,
+        state: KeyboardUiState,
+        spaceLabel: String,
+        spaceSecondary: KeyboardAction?,
+        switchTargetPanel: String?,
+        composingConfirm: Boolean,
+        commaHint: String,
+        periodHint: String,
+        commaSecondary: KeyboardAction?,
+        periodSecondary: KeyboardAction?,
+    ) {
+        val numRight = width * BOTTOM_NUM_RIGHT
+        val symRight = width * BOTTOM_SYM_RIGHT
+        val spaceRight = width * BOTTOM_SPACE_RIGHT
+        val langRight = width * BOTTOM_LANG_RIGHT
+
+        keys += Key(
+            "123",
+            RectF(0f, rowTop, numRight, bottom),
+            KeyboardAction.Switch(Panels.Number),
+        )
+        keys += Key(
+            "符",
+            RectF(numRight, rowTop, symRight, bottom),
+            KeyboardAction.Switch(Panels.Symbols),
+            secondaryAction = commaSecondary,
+            cornerHint = commaHint,
+        )
+        keys += Key(
+            spaceLabel,
+            RectF(symRight, rowTop, spaceRight, bottom),
+            KeyboardAction.Text(" "),
+            secondaryAction = spaceSecondary,
+            gesture = Gesture.Cursor,
+        )
+        if (switchTargetPanel != null) {
+            keys += Key(
+                "中 / 英",
+                RectF(spaceRight, rowTop, langRight, bottom),
+                KeyboardAction.Switch(switchTargetPanel),
+                secondaryAction = periodSecondary,
+                cornerHint = periodHint,
+            )
+        } else {
+            keys += Key(
+                ".",
+                RectF(spaceRight, rowTop, langRight, bottom),
+                KeyboardAction.Text("."),
+                secondaryAction = KeyboardAction.Text(","),
+                cornerHint = if (state.settings.showKeyHints) "," else "",
+            )
         }
-        weightedRow(bottom, width, top + 3 * row, height)
+        keys += enterKey(state, RectF(langRight, enterTop, width, bottom), composingConfirm = composingConfirm)
     }
 
     private fun number(width: Float, height: Float, state: KeyboardUiState, sideOffset: Float) {
@@ -675,19 +763,34 @@ internal class KeyboardLayout(private val dp: Float) {
         val top = headerHeight
         val bodyHeight = (height - top).coerceAtLeast(0f)
         val row = bodyHeight / 4f
-        val side = width * .165f
-        val center = width * .222f
-        sideKeys(math.map { SideItem(it, KeyboardAction.Text(if (it == "−") "-" else it)) }, side, top, bodyHeight, sideOffset, 5)
-        "1234567890.@".forEachIndexed { i, char ->
-            val x = side + (i % 3) * center
+        val x = floatArrayOf(0f, BOTTOM_NUM_RIGHT, .384f, .610f, BOTTOM_LANG_RIGHT, 1f).map { it * width }
+        sideKeys(math.map { SideItem(it, KeyboardAction.Text(if (it == "−") "-" else it)) }, x[1], top, row * 3, sideOffset, 4)
+        "123456789".forEachIndexed { i, char ->
+            val col = 1 + i % 3
             val y = top + i / 3 * row
-            keys += Key(char.toString(), RectF(x, y, x + center, y + row), KeyboardAction.Text(char.toString()))
+            keys += Key(char.toString(), RectF(x[col], y, x[col + 1], y + row), KeyboardAction.Text(char.toString()))
         }
-        val right = side + 3 * center
+        val right = x[4]
         keys += Key("⌫", RectF(right, top, width, top + row), KeyboardAction.Backspace, gesture = Gesture.Backspace)
-        keys += Key("␣", RectF(right, top + row, width, top + 2 * row), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
-        keys += enterKey(state, RectF(right, top + 2 * row, width, top + 3 * row))
-        keys += Key("返回", RectF(right, top + 3 * row, width, height), KeyboardAction.Return)
+        keys += Key("@", RectF(right, top + row, width, top + 2 * row), KeyboardAction.Text("@"))
+
+        val rowTop = top + 3 * row
+        val numRight = width * BOTTOM_NUM_RIGHT
+        val symRight = width * BOTTOM_SYM_RIGHT
+        val zeroRight = width * 0.500f
+        val spaceRight = width * BOTTOM_SPACE_RIGHT
+        keys += Key("返回", RectF(0f, rowTop, numRight, height), KeyboardAction.Return)
+        keys += Key("符", RectF(numRight, rowTop, symRight, height), KeyboardAction.Switch(Panels.Symbols))
+        keys += Key("0", RectF(symRight, rowTop, zeroRight, height), KeyboardAction.Text("0"))
+        keys += Key("␣", RectF(zeroRight, rowTop, spaceRight, height), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
+        keys += Key(
+            ".",
+            RectF(spaceRight, rowTop, right, height),
+            KeyboardAction.Text("."),
+            secondaryAction = KeyboardAction.Text(","),
+            cornerHint = if (state.settings.showKeyHints) "," else "",
+        )
+        keys += enterKey(state, RectF(right, top + 2 * row, width, height))
     }
 
     private fun symbols(width: Float, height: Float, state: KeyboardUiState, tab: Int) {
@@ -706,17 +809,23 @@ internal class KeyboardLayout(private val dp: Float) {
             val y = tabHeight + i / 7 * cellHeight
             keys += Key(label, RectF(x, y, x + cellWidth, y + cellHeight), KeyboardAction.Text(label, cursorInsidePair = tab == 2))
         }
-        weightedRow(
-            listOf(
-                Key("返回", RectF(), KeyboardAction.Return) to 2f,
-                Key("␣", RectF(), KeyboardAction.Text(" "), gesture = Gesture.Cursor) to 3f,
-                Key("⌫", RectF(), KeyboardAction.Backspace, gesture = Gesture.Backspace) to 1f,
-                enterKey(state) to 1f,
-            ),
-            width,
-            height - cellHeight,
-            height,
-        )
+        val rowTop = height - cellHeight
+        val numRight = width * BOTTOM_NUM_RIGHT
+        val symRight = width * BOTTOM_SYM_RIGHT
+        val spaceRight = width * BOTTOM_SPACE_RIGHT
+        val langRight = width * BOTTOM_LANG_RIGHT
+        keys += Key("123", RectF(0f, rowTop, numRight, height), KeyboardAction.Switch(Panels.Number))
+        keys += Key("返回", RectF(numRight, rowTop, symRight, height), KeyboardAction.Return)
+        keys += Key("␣", RectF(symRight, rowTop, spaceRight, height), KeyboardAction.Text(" "), gesture = Gesture.Cursor)
+        keys += Key("⌫", RectF(spaceRight, rowTop, langRight, height), KeyboardAction.Backspace, gesture = Gesture.Backspace)
+        keys += enterKey(state, RectF(langRight, rowTop, width, height))
+    }
+
+    private companion object {
+        const val BOTTOM_NUM_RIGHT = 0.158f
+        const val BOTTOM_SYM_RIGHT = 0.285f
+        const val BOTTOM_SPACE_RIGHT = 0.680f
+        const val BOTTOM_LANG_RIGHT = 0.836f
     }
 
     private fun editPad(width: Float, height: Float) {
@@ -794,11 +903,11 @@ internal class KeyboardLayout(private val dp: Float) {
         visibleRows: Int,
     ) {
         val viewport = RectF(0f, top, width, top + height)
-        val row = maxOf(30 * dp, height / visibleRows.coerceAtLeast(1))
+        val row = maxOf(26 * dp, height / visibleRows.coerceAtLeast(1))
         sideLimit = (items.size * row - height).coerceAtLeast(0f)
         items.forEachIndexed { i, item ->
             val y = top + i * row - offset.coerceIn(0f, sideLimit)
-            if (y < viewport.bottom && y + row > viewport.top) {
+            if (y < viewport.bottom - 0.5f * dp && y + row > viewport.top + 0.5f * dp) {
                 keys += Key(
                     item.label,
                     RectF(0f, y, width, y + row),
