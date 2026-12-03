@@ -233,9 +233,16 @@ final class MigalaCoreKitTests: XCTestCase {
         editor.before = ""
         editor.after = ""
 
+        func waitUntil(timeout: TimeInterval = 2.5, _ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(timeout)
+            while !condition() && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
+
         // T9 typing + Spacebar commits top candidate
         for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-        Thread.sleep(forTimeInterval: 0.08)
+        waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
         XCTAssertTrue(renderedState.composition.active)
 
         let engine = KeyboardLayoutEngine()
@@ -257,11 +264,11 @@ final class MigalaCoreKitTests: XCTestCase {
         // Verify candidate selection resolves native index by Candidate identity even if UI index was shifted by AI reranker!
         if let tongGuo = renderedState.composition.candidates.first(where: { $0.text != "中国" && $0.consumedSyllables == 2 }) {
             coord.accept(.select(index: 0, candidate: tongGuo))
-            Thread.sleep(forTimeInterval: 0.08)
+            waitUntil { editor.before == tongGuo.text && !renderedState.composition.active }
             XCTAssertEqual(editor.before, tongGuo.text)
             editor.before = ""
             for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-            Thread.sleep(forTimeInterval: 0.08)
+            waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
         }
 
         // Unified bottom-row horizontal zones across T9 Chinese, 26-key Chinese, and 26-key English
@@ -302,7 +309,7 @@ final class MigalaCoreKitTests: XCTestCase {
         for ch in ["d", "o", "n", "t"] {
             coord.accept(.text(ch))
         }
-        Thread.sleep(forTimeInterval: 0.08)
+        waitUntil { editor.before == "dont" && renderedState.composition.candidates.contains(where: { $0.text == "don't" }) }
         XCTAssertEqual(editor.before, "dont")
         XCTAssertEqual(renderedState.composition.candidates.first?.text, "dont")
         let dontIdx = try XCTUnwrap(renderedState.composition.candidates.firstIndex(where: { $0.text == "don't" }))

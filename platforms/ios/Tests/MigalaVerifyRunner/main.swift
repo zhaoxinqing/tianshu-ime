@@ -12,6 +12,13 @@ private func verify(_ condition: @autoclosure () -> Bool, _ message: String, fil
     }
 }
 
+private func waitUntil(timeout: TimeInterval = 2.5, _ condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+}
+
 private final class VerifyMockEditor: MigalaEditorClient {
     var route: EditorRoute
     var before: String = ""
@@ -246,7 +253,7 @@ func runAllChecks() throws {
     editor.after = ""
 
     for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-    Thread.sleep(forTimeInterval: 0.08)
+    waitUntil { latestState.composition.active && !latestState.composition.candidates.isEmpty }
     verify(latestState.composition.active, "Composition active for 8146")
 
     let preeditSegs = PreeditFormatter.buildSegments(for: latestState)
@@ -306,7 +313,7 @@ func runAllChecks() throws {
     }
 
     coord.accept(.text(" ")) // Spacebar commits top candidate
-    Thread.sleep(forTimeInterval: 0.08)
+    waitUntil { editor.before == "中国" && !latestState.predictions.isEmpty }
     verify(editor.before == "中国", "Spacebar committed 中国")
     verify(!latestState.predictions.isEmpty, "Post-commit predictions populated")
 
@@ -326,7 +333,7 @@ func runAllChecks() throws {
     coord.accept(.switchPanel(MigalaPanels.english))
     verify(latestPanel == MigalaPanels.english, "Switched to English panel")
     for ch in ["d", "o", "n", "t"] { coord.accept(.text(ch)) }
-    Thread.sleep(forTimeInterval: 0.08)
+    waitUntil { editor.before == "dont" && latestState.composition.candidates.contains(where: { $0.text == "don't" }) }
     verify(editor.before == "dont" && latestState.composition.candidates.first?.text == "dont", "Literal English prefix sits at slot 0")
     if let dontIdx = latestState.composition.candidates.firstIndex(where: { $0.text == "don't" }) {
         let enCandKeys = layout.build(panel: MigalaPanels.english, width: 390, height: 266, state: latestState, candidateWidth: { CGFloat($0.count * 10 + 24) })
@@ -339,7 +346,7 @@ func runAllChecks() throws {
     }
     coord.accept(.text(" "))
     for ch in ["T", "e", "h"] { coord.accept(.text(ch)) }
-    Thread.sleep(forTimeInterval: 0.08)
+    waitUntil { latestState.composition.candidates.contains(where: { $0.text == "The" }) }
     if let theIdx = latestState.composition.candidates.firstIndex(where: { $0.text == "The" }) {
         coord.accept(.select(index: theIdx, candidate: latestState.composition.candidates[theIdx]))
         verify(editor.before == "don't The", "Case-preserved typo rescue Teh -> The")
@@ -348,7 +355,7 @@ func runAllChecks() throws {
     }
     coord.accept(.text(" "))
     for ch in ["d", "e", "v"] { coord.accept(.text(ch)) }
-    Thread.sleep(forTimeInterval: 0.08)
+    waitUntil { latestState.composition.active && latestState.composition.candidates.first?.text == "dev" }
     coord.accept(.text(" ")) // Spacebar on English must NOT overwrite literal `dev`
     verify(editor.before == "don't The dev " && !latestState.composition.active, "English Spacebar preserves literal word without forced auto-correction")
 
