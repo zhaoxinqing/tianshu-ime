@@ -27,6 +27,8 @@ DerivedData/
 xcuserdata/
 *.xcworkspace/xcuserdata/
 build/
+.build/
+**/.build/
 
 # OS & Temp
 .DS_Store
