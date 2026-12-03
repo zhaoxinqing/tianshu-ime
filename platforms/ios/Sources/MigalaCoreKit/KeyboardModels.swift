@@ -155,10 +155,10 @@ public enum VoiceStandbyPolicy: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .smart3Min: return "智能保活（3 分钟空闲自动释放）"
-        case .chat15Min: return "畅聊保活（15 分钟连续免跳转）"
-        case .persistent: return "常驻免跳转（随时长按空格秒开）"
-        case .onDemandOnly: return "用完即关（仅依赖 iOS 18 灵动岛后台拉起）"
+        case .onDemandOnly: return "键盘内按需直录（推荐 · 平时零占用不亮小黄点）"
+        case .smart3Min: return "后台待命 3 分钟（仅外部 SenseVoice 模型使用）"
+        case .chat15Min: return "后台待命 15 分钟（仅外部 SenseVoice 模型使用）"
+        case .persistent: return "后台常驻待命（会持续显示系统麦克风黄点）"
         }
     }
 
@@ -179,9 +179,9 @@ public enum VoiceEnginePreference: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .autoPreferSenseVoice: return "自动（优先 SenseVoice / 兜底原生离线）"
-        case .sherpaOnly: return "仅本地导入模型（SenseVoice / Whisper）"
-        case .appleOnDeviceOnly: return "iOS 原生端侧离线引擎（免导入即用）"
+        case .autoPreferSenseVoice: return "自动（默认系统内置离线语音 / 后台待命时优先 SenseVoice）"
+        case .appleOnDeviceOnly: return "iOS 系统内置离线语音（推荐 · 键盘内按需直录）"
+        case .sherpaOnly: return "仅本地导入模型（SenseVoice / Whisper · 需开启后台待命）"
         }
     }
 }
@@ -367,7 +367,7 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         oneHanded: OneHandedMode = .off,
         fuzzyFlags: UInt32 = 0,
         quickPhrases: [String] = DefaultQuickPhrases,
-        voiceStandbyPolicy: VoiceStandbyPolicy = .smart3Min,
+        voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
         voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice
     ) {
         self.showKeyHints = showKeyHints

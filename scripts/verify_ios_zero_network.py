@@ -60,8 +60,9 @@ FORBIDDEN_MACHO_SYMBOLS = (
     "nw_connection_",
     "CFSocketCreate",
     "CFHTTPMessage",
-    "WKWebView",
 )
+
+SCOPED_AUDIO_WEBVIEW_REL = Path("Sources/MigalaUI/KeyboardWebAudioCapture.swift")
 
 
 def strip_comments(source: str) -> str:
@@ -74,13 +75,23 @@ def strip_comments(source: str) -> str:
     return "\n".join(lines)
 
 
-def audit_source_file(path: Path) -> list[str]:
+def audit_source_file(path: Path, is_scoped_audio_webview: bool = False) -> list[str]:
     errors: list[str] = []
     raw = path.read_text(encoding="utf-8")
     code = strip_comments(raw)
     for pattern, description in FORBIDDEN_SOURCE_PATTERNS:
+        if is_scoped_audio_webview and description in {"import WebKit", "WKWebView"}:
+            continue
         if pattern.search(code):
             errors.append(f"{path}: forbidden network/web API `{description}`")
+
+    if is_scoped_audio_webview:
+        if ".nonPersistent()" not in code:
+            errors.append(f"{path}: KeyboardWebAudioCapture must enforce `.nonPersistent()` data store")
+        if '"url-filter":".*"' not in code.replace(" ", "") or '"type":"block"' not in code.replace(" ", ""):
+            errors.append(f"{path}: KeyboardWebAudioCapture must enforce WKContentRuleList block-all rule")
+        if "decisionHandler(.cancel)" not in code:
+            errors.append(f"{path}: KeyboardWebAudioCapture must enforce `decisionHandler(.cancel)` navigation guard")
 
     if "SFSpeechAudioBufferRecognitionRequest" in code:
         if not re.search(r"\.requiresOnDeviceRecognition\s*=\s*true\b", code):
@@ -122,10 +133,13 @@ def audit_macho_binary(path: Path) -> list[str]:
     if proc.returncode != 0:
         return [f"{path}: nm failed: {proc.stderr.strip()}"]
     errors: list[str] = []
+    is_widget = "VoiceWidgetExtension" in path.name
     for line in proc.stdout.splitlines():
         for token in FORBIDDEN_MACHO_SYMBOLS:
             if token in line:
                 errors.append(f"{path}: binary imports forbidden symbol `{line.strip()}`")
+        if is_widget and "WKWebView" in line:
+            errors.append(f"{path}: widget binary must not import WKWebView (`{line.strip()}`)")
     return errors
 
 
@@ -152,7 +166,8 @@ def verify_tree(root: Path, binaries: list[Path] | None = None) -> tuple[int, in
                 plist_files.append(p)
 
     for src in source_files:
-        errors.extend(audit_source_file(src))
+        is_scoped = src.as_posix().endswith(SCOPED_AUDIO_WEBVIEW_REL.as_posix())
+        errors.extend(audit_source_file(src, is_scoped_audio_webview=is_scoped))
     for pl in plist_files:
         errors.extend(audit_plist_file(pl))
     for binary in binaries or []:

@@ -183,6 +183,7 @@ public final class KeyboardCanvasView: UIView {
         self.backgroundColor = UIColor(hexString: theme.background)
 
         if oldState.voiceStatus == state.voiceStatus
+            && oldState.voiceSubtitle == state.voiceSubtitle
             && oldState.voiceRecording == state.voiceRecording
             && oldState.voiceError == state.voiceError
             && oldState.voiceNeedsBootstrap == state.voiceNeedsBootstrap
@@ -230,20 +231,12 @@ public final class KeyboardCanvasView: UIView {
         preeditSegments = display.segments
         pendingInitialLabel = display.pendingInitialLabel
 
-        let font = UIFont.systemFont(ofSize: 10.2 * theme.fontScale, weight: .bold)
-        let pillPadX: CGFloat = 4.5
-        let multi = preeditSegments.count > 1
+        let font = UIFont.systemFont(ofSize: 9.8 * theme.fontScale, weight: .bold)
+        let pillPadX: CGFloat = 4.2
         preeditSlotWidths = preeditSegments.map { seg in
-            let label: String
-            if seg.locked {
-                label = "✓\(seg.text)"
-            } else if seg.focused && multi {
-                label = "\(seg.text)▾"
-            } else {
-                label = seg.text
-            }
+            let label = seg.locked ? "✓\(seg.text)" : seg.text
             let textW = (label as NSString).size(withAttributes: [.font: font]).width
-            return max(24, textW + pillPadX * 2)
+            return max(22, textW + pillPadX * 2)
         }
     }
 
@@ -457,31 +450,17 @@ public final class KeyboardCanvasView: UIView {
 
         var x = leftEdge + 8
         let gap: CGFloat = 3
-        let multi = preeditSegments.count > 1
-        let pillFont = UIFont.systemFont(ofSize: 10.2 * theme.fontScale, weight: .bold)
+        let pillFont = UIFont.systemFont(ofSize: 9.8 * theme.fontScale, weight: .bold)
 
         for (idx, seg) in preeditSegments.enumerated() {
             if x >= labelRight { break }
-            let pillW = idx < preeditSlotWidths.count ? preeditSlotWidths[idx] : 28
+            let pillW = idx < preeditSlotWidths.count ? preeditSlotWidths[idx] : 24
             let pillRight = min(x + pillW, labelRight)
-            if pillRight - x < 14 { break }
-            let pillRect = CGRect(x: x, y: 1.5, width: pillRight - x, height: layoutEngine.preeditHeight - 3)
+            if pillRight - x < 12 { break }
+            let pillRect = CGRect(x: x, y: 1.2, width: pillRight - x, height: layoutEngine.preeditHeight - 2.6)
             let fill: UIColor = seg.focused ? p.accentPill : (seg.locked ? p.selected : p.controlSurface)
-            let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 4.5)
-            path.fill(with: fill)
-            if seg.focused {
-                p.accent.setStroke()
-                path.lineWidth = 0.9
-                path.stroke()
-            }
-            let text: String
-            if seg.locked {
-                text = "✓\(seg.text)"
-            } else if seg.focused && multi {
-                text = "\(seg.text)▾"
-            } else {
-                text = seg.text
-            }
+            UIBezierPath(roundedRect: pillRect, cornerRadius: 4).fill(with: fill)
+            let text = seg.locked ? "✓\(seg.text)" : seg.text
             let txtColor = (seg.locked || seg.focused) ? p.accent : p.foreground
             let size = (text as NSString).size(withAttributes: [.font: pillFont])
             let tx = max(pillRect.minX + 2.5, pillRect.midX - size.width / 2)
@@ -492,10 +471,10 @@ public final class KeyboardCanvasView: UIView {
 
         if !pendingInitialLabel.isEmpty && x + 16 < labelRight {
             let measured = (pendingInitialLabel as NSString).size(withAttributes: [.font: pillFont]).width
-            let pendingW = min(measured + 9, labelRight - x)
-            let pendingRect = CGRect(x: x, y: 1.5, width: pendingW, height: layoutEngine.preeditHeight - 3)
-            UIBezierPath(roundedRect: pendingRect, cornerRadius: 4.5).fill(with: p.accentPill)
-            drawLabel(pendingInitialLabel, in: pendingRect, size: 10, color: p.accent, bold: true, shrink: true)
+            let pendingW = min(measured + 8, labelRight - x)
+            let pendingRect = CGRect(x: x, y: 1.2, width: pendingW, height: layoutEngine.preeditHeight - 2.6)
+            UIBezierPath(roundedRect: pendingRect, cornerRadius: 4).fill(with: p.accentPill)
+            drawLabel(pendingInitialLabel, in: pendingRect, size: 9.4, color: p.accent, bold: true, shrink: true)
         }
     }
 
@@ -504,10 +483,10 @@ public final class KeyboardCanvasView: UIView {
         let btnH = min(66, bounds.height * 0.34)
         let btnTop = max(8, max(bounds.height - 14, btnH) - btnH)
 
-        // Compact centered floating voice status capsule (`v1.2.2` — no top bar text, no verbose subtitle)
-        let maxCardW: CGFloat = (uiState.voiceError || uiState.voiceNeedsBootstrap) ? 276 : 216
-        let cardW = min(min(max(availW - 56, 156), maxCardW), availW - 24)
-        let cardH = min(76, max(48, btnTop - 16))
+        let hasLivePreview = !uiState.voiceSubtitle.isEmpty
+        let maxCardW: CGFloat = (uiState.voiceError || uiState.voiceNeedsBootstrap || hasLivePreview) ? 292 : 216
+        let cardW = min(min(max(availW - 40, 156), maxCardW), availW - 20)
+        let cardH = min(hasLivePreview ? 88 : 76, max(48, btnTop - 14))
         let cx = (leftEdge + rightEdge) / 2.0
         let cy = btnTop * 0.52
         let cardRect = CGRect(x: cx - cardW / 2.0, y: cy - cardH / 2.0, width: cardW, height: cardH)
@@ -515,7 +494,7 @@ public final class KeyboardCanvasView: UIView {
         UIBezierPath(roundedRect: cardRect.offsetBy(dx: 0, dy: 1.0), cornerRadius: 18).fill(with: p.shadow)
         UIBezierPath(roundedRect: cardRect, cornerRadius: 18).fill(with: p.surface)
 
-        let waveCy = cardRect.minY + cardH * 0.38
+        let waveCy = cardRect.minY + cardH * (hasLivePreview ? 0.30 : 0.38)
         if uiState.voiceRecording {
             let norm = min(max(CGFloat(uiState.voiceLevel) / 9000.0, 0.08), 1.0)
             let weights: [CGFloat] = [0.32, 0.54, 0.78, 0.96, 1.0, 0.94, 0.76, 0.52, 0.30]
@@ -544,19 +523,35 @@ public final class KeyboardCanvasView: UIView {
         } else {
             conciseStatus = uiState.voiceStatus
         }
-        let statusRect = CGRect(
-            x: cardRect.minX + 12,
-            y: cardRect.minY + cardH * 0.60,
-            width: cardW - 24,
-            height: max(16, cardRect.maxY - 6 - (cardRect.minY + cardH * 0.60))
-        )
-        let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
-        drawLabel(conciseStatus, in: statusRect, size: 13.5, color: titleColor, bold: true, shrink: true)
+        if hasLivePreview {
+            let statusRect = CGRect(x: cardRect.minX + 12, y: cardRect.minY + cardH * 0.50, width: cardW - 24, height: 18)
+            let subRect = CGRect(x: cardRect.minX + 12, y: cardRect.minY + cardH * 0.71, width: cardW - 24, height: 18)
+            let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
+            drawLabel(conciseStatus, in: statusRect, size: 12.5, color: titleColor, bold: true, shrink: true)
+            drawLabel(uiState.voiceSubtitle, in: subRect, size: 11.5, color: p.muted, bold: false, shrink: true)
+        } else {
+            let statusRect = CGRect(
+                x: cardRect.minX + 12,
+                y: cardRect.minY + cardH * 0.60,
+                width: cardW - 24,
+                height: max(16, cardRect.maxY - 6 - (cardRect.minY + cardH * 0.60))
+            )
+            let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
+            drawLabel(conciseStatus, in: statusRect, size: 13.5, color: titleColor, bold: true, shrink: true)
+        }
     }
 
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
-        if key.control.hasPrefix("preedit_slot_") { return }
-        var keyRect = key.bounds
+        var visualBounds = key.bounds
+        // Keep full 0..50pt touch bounds for Chinese header candidates & expand button, while shifting
+        // their visual box below the 14pt compact pinyin strip (`14..50pt` = `36pt` clean visual box)
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty
+            && visualBounds.minY == 0 && visualBounds.maxY == layoutEngine.headerHeight
+            && (key.gesture == .stripScroll || key.control == "expand" || key.action == .clear) {
+            visualBounds.origin.y = layoutEngine.preeditHeight
+            visualBounds.size.height = max(0, layoutEngine.headerHeight - layoutEngine.preeditHeight)
+        }
+        var keyRect = visualBounds
         let down = activePress.map {
             !$0.leftBounds && $0.key.bounds == key.bounds && $0.key.action == key.action && $0.key.control == key.control
         } ?? false
@@ -685,11 +680,11 @@ public final class KeyboardCanvasView: UIView {
 
             if key.gesture == .stripScroll && !key.accent && !key.aiHighlight && !down {
                 ctx.setFillColor(p.candidateDivider.cgColor)
-                ctx.fill(CGRect(x: key.bounds.maxX - 0.7, y: key.bounds.midY - 6.5, width: 0.7, height: 13))
+                ctx.fill(CGRect(x: visualBounds.maxX - 0.7, y: visualBounds.midY - 6.5, width: 0.7, height: 13))
             }
             if key.control == "expand" || key.control == "clear_predictions" {
                 ctx.setFillColor(p.candidateDivider.cgColor)
-                ctx.fill(CGRect(x: key.bounds.minX, y: key.bounds.midY - 8, width: 0.7, height: 16))
+                ctx.fill(CGRect(x: visualBounds.minX, y: visualBounds.midY - 8, width: 0.7, height: 16))
             }
         }
 
@@ -745,7 +740,7 @@ public final class KeyboardCanvasView: UIView {
             } else if key.control == "globe_switch" {
                 drawGlobeIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.plain && key.control == "expand" {
-                drawChevronIcon(ctx: ctx, bounds: key.bounds, up: expanded, color: down ? p.accent : p.muted)
+                drawChevronIcon(ctx: ctx, bounds: visualBounds, up: expanded, color: down ? p.accent : p.muted)
             } else if key.action == .backspace {
                 drawBackspaceIcon(ctx: ctx, bounds: keyRect, color: p.foreground)
             } else {
@@ -1253,16 +1248,33 @@ public final class KeyboardCanvasView: UIView {
 
         switch press.key.gesture {
         case .sideScroll:
-            if abs(dy) > 8 || press.dragged {
+            if !press.dragged {
+                let outX = pt.x < press.key.bounds.minX - 24 || pt.x > press.key.bounds.maxX + 24
+                if press.leftBounds != outX {
+                    press.leftBounds = outX
+                    setNeedsDisplay()
+                }
+            }
+            if abs(dy) > 12 || press.dragged {
                 press.dragged = true
+                press.leftBounds = false
                 press.lastPoint = pt
                 sideOffset = min(max(sideOffset - stepDy, 0), layoutEngine.sideLimit)
                 rebuildKeys()
                 setNeedsDisplay()
             }
         case .stripScroll:
-            if abs(dx) > 8 || press.dragged {
+            if !press.dragged {
+                let outY = pt.y < -18 || pt.y > press.key.bounds.maxY + 22
+                if press.leftBounds != outY {
+                    press.leftBounds = outY
+                    if outY { candidateLongPressItem?.cancel() }
+                    setNeedsDisplay()
+                }
+            }
+            if abs(dx) > 12 || press.dragged {
                 press.dragged = true
+                press.leftBounds = false
                 press.lastPoint = pt
                 cancelTimers()
                 stripOffset = min(max(stripOffset - stepDx, 0), layoutEngine.stripLimit)
@@ -1270,8 +1282,17 @@ public final class KeyboardCanvasView: UIView {
                 setNeedsDisplay()
             }
         case .gridScroll:
-            if abs(dy) > 8 || press.dragged {
+            if !press.dragged {
+                let outX = pt.x < press.key.bounds.minX - 24 || pt.x > press.key.bounds.maxX + 24
+                if press.leftBounds != outX {
+                    press.leftBounds = outX
+                    if outX { candidateLongPressItem?.cancel() }
+                    setNeedsDisplay()
+                }
+            }
+            if abs(dy) > 12 || press.dragged {
                 press.dragged = true
+                press.leftBounds = false
                 press.lastPoint = pt
                 cancelTimers()
                 gridOffset = min(max(gridOffset - stepDy, 0), layoutEngine.gridLimit)
@@ -1374,12 +1395,18 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if let action = key.action {
+            if case .select = action, expanded {
+                expanded = false
+                gridOffset = 0
+            }
             onAction?(action)
             if shiftState == .once, case .text = action {
                 shiftState = .lower
                 rebuildKeys()
             } else if shiftState == .once, case .pinyin = action {
                 shiftState = .lower
+                rebuildKeys()
+            } else if case .select = action {
                 rebuildKeys()
             }
         }
@@ -1431,13 +1458,13 @@ public final class KeyboardCanvasView: UIView {
 
     private func scheduleCandidateLongPress(candidate: Candidate, for press: ActivePress) {
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.activePress === press, !press.dragged else { return }
+            guard let self, self.activePress === press, !press.dragged, !press.leftBounds else { return }
             press.consumed = true
             self.triggerHaptic(heavy: true)
             self.onAction?(.pin(candidate))
         }
         candidateLongPressItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(450), execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(800), execute: item)
     }
 
     private func scheduleSecondaryHold(for press: ActivePress) {

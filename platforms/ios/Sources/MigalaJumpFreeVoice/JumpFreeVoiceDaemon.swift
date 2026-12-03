@@ -96,9 +96,10 @@ public final class AVAudioEngineCaptureSource: PcmCaptureSource {
     }
 
     private func configureAndActivateSession(_ session: AVAudioSession) throws {
-        // Avoid `.measurement` mode with `.defaultToSpeaker`/`.allowBluetooth` which throws OSStatus -50 on iPhones!
+        // Use `.allowBluetoothA2DP` (never `.allowBluetooth` HFP in standby, and never force 16kHz system rate)
+        // so AirPods / system audio remain at full stereo quality and keyboard haptics stay active!
         let attempts: [(AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)] = [
-            (.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker, .allowBluetooth]),
+            (.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]),
             (.playAndRecord, .default, [.mixWithOthers, .defaultToSpeaker]),
             (.record, .default, [.mixWithOthers]),
             (.record, .default, []),
@@ -117,7 +118,7 @@ public final class AVAudioEngineCaptureSource: PcmCaptureSource {
         if !configured, let lastError {
             throw AsrEngineError.loadFailed("音频会话配置失败（\(lastError.localizedDescription)）")
         }
-        try? session.setPreferredSampleRate(Double(MigalaVoiceSampleRate))
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try? session.setPreferredIOBufferDuration(0.02)
         do {
             try session.setActive(true, options: [])

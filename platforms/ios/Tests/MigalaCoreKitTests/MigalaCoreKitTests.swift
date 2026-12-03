@@ -247,12 +247,22 @@ final class MigalaCoreKitTests: XCTestCase {
             preeditSlotWidths: [44, 44],
             candidateWidth: { CGFloat($0.count * 18 + 24) }
         )
-        // Dynamic Chinese return key becomes `确定` while composing, with compact 16pt preedit strip + 34pt candidate strip!
+        // Dynamic Chinese return key becomes `确定` while composing, with visual-only 14pt preedit strip + full 50pt candidate hit-boxes!
         XCTAssertEqual(t9Keys.first(where: { $0.control == "return_key" })?.label, "确定")
-        XCTAssertEqual(t9Keys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height, 16)
+        XCTAssertFalse(t9Keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }))
         let firstT9Cand = t9Keys.first(where: { if case .select = $0.action { return true }; return false })
-        XCTAssertEqual(firstT9Cand?.bounds.minY, 16)
-        XCTAssertEqual(firstT9Cand?.bounds.height, 34)
+        XCTAssertEqual(firstT9Cand?.bounds.minY, 0)
+        XCTAssertEqual(firstT9Cand?.bounds.height, 50)
+
+        // Verify candidate selection resolves native index by Candidate identity even if UI index was shifted by AI reranker!
+        if let tongGuo = renderedState.composition.candidates.first(where: { $0.text != "中国" && $0.consumedSyllables == 2 }) {
+            coord.accept(.select(index: 0, candidate: tongGuo))
+            Thread.sleep(forTimeInterval: 0.08)
+            XCTAssertEqual(editor.before, tongGuo.text)
+            editor.before = ""
+            for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
+            Thread.sleep(forTimeInterval: 0.08)
+        }
 
         // Unified bottom-row horizontal zones across T9 Chinese, 26-key Chinese, and 26-key English
         let idleState = KeyboardUiState()

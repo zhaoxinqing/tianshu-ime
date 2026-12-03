@@ -36,6 +36,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private var engineSchemeRevision: Int64 = -1
     private var engineMode: MigalaInputMode?
     private var engineFuzzyFlags: UInt32 = UInt32.max
+    private var rawEngineCandidates: [Candidate] = [] // worker queue only
 
     private var desiredSchemeRevision: Int64 = 0
     private var generation: Int64 = 0
@@ -109,6 +110,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 guard let self else { return }
                 guard let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
                 native.clear()
+                self.rawEngineCandidates = []
                 native.setContext(leftContext)
                 _ = token
             }
@@ -134,6 +136,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         publish()
 
         worker.async { [weak self] in
+            self?.rawEngineCandidates = []
             self?.engine?.clear()
             self?.engine?.setContext(nil)
         }
@@ -395,8 +398,10 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 return
             }
             guard state.composition.active else { return }
-            runEngineMutation { native in
-                native.selectCandidate(index)
+            runEngineMutation { [weak self] native in
+                let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) ?? index
+                guard resolvedIndex >= 0 else { return false }
+                return native.selectCandidate(resolvedIndex)
             }
 
         case .lock(let choice):
@@ -479,10 +484,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         case .text(let value, let cursorInsidePair):
             if MigalaPanels.isChinese(panel) && state.composition.active {
                 if value == " " {
-                    // Spacebar commits top candidate when composing!
-                    if !state.composition.candidates.isEmpty {
-                        runEngineMutation { native in
-                            native.selectCandidate(0)
+                    // Spacebar commits top visible candidate (respecting AI reranker order) when composing!
+                    if let topCand = state.composition.candidates.first {
+                        runEngineMutation { [weak self] native in
+                            let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: 0, candidate: topCand) ?? 0
+                            return native.selectCandidate(max(0, resolvedIndex))
                         }
                         return
                     } else {
@@ -549,6 +555,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         publish()
 
         worker.async { [weak self] in
+            self?.rawEngineCandidates = []
             self?.engine?.clear()
             if clearContext {
                 self?.engine?.setContext(nil)
@@ -770,12 +777,30 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         }
     }
 
+    private func resolveNativeCandidateIndex(uiIndex: Int, candidate: Candidate) -> Int {
+        if uiIndex >= 0 && uiIndex < rawEngineCandidates.count && sameCandidate(rawEngineCandidates[uiIndex], candidate) {
+            return uiIndex
+        }
+        if let exact = rawEngineCandidates.firstIndex(where: { sameCandidate($0, candidate) }) {
+            return exact
+        }
+        if let byText = rawEngineCandidates.firstIndex(where: { $0.text == candidate.text && $0.consumedSyllables == candidate.consumedSyllables }) {
+            return byText
+        }
+        return uiIndex
+    }
+
+    private func sameCandidate(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
+        lhs.text == rhs.text && lhs.pinyin == rhs.pinyin && lhs.consumedSyllables == rhs.consumedSyllables
+    }
+
     private func deliverSnapshotFromWorker(
         _ snap: MigalaEngineSnapshot,
         compRev: Int64,
         context: String,
         allowAi: Bool
     ) {
+        rawEngineCandidates = snap.composition.candidates
         var effectiveComp = snap.composition
         var promotedText: String?
         var nextContext = context

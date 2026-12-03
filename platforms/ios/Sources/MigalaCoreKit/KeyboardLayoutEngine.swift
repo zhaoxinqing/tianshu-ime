@@ -72,7 +72,7 @@ public struct LayoutKey: Equatable, Sendable {
 public final class KeyboardLayoutEngine {
     public static let defaultHeaderPt: CGFloat = 50
     public static let defaultBodyPt: CGFloat = 216
-    public static let defaultPreeditPt: CGFloat = 16
+    public static let defaultPreeditPt: CGFloat = 14
 
     // Unified bottom-row horizontal zone boundaries across Chinese T9, Chinese 26-key, English 26-key, Number, and Symbol panels:
     // [ 123 (0..0.158) ] [ 符 (0.158..0.285) ] [ Space (0.285..0.680) ] [ 中/英 (0.680..0.836) ] [ Enter (0.836..1.0) ]
@@ -485,32 +485,13 @@ public final class KeyboardLayoutEngine {
             return false
         }
 
-        // Compact clickable per-syllable preedit capsules (`[zhong ▾] [guo]`) across T9 & 26-key Chinese (16pt height, leaving 34pt for candidates)
-        if showPreedit && state.composition.active && !preeditSlotWidths.isEmpty {
-            var px = 8 * pt
-            let gap = 4 * pt
-            let maxRight = width - 58 * pt
-            for (idx, w) in preeditSlotWidths.enumerated() {
-                if px < maxRight && w > 0 {
-                    let right = min(px + w, maxRight)
-                    keys.append(LayoutKey(
-                        label: "",
-                        bounds: CGRect(x: px, y: 0, width: right - px, height: preeditHeight),
-                        action: .focusSlot(idx),
-                        control: "preedit_slot_\(idx)",
-                        plain: true
-                    ))
-                    px = right + gap
-                }
-            }
-        }
-
+        // Top compact 14pt pinyin strip is drawn purely visually in KeyboardCanvasView so upper-header
+        // thumb taps NEVER misfire `focusSlot` or hit a dead zone; every candidate & `[∨]` gets the
+        // full `0..headerHeight` (`50pt`) vertical touch hit-box!
         let candidates = state.composition.candidates
-        let candidateTop = (showPreedit && state.composition.active) ? preeditHeight : 0
-        let candidateH = headerHeight - candidateTop
         if !candidates.isEmpty {
             let edge = max(0, width - 42 * pt)
-            let stripRect = CGRect(x: 0, y: candidateTop, width: edge, height: candidateH)
+            let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = candidates.enumerated().map { idx, cand -> CGFloat in
                 let extra: CGFloat = (idx == 0 && state.aiPromotedText == cand.text) ? 14 * pt : 0
                 return min(max(candidateWidth(cand.text) + extra, 46 * pt), max(46 * pt, edge))
@@ -525,7 +506,7 @@ public final class KeyboardLayoutEngine {
                 if right > 0 && left < edge {
                     keys.append(LayoutKey(
                         label: cand.text,
-                        bounds: CGRect(x: left, y: candidateTop, width: w, height: candidateH),
+                        bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
                         action: .select(index: index, candidate: cand),
                         gesture: .stripScroll,
                         accent: index == 0 || cand.pinned,
@@ -539,14 +520,14 @@ public final class KeyboardLayoutEngine {
             }
             keys.append(LayoutKey(
                 label: expanded ? "∧" : "∨",
-                bounds: CGRect(x: edge, y: candidateTop, width: width - edge, height: candidateH),
+                bounds: CGRect(x: edge, y: 0, width: width - edge, height: headerHeight),
                 control: "expand",
                 plain: true
             ))
         } else if state.composition.active {
             keys.append(LayoutKey(
                 label: "清空",
-                bounds: CGRect(x: width - 56 * pt, y: candidateTop, width: 50 * pt, height: candidateH),
+                bounds: CGRect(x: width - 56 * pt, y: 0, width: 50 * pt, height: headerHeight),
                 action: .clear,
                 plain: true,
                 mutedText: true

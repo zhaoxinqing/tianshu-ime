@@ -94,6 +94,8 @@ final class JumpFreeVoiceTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let prefs = ImePreferences(defaults: defaults, notifyDarwin: false)
+        XCTAssertEqual(prefs.settings().voiceStandbyPolicy, .onDemandOnly)
+        prefs.update { $0.voiceStandbyPolicy = .smart3Min }
         let voiceStore = VoiceModelStore(root: container.voiceModelsRoot)
         let ipc = VoiceIpcBus(container: container)
 
@@ -135,6 +137,8 @@ final class JumpFreeVoiceTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let prefs = ImePreferences(defaults: defaults, notifyDarwin: false)
+        XCTAssertEqual(prefs.settings().voiceStandbyPolicy, .onDemandOnly)
+        prefs.update { $0.voiceStandbyPolicy = .smart3Min }
         let voiceStore = VoiceModelStore(root: container.voiceModelsRoot)
 
         let capture = SyntheticPcmCaptureSource()

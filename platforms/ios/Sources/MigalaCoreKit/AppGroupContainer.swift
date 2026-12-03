@@ -209,6 +209,7 @@ public final class AppGroupContainer: @unchecked Sendable {
     public var textRerankerModelsRoot: URL { subdir("text-reranker-models") }
     public var voiceIpcDir: URL { subdir("voice-ipc") }
     public var voiceBootstrapReadyURL: URL { voiceIpcDir.appendingPathComponent("bootstrap_ready.flag") }
+    public var voicePermissionsReadyURL: URL { voiceIpcDir.appendingPathComponent("permissions_ready.flag") }
 
     public var isVoiceBootstrapReady: Bool {
         FileManager.default.fileExists(atPath: voiceBootstrapReadyURL.path)
@@ -216,6 +217,14 @@ public final class AppGroupContainer: @unchecked Sendable {
 
     public func markVoiceBootstrapReady() {
         try? atomicWrite(Data("1".utf8), to: voiceBootstrapReadyURL)
+    }
+
+    public var isVoicePermissionsAuthorized: Bool {
+        FileManager.default.fileExists(atPath: voicePermissionsReadyURL.path)
+    }
+
+    public func markVoicePermissionsAuthorized() {
+        try? atomicWrite(Data("1".utf8), to: voicePermissionsReadyURL)
     }
 
     /// Atomically installs `sys_dict.bin` from app/extension bundle if missing or size differs,
@@ -320,7 +329,7 @@ public final class ImePreferences: @unchecked Sendable {
         let oneHanded = OneHandedMode.fromCode(defaults.integer(forKey: Keys.oneHanded))
         let fuzzy = UInt32(bitPattern: Int32(truncatingIfNeeded: defaults.integer(forKey: Keys.fuzzyFlags)))
         let phrases = parsePhrases(defaults.string(forKey: Keys.quickPhrases))
-        let standby = VoiceStandbyPolicy(rawValue: defaults.string(forKey: Keys.voiceStandby) ?? "") ?? .smart3Min
+        let standby = VoiceStandbyPolicy(rawValue: defaults.string(forKey: Keys.voiceStandby) ?? "") ?? .onDemandOnly
         let voicePref = VoiceEnginePreference(rawValue: defaults.string(forKey: Keys.voiceEngine) ?? "") ?? .autoPreferSenseVoice
 
         return KeyboardSettings(

@@ -41,7 +41,10 @@ let package = Package(
         .target(
             name: "MigalaUI",
             dependencies: ["MigalaCoreKit", "MigalaJumpFreeVoice"],
-            path: "Sources/MigalaUI"
+            path: "Sources/MigalaUI",
+            linkerSettings: [
+                .linkedFramework("WebKit", .when(platforms: [.iOS])),
+            ]
         ),
         .executableTarget(
             name: "MigalaVerify",

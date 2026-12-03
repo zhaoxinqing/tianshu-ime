@@ -18,14 +18,23 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
     private let lock = NSLock()
     private var mode: VoiceIpcMode = .dictation
     private var segmentHandler: ((String) -> Void)?
+    private var partialHandler: ((String) -> Void)?
+    private var contextualHints: [String] = []
     private var latestTranscript: String = ""
     private var committedPrefixLength: Int = 0
     private var silenceFramesCount: Int = 0
     private let finishSema = DispatchSemaphore(value: 0)
     private var finishedFinal = false
 
-    public init(locale: Locale = Locale(identifier: "zh-CN")) {
+    public init(locale: Locale = Locale(identifier: "zh-CN"), contextualStrings: [String] = []) {
         self.locale = locale
+        self.contextualHints = contextualStrings
+    }
+
+    public func setPartialHandler(_ handler: ((String) -> Void)?) {
+        lock.withLock {
+            self.partialHandler = handler
+        }
     }
 
     deinit {
@@ -110,6 +119,9 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
         // CRITICAL PRIVACY INVARIANT: Strictly forbid server/cloud recognition!
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
+        if !contextualHints.isEmpty {
+            req.contextualStrings = Array(contextualHints.prefix(80))
+        }
         if #available(iOS 16.0, macOS 13.0, *) {
             req.addsPunctuation = true
         }
@@ -127,9 +139,17 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
         self.task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             guard let self else { return }
             var signalDone = false
+            var livePreview: String?
+            var partialCb: ((String) -> Void)?
             self.lock.withLock {
                 if let result {
-                    self.latestTranscript = result.bestTranscription.formattedString
+                    let full = result.bestTranscription.formattedString
+                    self.latestTranscript = full
+                    if full.count >= self.committedPrefixLength {
+                        let startIdx = full.index(full.startIndex, offsetBy: self.committedPrefixLength)
+                        livePreview = String(full[startIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        partialCb = self.partialHandler
+                    }
                     if result.isFinal {
                         self.finishedFinal = true
                         signalDone = true
@@ -139,6 +159,9 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
                     self.finishedFinal = true
                     signalDone = true
                 }
+            }
+            if let livePreview, let partialCb {
+                partialCb(livePreview)
             }
             if signalDone {
                 self.finishSema.signal()

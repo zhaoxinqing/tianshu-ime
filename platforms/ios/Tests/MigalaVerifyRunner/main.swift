@@ -160,9 +160,22 @@ func runAllChecks() throws {
     bridge.clear()
 
     verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin")
+    for ch in "shan" { bridge.inputPinyin(ch) }
+    verify(bridge.snapshot()?.composition.candidates.first?.text == "山", "Exact syllable shan puts 山 at #1 ahead of prefix shang 上")
+    bridge.clear()
+
     for ch in "ylsf" { bridge.inputPinyin(ch) }
     verify(bridge.snapshot()?.composition.candidates.contains(where: { $0.text == "一路顺风" }) == true, "Super Jianpin ylsf -> 一路顺风")
     bridge.clear()
+
+    verify(bridge.setMode(.t9Shuangpin), "Switch back to T9Shuangpin")
+    for ch in "8484" { bridge.inputKey(ch) }
+    verify(bridge.lockSyllable(slot: 0, spelling: "zhi") && bridge.lockSyllable(slot: 1, spelling: "shi"), "Lock zhi + shi on 8484")
+    let zhishiTop6 = (bridge.snapshot()?.composition.candidates ?? []).prefix(6).map(\.text)
+    verify(zhishiTop6.contains("知识") && zhishiTop6.contains("只是") && !zhishiTop6.contains("知是"), "Real 2-char words preserved without fake char-splice 知是")
+    bridge.clear()
+
+    verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin for mixed EN")
 
     for ch in "lianjiewifi" { bridge.inputPinyin(ch) }
     verify(bridge.snapshot()?.composition.candidates.contains(where: { $0.text.lowercased() == "连接wifi" }) == true, "Mixed EN lianjiewifi -> 连接WiFi")
@@ -249,9 +262,10 @@ func runAllChecks() throws {
         candidateWidth: { CGFloat($0.count * 18 + 24) }
     )
     verify(keys.first(where: { $0.control == "return_key" })?.label == "确定", "Return key switches to 确定 during composition")
-    verify(keys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height == 16, "9-key T9 renders compact 16pt clickable preedit capsules")
+    verify(!keys.contains(where: { $0.control.hasPrefix("preedit_slot_") }), "Top 14pt pinyin strip is visual-only with zero preedit_slot_ touch landmines")
     let topT9Cand = keys.first(where: { if case .select = $0.action { return true }; return false })
-    verify(topT9Cand?.bounds.minY == 16 && topT9Cand?.bounds.height == 34, "9-key T9 candidate occupies 34pt below 16pt preedit strip")
+    verify(topT9Cand?.bounds.minY == 0 && topT9Cand?.bounds.height == 50, "9-key T9 candidate exposes full 0..50pt vertical touch hit-box")
+    verify(keys.first(where: { $0.control == "expand" })?.bounds.height == 50, "Expand chevron exposes full 0..50pt vertical touch hit-box")
 
     let fullPinyinKeys = layout.build(
         panel: MigalaPanels.fullPinyin,
@@ -261,7 +275,8 @@ func runAllChecks() throws {
         preeditSlotWidths: [44, 44],
         candidateWidth: { CGFloat($0.count * 18 + 24) }
     )
-    verify(fullPinyinKeys.first(where: { $0.control == "preedit_slot_0" })?.bounds.height == 16, "26-key FullPinyin renders compact 16pt preedit capsules")
+    let topQwertyCand = fullPinyinKeys.first(where: { if case .select = $0.action { return true }; return false })
+    verify(topQwertyCand?.bounds.minY == 0 && topQwertyCand?.bounds.height == 50, "26-key FullPinyin candidate exposes full 0..50pt vertical touch hit-box")
 
     // Verify strict bottom-row horizontal alignment across T9 Chinese, 26-key Chinese, English, Number & Symbols
     let idleUi = KeyboardUiState()
@@ -360,6 +375,8 @@ func runAllChecks() throws {
     let defaults4 = UserDefaults(suiteName: suite4)!
     defer { defaults4.removePersistentDomain(forName: suite4) }
     let prefs4 = ImePreferences(defaults: defaults4, notifyDarwin: false)
+    verify(prefs4.settings().voiceStandbyPolicy == .onDemandOnly, "Default iOS voice policy is onDemandOnly (zero persistent Dynamic Island yellow dot)")
+    prefs4.update { $0.voiceStandbyPolicy = .smart3Min } // Explicitly enable warm standby to verify optional SenseVoice daemon IPC
     let vStore4 = VoiceModelStore(root: container4.voiceModelsRoot)
 
     let synthCapture = SyntheticCapture()
