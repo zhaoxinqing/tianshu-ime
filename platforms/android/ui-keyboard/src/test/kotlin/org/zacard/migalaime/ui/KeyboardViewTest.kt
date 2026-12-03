@@ -339,11 +339,13 @@ class KeyboardViewTest {
         }
         val pinyin = PinyinChoice(0, "zhou")
         view.render(KeyboardUiState(Composition("8166", listOf(8, 1, 6, 6), candidates = candidates, pinyinChoices = listOf(pinyin))))
-        // 9-key Chinese hides top preedit bar so candidates occupy the full 50dp header height!
+        // Both 9-key T9 and 26-key Chinese display a compact 16dp top preedit strip (`preedit_slot_0`, `preedit_slot_1`),
+        // leaving a generous 34dp height for candidate characters!
         val topStripCand = view.keys.first { it.gesture == Gesture.StripScroll }
-        assertEquals(0f, topStripCand.bounds.top)
-        assertEquals(50f * view.resources.displayMetrics.density, topStripCand.bounds.height(), 0.5f)
-        assertFalse(view.keys.any { it.control.startsWith("preedit_slot_") })
+        assertEquals(16f * view.resources.displayMetrics.density, topStripCand.bounds.top, 0.5f)
+        assertEquals(34f * view.resources.displayMetrics.density, topStripCand.bounds.height(), 0.5f)
+        assertTrue(view.keys.any { it.control == "preedit_slot_0" })
+        assertTrue(view.keys.any { it.control == "preedit_slot_1" })
         view.tap("zhou")
         view.tap("∨")
         assertTrue(view.keys.any { it.label == "候选8" && it.gesture == Gesture.GridScroll })
@@ -526,6 +528,105 @@ class KeyboardViewTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(260))
         zh.touch(MotionEvent.ACTION_UP, composingSpace)
         assertEquals(listOf(KeyboardAction.Text(" ")), actions)
+    }
+
+    @Test
+    fun unifiedBottomRowMaintainsExactRelativeOrderAndThumbToggleCoordinatesAcrossPanels() {
+        val zhT9 = keyboard(Panels.Chinese)
+        val zhQwerty = keyboard(Panels.FullPinyin).also {
+            it.render(KeyboardUiState(settings = KeyboardSettings(haptics = false, chineseMode = org.zacard.migalaime.spi.ChineseInputMode.QwertyQuanpin)))
+        }
+        val enQwerty = keyboard(Panels.English)
+        val numPad = keyboard(Panels.Number)
+        val symPad = keyboard(Panels.Symbols)
+        val density = zhT9.resources.displayMetrics.density
+
+        fun bottomRowSummary(view: KeyboardView): List<Key> {
+            val bottomY = view.height - 12 * density
+            return view.keys
+                .filter { it.bounds.top < bottomY && it.bounds.bottom >= bottomY && it.action != null }
+                .sortedBy { it.bounds.left }
+        }
+
+        val t9Row = bottomRowSummary(zhT9)
+        val qwertyCnRow = bottomRowSummary(zhQwerty)
+        val qwertyEnRow = bottomRowSummary(enQwerty)
+
+        assertEquals(listOf("123", "符", "空格", "中 / 英", "换行"), t9Row.map { it.label })
+        assertEquals(listOf("123", "符", "空格", "中 / 英", "换行"), qwertyCnRow.map { it.label })
+        assertEquals(listOf("123", "符", "␣", "中 / 英", "换行"), qwertyEnRow.map { it.label })
+
+        // Every bottom-row slot shares exact horizontal hit-zones across T9 Chinese, 26-key Chinese, and 26-key English
+        for (slot in 0 until 5) {
+            assertEquals("Slot $slot left mismatch T9 vs 26-CN", t9Row[slot].bounds.left, qwertyCnRow[slot].bounds.left, 0.5f)
+            assertEquals("Slot $slot right mismatch T9 vs 26-CN", t9Row[slot].bounds.right, qwertyCnRow[slot].bounds.right, 0.5f)
+            assertEquals("Slot $slot left mismatch T9 vs 26-EN", t9Row[slot].bounds.left, qwertyEnRow[slot].bounds.left, 0.5f)
+            assertEquals("Slot $slot right mismatch T9 vs 26-EN", t9Row[slot].bounds.right, qwertyEnRow[slot].bounds.right, 0.5f)
+            assertTrue("Slot $slot comfortable touch width", t9Row[slot].bounds.width() >= 44 * density)
+        }
+
+        // Thumb-toggle invariant: tapping the exact same (x, y) pixel toggles Chinese <-> English without jumping!
+        actions.clear()
+        val langCenter = RectF(t9Row[3].bounds)
+        zhT9.tap(langCenter)
+        enQwerty.tap(langCenter)
+        zhQwerty.tap(langCenter)
+        enQwerty.tap(langCenter)
+        assertEquals(
+            listOf(
+                KeyboardAction.Switch(Panels.English),
+                KeyboardAction.Switch(Panels.Chinese),
+                KeyboardAction.Switch(Panels.English),
+                KeyboardAction.Switch(Panels.Chinese),
+            ),
+            actions,
+        )
+
+        // Number & Symbol round-trip invariant: [123] <-> Number [返回] and [符] <-> Symbols [返回] share exact coordinates
+        actions.clear()
+        val numCenter = RectF(t9Row[0].bounds)
+        val symCenter = RectF(t9Row[1].bounds)
+        enQwerty.tap(numCenter)
+        numPad.tap(numCenter)
+        enQwerty.tap(symCenter)
+        symPad.tap(symCenter)
+        assertEquals(
+            listOf(
+                KeyboardAction.Switch(Panels.Number),
+                KeyboardAction.Return,
+                KeyboardAction.Switch(Panels.Symbols),
+                KeyboardAction.Return,
+            ),
+            actions,
+        )
+
+        // Quick `,` and `.` remain accessible via swipe-up on [符] and [中 / 英] in English without shifting keys
+        actions.clear()
+        val symFinger = symCenter.finger(0)
+        enQwerty.touch(MotionEvent.ACTION_DOWN, symFinger)
+        enQwerty.touch(MotionEvent.ACTION_MOVE, symFinger.copy(y = symFinger.y - 28 * density))
+        enQwerty.touch(MotionEvent.ACTION_UP, symFinger.copy(y = symFinger.y - 28 * density))
+        val langFinger = langCenter.finger(0)
+        enQwerty.touch(MotionEvent.ACTION_DOWN, langFinger)
+        enQwerty.touch(MotionEvent.ACTION_MOVE, langFinger.copy(y = langFinger.y - 28 * density))
+        enQwerty.touch(MotionEvent.ACTION_UP, langFinger.copy(y = langFinger.y - 28 * density))
+        assertEquals(listOf(KeyboardAction.Text(","), KeyboardAction.Text(".")), actions)
+
+        // English panel swaps top toolbar to Candidate Strip & Expand Grid when English prefix composition is active
+        actions.clear()
+        val enCands = listOf(
+            Candidate("hel", "@en", CandidateKind.Prefix, 1),
+            Candidate("hello", "@en", CandidateKind.Word, 1),
+            Candidate("help", "@en", CandidateKind.Word, 1),
+            Candidate("health", "@en", CandidateKind.Word, 1, corrected = true),
+        )
+        enQwerty.render(KeyboardUiState(composition = Composition(preedit = "hel", candidates = enCands), settings = KeyboardSettings(haptics = false)))
+        assertTrue(enQwerty.keys.any { it.label == "hello" && it.gesture == Gesture.StripScroll })
+        assertTrue(enQwerty.keys.any { it.label == "health" && it.typoHighlight })
+        enQwerty.tap("∨")
+        val gridHello = enQwerty.keys.single { it.label == "hello" && it.gesture == Gesture.GridScroll }
+        enQwerty.tap(gridHello.bounds)
+        assertEquals(listOf(KeyboardAction.Select(1, enCands[1])), actions)
     }
 
     private fun keyboard(panel: String = Panels.Chinese) = KeyboardView(context, panel, keyboardTheme(context), actions::add).apply {

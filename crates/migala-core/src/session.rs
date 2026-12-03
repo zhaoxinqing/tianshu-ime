@@ -5,12 +5,13 @@ use crate::{
     decoder::{decode, UserCache},
     dictionary::StaticDictionary,
     digit,
+    english::suggest_words,
     full_pinyin::t9_code_of,
     fuzzy::FuzzyConfig,
     invalid,
     predict::predict_next_words,
-    user_dict::pinyin_text,
-    DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, MAX_SYLLABLES,
+    user_dict::{pinyin_text, ENGLISH_TAG},
+    DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, UserWord, MAX_SYLLABLES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -633,6 +634,7 @@ pub struct MigalaEngine {
     aux: LexiconAux,
     user: UserDict,
     user_cache: UserCache,
+    en_user_cache: Vec<UserWord>,
     user_cache_version: u64,
     session: InputSession,
     action: KeyAction,
@@ -660,6 +662,7 @@ impl MigalaEngine {
             aux,
             user,
             user_cache: UserCache::new(),
+            en_user_cache: Vec::new(),
             user_cache_version: 0,
             session: InputSession::default(),
             action: KeyAction::NoOp,
@@ -737,7 +740,9 @@ impl MigalaEngine {
     fn ensure_user_cache(&mut self) -> Result<()> {
         let version = self.user.version();
         if self.user_cache_version != version {
-            self.user_cache = self.user.load_grouped()?;
+            let (grouped, english) = self.user.load_all_split()?;
+            self.user_cache = grouped;
+            self.en_user_cache = english;
             self.user_cache_version = version;
         }
         Ok(())
@@ -1162,6 +1167,22 @@ impl MigalaEngine {
             self.last_committed_static_id,
             limit,
         ))
+    }
+
+    /// Generate offline English prefix completions, contractions, case-preserving variants,
+    /// typo/transposition corrections, and `@en` personal user-dictionary boosts.
+    pub fn suggest_english(&mut self, prefix: &str, limit: usize) -> Result<Vec<Candidate>> {
+        self.ensure_user_cache()?;
+        Ok(suggest_words(
+            prefix,
+            &self.en_user_cache,
+            limit.clamp(1, 32),
+        ))
+    }
+
+    /// Record/boost an English word in `UserDict` under the `@en` namespace.
+    pub fn learn_english(&mut self, word: &str) -> Result<()> {
+        self.user.learn(word, ENGLISH_TAG, 1)
     }
 
     fn refresh(&mut self) -> Result<()> {

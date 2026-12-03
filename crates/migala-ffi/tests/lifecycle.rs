@@ -54,6 +54,14 @@ fn ffi_typing_lifecycle_and_invalid_handles() {
             unsafe { migala_engine_import_tsv(id, exported.as_ptr()) },
             0
         );
+        let en_prefix = CString::new("dont").unwrap();
+        let en_cands: serde_json::Value = serde_json::from_str(&read(unsafe {
+            migala_engine_suggest_english_json(id, en_prefix.as_ptr(), 8)
+        }))
+        .unwrap();
+        assert_eq!(en_cands[0]["text"], "dont");
+        assert_eq!(en_cands[1]["text"], "don't");
+        assert_eq!(en_cands[1]["pinyin"], "@en");
         migala_engine_destroy(id);
         migala_engine_destroy(id);
         assert!(migala_engine_snapshot_json(id).is_null());
@@ -185,7 +193,7 @@ fn exact_jni_symbol_and_signature_parity() {
         );
         matched += 1;
     }
-    assert_eq!(matched, 32);
+    assert_eq!(matched, 33);
     assert_eq!(matched, rust_exports.len());
 }
 

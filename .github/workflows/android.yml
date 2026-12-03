@@ -77,6 +77,28 @@ jobs:
       - name: Fetch & verify sherpa-onnx Android AAR (SHA-256)
         run: ./scripts/fetch_sherpa_android.sh
 
+      - name: Cache Robolectric instrumented Android SDK jars
+        uses: actions/cache@v4
+        with:
+          path: platforms/android/third-party/robolectric-sdks
+          key: robolectric-4.14.1-sdks-30-34-35-i7
+
+      - name: Ensure Robolectric instrumented Android SDK jars
+        run: |
+          set -euo pipefail
+          SDK_DIR="platforms/android/third-party/robolectric-sdks"
+          mkdir -p "$SDK_DIR"
+          for VER in 11-robolectric-6757853-i7 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
+            JAR="$SDK_DIR/android-all-instrumented-${VER}.jar"
+            if [ ! -s "$JAR" ]; then
+              echo "Fetching android-all-instrumented-${VER}.jar..."
+              curl --fail --location --retry 5 --retry-delay 2 --retry-all-errors \
+                -o "$JAR.tmp" \
+                "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/${VER}/android-all-instrumented-${VER}.jar"
+              mv "$JAR.tmp" "$JAR"
+            fi
+          done
+
       - name: Ensure Android SDK Platform 35, Build-Tools 35.0.0 & NDK 27.2.12479018
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -89,7 +111,7 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Run Rust workspace unit tests
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --release --locked
 
       - name: Run Android unit tests, zero-network guard & assemble Debug APK
         run: |
@@ -98,6 +120,7 @@ jobs:
             verifyZeroNetworkPermissions \
             testNetworkPermissionGuard \
             assembleDebug \
+            -Pmigala.robolectric.sdkDir=third-party/robolectric-sdks \
             --no-daemon
 
       - name: Prepare Debug APK artifact

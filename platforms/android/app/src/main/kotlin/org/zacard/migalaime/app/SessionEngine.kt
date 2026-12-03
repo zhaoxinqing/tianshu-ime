@@ -45,6 +45,7 @@ internal interface SessionEngine : Closeable {
     fun block(candidate: Candidate)
     fun snapshot(): EngineSnapshot
     fun predictNext(context: String?, limit: Int = 10): List<String> = emptyList()
+    fun suggestEnglish(prefix: String, limit: Int = 16): List<Candidate> = emptyList()
 }
 
 internal class NativeSessionEngine(
@@ -71,6 +72,9 @@ internal class NativeSessionEngine(
     override fun predictNext(context: String?, limit: Int): List<String> = runCatching {
         val arr = JSONArray(native.predictJson(context, limit))
         List(arr.length()) { arr.getString(it) }
+    }.getOrDefault(emptyList())
+    override fun suggestEnglish(prefix: String, limit: Int): List<Candidate> = runCatching {
+        parseCandidates(JSONArray(native.suggestEnglishJson(prefix, limit)))
     }.getOrDefault(emptyList())
     override fun close() = native.close()
 
@@ -131,19 +135,7 @@ internal class NativeSessionEngine(
                             put(lock.getInt(0), lock.getString(1))
                         }
                     },
-                    candidates = List(candidates.length()) {
-                        val item = candidates.getJSONObject(it)
-                        Candidate(
-                            item.getString("text"),
-                            item.getString("pinyin"),
-                            CandidateKind.valueOf(item.getString("kind")),
-                            item.getInt("consumed_syllables"),
-                            item.getBoolean("pinned"),
-                            item.optDouble("score", 0.0).toFloat(),
-                            item.optBoolean("corrected", false),
-                            item.optBoolean("user_boosted", false),
-                        )
-                    },
+                    candidates = parseCandidates(candidates),
                     pinyinChoices = List(pinyin.length()) {
                         val item = pinyin.getJSONObject(it)
                         PinyinChoice(item.getInt("slot"), item.getString("spelling"))
@@ -157,6 +149,20 @@ internal class NativeSessionEngine(
                 action = snapshot.getString("action"),
                 learning = if (snapshot.isNull("deferred_reading")) null
                 else ConfirmedPhrase(snapshot.getString("completed_phrase"), snapshot.getString("deferred_reading")),
+            )
+        }
+
+        internal fun parseCandidates(candidates: JSONArray): List<Candidate> = List(candidates.length()) {
+            val item = candidates.getJSONObject(it)
+            Candidate(
+                item.getString("text"),
+                item.getString("pinyin"),
+                CandidateKind.valueOf(item.getString("kind")),
+                item.getInt("consumed_syllables"),
+                item.getBoolean("pinned"),
+                item.optDouble("score", 0.0).toFloat(),
+                item.optBoolean("corrected", false),
+                item.optBoolean("user_boosted", false),
             )
         }
     }

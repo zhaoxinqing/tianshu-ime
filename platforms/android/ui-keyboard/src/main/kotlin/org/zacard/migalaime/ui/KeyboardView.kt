@@ -334,10 +334,10 @@ internal class KeyboardView(
             pendingInitialLabel = ""
         }
 
-        // Measure per-syllable capsule widths (`pillPadX * 2` + optional `▾` indicator) for clickable FocusSlot pills
-        text.textSize = 12f * dp * theme.fontScale
+        // Measure compact per-syllable capsule widths (`pillPadX * 2` + optional `▾` indicator) for clickable FocusSlot pills
+        text.textSize = 10.2f * dp * theme.fontScale
         text.typeface = Typeface.DEFAULT_BOLD
-        val pillPadX = 6.5f * dp
+        val pillPadX = 5f * dp
         val multi = preeditSegments.size > 1
         preeditSlotWidths = preeditSegments.map { seg ->
             val label = when {
@@ -345,7 +345,7 @@ internal class KeyboardView(
                 seg.focused && multi -> "${seg.text}▾"
                 else -> seg.text
             }
-            (text.measureText(label) + pillPadX * 2).coerceAtLeast(32 * dp)
+            (text.measureText(label) + pillPadX * 2).coerceAtLeast(26 * dp)
         }
     }
 
@@ -392,7 +392,7 @@ internal class KeyboardView(
             canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
         }
 
-        if (panel == Panels.FullPinyin && state.composition.active && state.voiceStatus.isEmpty()) {
+        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
             drawPreeditBar(canvas, activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
@@ -424,55 +424,45 @@ internal class KeyboardView(
     }
 
     private fun drawPreeditBar(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
-        val right = rightEdge - 10 * dp
+        val right = rightEdge - 8 * dp
         var labelRight = right
-        if (pendingInitialLabel.isNotEmpty()) {
-            text.textSize = 11f * dp * theme.fontScale
-            text.typeface = Typeface.DEFAULT_BOLD
-            val pendingWidth = (text.measureText(pendingInitialLabel) + 10 * dp).coerceAtMost((rightEdge - leftEdge) * .45f)
-            val pendingLeft = right - pendingWidth
-            labelBounds.set(pendingLeft, 2 * dp, right, layout.preeditHeight - 2 * dp)
-            paint.color = accentPill
-            canvas.drawRoundRect(labelBounds, 6 * dp, 6 * dp, paint)
-            drawLabel(canvas, pendingInitialLabel, labelBounds, 11f, accent, bold = true, shrink = true)
-            labelRight = pendingLeft - 6 * dp
-        } else if (state.aiPromotedText != null) {
-            text.textSize = 10f * dp * theme.fontScale
+        if (state.aiPromotedText != null) {
+            text.textSize = 9f * dp * theme.fontScale
             text.typeface = Typeface.DEFAULT_BOLD
             val tag = "✦ AI"
-            val tagW = text.measureText(tag) + 8 * dp
+            val tagW = text.measureText(tag) + 7 * dp
             val tagLeft = right - tagW
-            labelBounds.set(tagLeft, 2 * dp, right, layout.preeditHeight - 2 * dp)
+            labelBounds.set(tagLeft, 1.4f * dp, right, layout.preeditHeight - 1.6f * dp)
             paint.color = aiPill
-            canvas.drawRoundRect(labelBounds, 6 * dp, 6 * dp, paint)
-            drawLabel(canvas, tag, labelBounds, 10f, aiAccent, bold = true)
-            labelRight = tagLeft - 6 * dp
+            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
+            drawLabel(canvas, tag, labelBounds, 9f, aiAccent, bold = true)
+            labelRight = tagLeft - 5 * dp
         }
         paint.color = candidateDivider
-        canvas.drawRect(leftEdge + 8 * dp, layout.preeditHeight - 0.6f * dp, rightEdge - 8 * dp, layout.preeditHeight, paint)
+        canvas.drawRect(leftEdge + 8 * dp, layout.preeditHeight - 0.5f * dp, rightEdge - 8 * dp, layout.preeditHeight, paint)
 
         var x = leftEdge + 8 * dp
-        val gap = 4 * dp
+        val gap = 3.5f * dp
         val multi = preeditSegments.size > 1
-        text.textSize = 12f * dp * theme.fontScale
+        text.textSize = 10.2f * dp * theme.fontScale
         text.typeface = Typeface.DEFAULT_BOLD
         val y = layout.preeditHeight / 2f - (text.ascent() + text.descent()) / 2f
         preeditSegments.forEachIndexed { index, seg ->
             if (x >= labelRight) return@forEachIndexed
-            val pillW = preeditSlotWidths.getOrElse(index) { 34 * dp }
+            val pillW = preeditSlotWidths.getOrElse(index) { 26 * dp }
             val pillRight = (x + pillW).coerceAtMost(labelRight)
-            if (pillRight - x < 16 * dp) return@forEachIndexed
-            labelBounds.set(x, 2.2f * dp, pillRight, layout.preeditHeight - 2.4f * dp)
+            if (pillRight - x < 14 * dp) return@forEachIndexed
+            labelBounds.set(x, 1.5f * dp, pillRight, layout.preeditHeight - 1.7f * dp)
             paint.color = when {
                 seg.focused -> accentPill
                 seg.locked -> selected
                 else -> controlSurface
             }
-            canvas.drawRoundRect(labelBounds, 6 * dp, 6 * dp, paint)
+            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
             if (seg.focused) {
                 iconPaint.color = accent
-                iconPaint.strokeWidth = 1.1f * dp
-                canvas.drawRoundRect(labelBounds, 6 * dp, 6 * dp, iconPaint)
+                iconPaint.strokeWidth = 1f * dp
+                canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, iconPaint)
                 iconPaint.strokeWidth = 1.6f * dp
             }
             val label = when {
@@ -482,9 +472,18 @@ internal class KeyboardView(
             }
             text.color = if (seg.locked || seg.focused) accent else foreground
             val tw = text.measureText(label)
-            val tx = (labelBounds.centerX() - tw / 2f).coerceAtLeast(labelBounds.left + 3 * dp)
+            val tx = (labelBounds.centerX() - tw / 2f).coerceAtLeast(labelBounds.left + 2.5f * dp)
             canvas.drawText(label, tx, y, text)
             x = pillRight + gap
+        }
+        if (pendingInitialLabel.isNotEmpty() && x + 18 * dp <= labelRight) {
+            text.textSize = 9.8f * dp * theme.fontScale
+            text.typeface = Typeface.DEFAULT_BOLD
+            val pendingWidth = (text.measureText(pendingInitialLabel) + 8 * dp).coerceAtMost(labelRight - x)
+            labelBounds.set(x, 1.5f * dp, x + pendingWidth, layout.preeditHeight - 1.7f * dp)
+            paint.color = accentPill
+            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
+            drawLabel(canvas, pendingInitialLabel, labelBounds, 9.8f, accent, bold = true, shrink = true)
         }
     }
 
@@ -590,13 +589,21 @@ internal class KeyboardView(
                     canvas.drawRoundRect(labelBounds, 8 * dp, 8 * dp, paint)
                 }
                 key.aiHighlight -> {
-                    val vInset = if (bounds.height() >= 40 * dp) 7 * dp else 4 * dp
+                    val vInset = when {
+                        bounds.height() >= 40 * dp -> 7 * dp
+                        bounds.height() >= 32 * dp -> 3 * dp
+                        else -> 4 * dp
+                    }
                     bounds.inset(3 * dp, vInset)
                     paint.color = if (down) pressed else aiPill
                     canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
                 down || key.accent -> {
-                    val vInset = if (bounds.height() >= 40 * dp) 7 * dp else 4 * dp
+                    val vInset = when {
+                        bounds.height() >= 40 * dp -> 7 * dp
+                        bounds.height() >= 32 * dp -> 3 * dp
+                        else -> 4 * dp
+                    }
                     bounds.inset(3 * dp, vInset)
                     paint.color = if (down) pressed else if (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "tool_one_handed") accentPill else selected
                     canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
@@ -691,6 +698,7 @@ internal class KeyboardView(
                         key.control == "phrase_item" -> 14.5f
                         key.gesture == Gesture.SideScroll -> if (key.mutedText) 13.5f else 14.5f
                         key.plain && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) && bounds.height() >= 40 * dp -> 18f
+                        key.plain && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) -> 17.5f
                         key.plain -> 16.5f
                         key.action == KeyboardAction.Enter -> 16f
                         key.action == KeyboardAction.Clear ||

@@ -44,3 +44,4 @@ build/
 !shared-assets/**
 
 /platforms/android/third-party/*.aar
+/platforms/android/third-party/robolectric-sdks/

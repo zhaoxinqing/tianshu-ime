@@ -455,6 +455,24 @@ pub unsafe extern "C" fn migala_engine_predict_json(
 }
 
 /// # Safety
+/// Non-null `prefix` must be valid NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_suggest_english_json(
+    id: u64,
+    prefix: *const c_char,
+    limit: u32,
+) -> *mut c_char {
+    guarded(|| {
+        let raw = unsafe { text(prefix)? };
+        Ok(owned_string(with_engine(id, |engine| {
+            let list = engine.suggest_english(raw, (limit as usize).clamp(1, 32))?;
+            Ok(serde_json::to_string(&list)?)
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
 /// `model_dir` must be a valid NUL-terminated UTF-8 path to an immutable unpacked model directory.
 #[no_mangle]
 pub unsafe extern "C" fn migala_reranker_open(model_dir: *const c_char) -> u64 {

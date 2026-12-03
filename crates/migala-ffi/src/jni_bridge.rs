@@ -319,6 +319,24 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_predictNative(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_suggestEnglishNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    prefix: JString,
+    limit: jint,
+) -> jstring {
+    let prefix_res = java_text(&mut env, &prefix);
+    java_string(&mut env, || {
+        let raw = prefix_res?;
+        with_engine(id as u64, |engine| {
+            let list = engine.suggest_english(&raw, (limit as usize).clamp(1, 32))?;
+            Ok(serde_json::to_string(&list)?)
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_pinNative(
     mut env: JNIEnv,
     _: JObject,

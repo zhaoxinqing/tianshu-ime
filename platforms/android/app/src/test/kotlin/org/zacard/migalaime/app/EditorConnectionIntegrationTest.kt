@@ -270,6 +270,72 @@ class EditorConnectionIntegrationTest {
         }
     }
 
+    @Test fun englishTypingSuggestionsBatchReplaceLearningAndPasswordBypass() {
+        val edit = focusedCheckedEditor().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setText("")
+            setSelection(0)
+        }
+        val rawInput = checkNotNull(edit.onCreateInputConnection(EditorInfo()))
+        val input = object : InputConnectionWrapper(rawInput, false) {
+            override fun sendKeyEvent(event: android.view.KeyEvent): Boolean = edit.dispatchKeyEvent(event)
+        }
+        Fixture(input, 0).use { f ->
+            f.coordinator.accept(KeyboardAction.Switch(Panels.English))
+            for (ch in "dont") f.coordinator.accept(KeyboardAction.Text(ch.toString()))
+            f.flush()
+            assertEquals("dont", edit.text.toString())
+            assertEquals("dont", f.state.composition.candidates.first().text)
+            assertEquals("don't", f.state.composition.candidates[1].text)
+
+            // Tap contraction candidate -> batch edit replaces "dont" with "don't" without duplication and learns @en
+            f.select("don't")
+            f.flush()
+            assertEquals("don't", edit.text.toString())
+            assertFalse(f.state.composition.active)
+            assertTrue(f.rows().contains("don't\t@en\t1"))
+
+            // Space + prefix "hel" -> inline text + completions ("hello", "help", "health"); Backspace updates prefix to "he"
+            f.coordinator.accept(KeyboardAction.Text(" "))
+            for (ch in "hel") f.coordinator.accept(KeyboardAction.Text(ch.toString()))
+            f.flush()
+            assertEquals("don't hel", edit.text.toString())
+            assertTrue(f.state.composition.candidates.any { it.text == "hello" })
+            assertTrue(f.state.composition.candidates.any { it.text == "health" && it.corrected })
+            f.coordinator.accept(KeyboardAction.Backspace)
+            f.flush()
+            assertEquals("don't he", edit.text.toString())
+            assertEquals("he", f.state.composition.preedit)
+
+            // Punctuation keeps exact typed letters without forced auto-corrupt
+            for (ch in "lp.") f.coordinator.accept(KeyboardAction.Text(ch.toString()))
+            f.flush()
+            assertEquals("don't help.", edit.text.toString())
+            assertFalse(f.state.composition.active)
+
+            // Fuzzy transposition "Teh" -> Title-case "The"
+            f.coordinator.accept(KeyboardAction.Text(" "))
+            for (ch in "Teh") f.coordinator.accept(KeyboardAction.Text(ch.toString()))
+            f.flush()
+            assertEquals("The", f.state.composition.candidates[1].text)
+            f.select("The")
+            f.flush()
+            assertEquals("don't help. The", edit.text.toString())
+
+            // Password field strictly bypasses all English candidate suggestions and learning
+            val rowsBeforePw = f.rows()
+            val pwInput = RecordingInput().apply { rejectReads = true }
+            val pwInfo = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+            f.coordinator.start(EditorActionBridge({ pwInput }, EditorRoute.from(pwInfo), 0, 0))
+            for (ch in "dont") f.coordinator.accept(KeyboardAction.Text(ch.toString()))
+            f.flush()
+            assertEquals("dont", pwInput.value)
+            assertFalse(f.state.composition.active)
+            assertTrue(f.state.composition.candidates.isEmpty())
+            assertEquals(rowsBeforePw, f.rows())
+        }
+    }
+
     internal class Fixture(input: InputConnection, cursor: Int, end: Int = cursor) : AutoCloseable {
         private val context = RuntimeEnvironment.getApplication()
         val worker = ManualExecutor()
