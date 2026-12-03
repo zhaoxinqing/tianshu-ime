@@ -4,7 +4,7 @@ import MigalaJumpFreeVoice
 import MigalaUI
 import UIKit
 
-@available(iOS 16.0, *)
+@available(iOS 17.0, *)
 struct MigalaKeyboardAppIntentsPackage: AppIntentsPackage {
     static var includedPackages: [any AppIntentsPackage.Type] {
         [MigalaVoiceIntentsPackage.self]

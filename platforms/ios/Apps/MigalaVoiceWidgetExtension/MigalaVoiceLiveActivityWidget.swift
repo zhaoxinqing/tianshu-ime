@@ -12,8 +12,8 @@ struct MigalaVoiceWidgetBundle: WidgetBundle {
     }
 }
 
-@available(iOS 16.2, *)
-extension MigalaVoiceWidgetBundle: AppIntentsPackage {
+@available(iOS 17.0, *)
+struct MigalaVoiceWidgetAppIntentsPackage: AppIntentsPackage {
     static var includedPackages: [any AppIntentsPackage.Type] {
         [MigalaVoiceIntentsPackage.self]
     }
