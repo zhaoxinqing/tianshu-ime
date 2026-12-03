@@ -24,11 +24,14 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  IPA_BASENAME: TianshuIME-iOS-v1.2.5-build126-onnx-sidestore-test
 
 jobs:
   build-ios:
-    name: Build Unsigned iOS IPA with ONNX (Xcode 16.4)
+    name: Build iOS IPA with ONNX (Xcode 16.4)
     runs-on: macos-15-intel
     timeout-minutes: 40
 
@@ -49,10 +52,13 @@ jobs:
 
       - name: Apply custom Bundle ID if requested
         if: ${{ inputs.bundle_id != '' }}
+        env:
+          CUSTOM_BUNDLE_ID: ${{ inputs.bundle_id }}
         run: |
-          python3 - "${{ inputs.bundle_id }}" "group.${{ inputs.bundle_id }}" <<'PY'
+          python3 - "$CUSTOM_BUNDLE_ID" <<'PY'
           import pathlib, plistlib, re, sys
-          bundle_id, group_id = sys.argv[1], sys.argv[2]
+          bundle_id = sys.argv[1]
+          group_id = f"group.{bundle_id}"
           ios_dir = pathlib.Path("platforms/ios")
           for p in list(ios_dir.glob("Apps/*/*.plist")) + list(ios_dir.glob("Apps/*/*.entitlements")):
               with p.open("rb") as fp:
@@ -69,9 +75,11 @@ jobs:
                       plistlib.dump(data, fp, sort_keys=False)
           pbx = ios_dir / "MigalaIME.xcodeproj" / "project.pbxproj"
           txt = pbx.read_text(encoding="utf-8")
-          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+\.keyboard;", f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}.keyboard;", txt)
-          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;]+\.voicewidget;", f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}.voicewidget;", txt)
-          txt = re.sub(r"PRODUCT_BUNDLE_IDENTIFIER = [^;\s]+;", lambda m: m.group(0) if (".keyboard" in m.group(0) or ".voicewidget" in m.group(0)) else f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id};", txt)
+          txt = re.sub(
+              r"PRODUCT_BUNDLE_IDENTIFIER = org\.zacard\.migalaime(?P<suffix>\.keyboard|\.voicewidget)?;",
+              lambda m: f"PRODUCT_BUNDLE_IDENTIFIER = {bundle_id}{m['suffix'] or ''};",
+              txt,
+          )
           pbx.write_text(txt, encoding="utf-8")
           PY
 
@@ -153,22 +161,67 @@ jobs:
             test "$COUNT" -ge 18
           fi
 
-      - name: Package unsigned .ipa for Sideloadly / AltStore / SideStore
+      - name: Ad-hoc sign and package iOS IPA for sideloading
         run: |
           APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
           OUT_DIR="platforms/ios/build/ipa-out"
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR/Payload"
           cp -R "$APP_DIR" "$OUT_DIR/Payload/"
-          (cd "$OUT_DIR" && zip -qry TianshuIME-iOS-v1.2.5-onnx-unsigned.ipa Payload)
+          STAGED_APP="$OUT_DIR/Payload/MigalaHostApp.app"
+          ENTITLEMENTS_DIR="platforms/ios/Apps"
+          # SideStore reads App Groups from each Mach-O before re-signing with the user's team.
+          for target in MigalaKeyboardExtension MigalaVoiceWidgetExtension; do
+            codesign --force --sign - --timestamp=none \
+              --entitlements "$ENTITLEMENTS_DIR/$target/$target.entitlements" \
+              "$STAGED_APP/PlugIns/$target.appex"
+          done
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$ENTITLEMENTS_DIR/MigalaHostApp/MigalaHostApp.entitlements" "$STAGED_APP"
+          (cd "$OUT_DIR" && zip -qry "$IPA_BASENAME.ipa" Payload)
           (cd platforms/ios && zip -qry build/ipa-out/MigalaFFI.xcframework.zip MigalaFFI.xcframework)
           ls -lh "$OUT_DIR"
 
-      - name: Upload unsigned iOS IPA (with sherpa-onnx + ONNX Runtime)
+      - name: Verify signatures and App Group from the archived IPA
+        env:
+          EXPECTED_BUNDLE_ID: ${{ inputs.bundle_id || 'org.zacard.migalaime' }}
+        run: |
+          VERIFY_DIR=$(mktemp -d "$RUNNER_TEMP/tianshu-ipa.XXXXXX")
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          unzip -q "platforms/ios/build/ipa-out/$IPA_BASENAME.ipa" -d "$VERIFY_DIR"
+          APP="$VERIFY_DIR/Payload/MigalaHostApp.app"
+          codesign --verify --deep --strict "$APP"
+          python3 - "$APP" "$EXPECTED_BUNDLE_ID" <<'PY'
+          import pathlib, plistlib, subprocess, sys
+
+          app = pathlib.Path(sys.argv[1])
+          bundle_id = sys.argv[2]
+          group_id = f"group.{bundle_id}"
+          keyboard = app / "PlugIns/MigalaKeyboardExtension.appex"
+          widget = app / "PlugIns/MigalaVoiceWidgetExtension.appex"
+          for bundle, suffix in ((app, ""), (keyboard, ".keyboard"), (widget, ".voicewidget")):
+              info = plistlib.loads((bundle / "Info.plist").read_bytes())
+              signed = plistlib.loads(subprocess.check_output(
+                  ["codesign", "--display", "--xml", "--entitlements", "-", str(bundle)]
+              ))
+              if info["CFBundleIdentifier"] != bundle_id + suffix:
+                  sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
+              if info.get("CFBundleVersion") != "126":
+                  sys.exit(f"{bundle.name}: expected build 126, got {info.get('CFBundleVersion')}")
+              if (info.get("MigalaAppGroupIdentifier") != group_id
+                      or signed.get("com.apple.security.application-groups") != [group_id]):
+                  sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")
+              if bundle == keyboard and info["NSExtension"]["NSExtensionAttributes"].get("RequestsOpenAccess") is not True:
+                  sys.exit("Keyboard extension must request open access")
+              print(f"{info['CFBundleIdentifier']} (build {info['CFBundleVersion']}): verified {group_id}")
+          PY
+          shasum -a 256 "platforms/ios/build/ipa-out/$IPA_BASENAME.ipa"
+
+      - name: Upload SideStore test IPA
         uses: actions/upload-artifact@v4
         with:
-          name: TianshuIME-iOS-v1.2.5-onnx-unsigned-ipa
-          path: platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.5-onnx-unsigned.ipa
+          name: ${{ env.IPA_BASENAME }}-ipa
+          path: platforms/ios/build/ipa-out/${{ env.IPA_BASENAME }}.ipa
           if-no-files-found: error
 
       - name: Upload prebuilt MigalaFFI.xcframework
@@ -177,15 +230,3 @@ jobs:
           name: MigalaFFI-xcframework
           path: platforms/ios/build/ipa-out/MigalaFFI.xcframework.zip
           if-no-files-found: error
-
-      - name: Attach unsigned iOS IPA to GitHub Release v1.2.5 if present
-        if: ${{ github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.bundle_id == '') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          IPA_FILE="platforms/ios/build/ipa-out/TianshuIME-iOS-v1.2.5-onnx-unsigned.ipa"
-          if gh release view "v1.2.5" >/dev/null 2>&1; then
-            echo "Attaching $IPA_FILE to GitHub Release v1.2.5..."
-            gh release upload "v1.2.5" "$IPA_FILE" --clobber
-          fi
