@@ -8,43 +8,73 @@ import os
 import Speech
 import UIKit
 
-/// Default in-keyboard on-demand offline voice controller for iOS (`v1.2.5`).
-///
-/// Architecture (Hex-inspired zero-yellow-dot design):
-/// - Captures audio ONLY while the user is actively dictating via `KeyboardWebAudioCapture` (`WebKit.GPU`)
-/// - Feeds 16 kHz mono PCM directly in-process to `AppleOnDeviceSpeechEngine` (`requiresOnDeviceRecognition = true`)
-/// - Immediately stops tracks & closes `AudioContext` on release -> **zero persistent Dynamic Island mic dot**,
-///   **zero HostApp background daemon required**, and **zero network traffic**!
+/// Captures audio on demand and sends it to Apple Speech for on-device recognition.
 @MainActor
 final class InKeyboardVoiceController {
+    struct UiSnapshot: Equatable, Sendable {
+        let status: String
+        let subtitle: String
+        let engineBadge: String
+        let level: Int
+        let recording: Bool
+        let isError: Bool
+        let needsBootstrap: Bool
+
+        init(
+            status: String,
+            subtitle: String,
+            engineBadge: String,
+            level: Int,
+            recording: Bool,
+            isError: Bool,
+            needsBootstrap: Bool
+        ) {
+            self.status = status
+            self.subtitle = subtitle
+            self.engineBadge = engineBadge
+            self.level = level
+            self.recording = recording
+            self.isError = isError
+            self.needsBootstrap = needsBootstrap
+        }
+
+        static let hidden = UiSnapshot(
+            status: "",
+            subtitle: "",
+            engineBadge: "本地识别 · 不落盘",
+            level: 0,
+            recording: false,
+            isError: false,
+            needsBootstrap: false
+        )
+    }
+
     private static var sharedCapture: KeyboardWebAudioCapture?
     private static let audioSessionQueue = DispatchQueue(label: "org.zacard.migalaime.inkb-audio-session", qos: .userInitiated)
     private static let asrQueue = DispatchQueue(label: "org.zacard.migalaime.inkb-asr", qos: .userInteractive)
     private static let minHeadroomBytes = 24 * 1_048_576
-    private static let frameSliceSamples = 800 // 50 ms @ 16 kHz for pause detector
 
     private let container: AppGroupContainer
     private weak var hostView: UIView?
     private let hasFullAccess: () -> Bool
-    private let onUiUpdate: (KeyboardVoiceClient.UiSnapshot) -> Void
-    private let onCommitSegment: (_ text: String, _ autoPunctuate: Bool) -> Void
+    private let onUiUpdate: (UiSnapshot) -> Void
+    private let onCommitSegment: (String) -> Void
     private let onOpenBootstrapURL: (URL) -> Void
 
     private var activeRunId: UUID?
     private var finalizingRunId: UUID?
-    private var activeMode: VoiceIpcMode?
+    private enum Mode { case dictation, pushToTalk }
+    private var activeMode: Mode?
     private var isStopping = false
     private var latestPartialText: String = ""
-    private var currentLevel: Int = 0
+    private var currentLevel = 0
     private var lastUiTickTime: TimeInterval = 0
     private var wasOtherAudioPlaying = false
     private var speechEngineBox: SpeechEngineBox?
-    private var autoDismissWorkItem: DispatchWorkItem?
 
     /// Thread-safe wrapper confining `AppleOnDeviceSpeechEngine` mutations to `asrQueue`.
     private final class SpeechEngineBox: @unchecked Sendable {
         let engine: AppleOnDeviceSpeechEngine
-        var residual: [Int16] = []
 
         init(engine: AppleOnDeviceSpeechEngine) {
             self.engine = engine
@@ -55,8 +85,8 @@ final class InKeyboardVoiceController {
         container: AppGroupContainer,
         hostView: UIView,
         hasFullAccess: @escaping () -> Bool,
-        onUiUpdate: @escaping (KeyboardVoiceClient.UiSnapshot) -> Void,
-        onCommitSegment: @escaping (_ text: String, _ autoPunctuate: Bool) -> Void,
+        onUiUpdate: @escaping (UiSnapshot) -> Void,
+        onCommitSegment: @escaping (String) -> Void,
         onOpenBootstrapURL: @escaping (URL) -> Void
     ) {
         self.container = container
@@ -68,7 +98,7 @@ final class InKeyboardVoiceController {
     }
 
     var isSessionActive: Bool {
-        activeRunId != nil
+        activeRunId != nil || finalizingRunId != nil
     }
 
     /// Pre-loads the 2×2 local HTML page when keyboard appears (0 mic usage -> 0 Dynamic Island dot!)
@@ -112,7 +142,7 @@ final class InKeyboardVoiceController {
                 finishCurrentSession()
                 return
             }
-            guard !isStopping else { return }
+            guard !isSessionActive else { return }
             startCaptureSession(mode: .dictation)
 
         case .voiceHold:
@@ -120,7 +150,7 @@ final class InKeyboardVoiceController {
                 finishCurrentSession()
                 return
             }
-            guard activeRunId == nil, !isStopping else { return }
+            guard !isSessionActive else { return }
             startCaptureSession(mode: .pushToTalk)
 
         case .voiceRelease:
@@ -132,10 +162,9 @@ final class InKeyboardVoiceController {
             cancelActiveSession()
 
         case .voiceBootstrap:
-            if let url = URL(string: "migalaime://voice-permissions") {
+            if let url = URL(string: "migalaime://settings") {
                 onOpenBootstrapURL(url)
             }
-            onUiUpdate(.hidden)
 
         default:
             break
@@ -143,7 +172,6 @@ final class InKeyboardVoiceController {
     }
 
     func cancelActiveSession() {
-        cancelAutoDismiss()
         let hadActive = (activeRunId != nil)
         activeRunId = nil
         finalizingRunId = nil
@@ -155,7 +183,7 @@ final class InKeyboardVoiceController {
         if let box = speechEngineBox {
             speechEngineBox = nil
             Self.asrQueue.async {
-                box.engine.close()
+                box.engine.cancel()
             }
         }
         if hadActive {
@@ -173,14 +201,16 @@ final class InKeyboardVoiceController {
     }
 
     private var isMicrophoneAuthorized: Bool {
-        AVAudioSession.sharedInstance().recordPermission == .granted || container.isVoicePermissionsAuthorized
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted: return true
+        case .undetermined: return container.isVoicePermissionsAuthorized
+        default: return false
+        }
     }
 
-    private func startCaptureSession(mode: VoiceIpcMode) {
-        cancelAutoDismiss()
-
+    private func startCaptureSession(mode: Mode) {
         guard hasFullAccess() else {
-            onUiUpdate(KeyboardVoiceClient.UiSnapshot(
+            onUiUpdate(UiSnapshot(
                 status: "请开启「允许完全访问」",
                 subtitle: "系统设置 → 通用 → 键盘 → Tianshu Keyboard 开启允许完全访问",
                 engineBadge: "离线隐私保护",
@@ -189,39 +219,19 @@ final class InKeyboardVoiceController {
                 isError: true,
                 needsBootstrap: false
             ))
-            scheduleAutoDismiss(after: 3.6)
             return
         }
 
-        let micPerm = AVAudioSession.sharedInstance().recordPermission
-        let speechPerm = SFSpeechRecognizer.authorizationStatus()
-        if (!isMicrophoneAuthorized && micPerm != .granted) || speechPerm != .authorized {
-            let denied = (micPerm == .denied || speechPerm == .denied || speechPerm == .restricted)
-            onUiUpdate(KeyboardVoiceClient.UiSnapshot(
-                status: denied ? "请开启麦克风与本地语音识别权限" : "首次使用请点「一键激活」完成语音授权",
-                subtitle: denied
-                    ? "点击下方按钮打开天枢输入法，前往系统设置开启权限（100% 端侧离线）"
-                    : "授权后仅说话时按需开启麦克风，松手即灭，灵动岛绝不常亮黄点",
-                engineBadge: "iOS 内置离线语音",
-                level: 0,
-                recording: false,
-                isError: denied,
-                needsBootstrap: true
-            ))
-            return
-        }
-
-        guard AppleOnDeviceSpeechEngine.isSupportedOnDevice else {
-            onUiUpdate(KeyboardVoiceClient.UiSnapshot(
-                status: "尚未就绪系统离线中文语音包",
-                subtitle: "请切到 iOS 系统自带键盘点一次听写自动下载中文离线包，之后永久离线可用",
+        guard isMicrophoneAuthorized, SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            onUiUpdate(UiSnapshot(
+                status: "语音权限未开启",
+                subtitle: "打开天枢 → 离线语音 → 开启权限",
                 engineBadge: "iOS 内置离线语音",
                 level: 0,
                 recording: false,
                 isError: true,
-                needsBootstrap: false
+                needsBootstrap: true
             ))
-            scheduleAutoDismiss(after: 4.2)
             return
         }
 
@@ -239,15 +249,7 @@ final class InKeyboardVoiceController {
         let box = SpeechEngineBox(engine: engine)
         speechEngineBox = box
 
-        engine.setPartialHandler { [weak self] partial in
-            Task { @MainActor in
-                guard let self, self.activeRunId == runId, !self.isStopping else { return }
-                self.latestPartialText = partial
-                self.publishRecordingUi()
-            }
-        }
-
-        onUiUpdate(KeyboardVoiceClient.UiSnapshot(
+        onUiUpdate(UiSnapshot(
             status: mode == .pushToTalk ? "正在录音 · 松开上屏" : "正在录音…",
             subtitle: mode == .pushToTalk ? "按住说话，松手自动转写并关闭麦克风" : "请直接说话，说完点「说完了」立即释放麦克风",
             engineBadge: "iOS 内置离线 · 零联网",
@@ -266,19 +268,27 @@ final class InKeyboardVoiceController {
 
         Self.asrQueue.async { [weak self] in
             do {
-                try box.engine.load(modelDirectory: nil)
-                try box.engine.start(mode: mode) { segment in
+                try box.engine.start(onPartial: { partial in
                     Task { @MainActor in
-                        guard let self, self.activeRunId == runId || self.finalizingRunId == runId else { return }
-                        self.latestPartialText = ""
-                        self.onCommitSegment(segment, true)
+                        guard let self, self.activeRunId == runId, !self.isStopping else { return }
+                        self.latestPartialText = partial
+                        self.publishRecordingUi()
                     }
-                }
+                }, onFailure: {
+                    Task { @MainActor in
+                        guard let self, self.activeRunId == runId, !self.isStopping else { return }
+                        self.showVoiceError(
+                            message: "系统离线语音识别失败",
+                            subtitle: AppleOnDeviceSpeechEngine.offlineKeyboardHint,
+                            needsBootstrap: false
+                        )
+                    }
+                })
             } catch {
                 let errMsg = error.localizedDescription
                 Task { @MainActor in
                     guard let self, self.activeRunId == runId else { return }
-                    self.failSession(message: errMsg, needsBootstrap: false)
+                    self.showVoiceError(message: "语音识别未就绪", subtitle: errMsg, needsBootstrap: false)
                 }
                 return
             }
@@ -291,7 +301,7 @@ final class InKeyboardVoiceController {
                 Task { @MainActor in
                     guard let self, self.activeRunId == runId, !self.isStopping else { return }
                     self.wasOtherAudioPlaying = self.wasOtherAudioPlaying || otherPlaying
-                    capture.start()
+                    capture.start(runID: runId)
                 }
             }
         }
@@ -317,21 +327,17 @@ final class InKeyboardVoiceController {
             }
             if let box = speechEngineBox {
                 Self.asrQueue.async {
-                    box.residual.append(contentsOf: samples)
-                    while box.residual.count >= Self.frameSliceSamples {
-                        let chunk = Array(box.residual.prefix(Self.frameSliceSamples))
-                        box.residual.removeFirst(Self.frameSliceSamples)
-                        box.engine.append(samples: chunk)
-                    }
+                    box.engine.append(samples: samples)
                 }
             }
 
         case .stopped:
+            guard isStopping else { return }
             finalizeSpeechRecognition(runId: runId)
 
         case .failed(let rawMsg):
             let isPerm = rawMsg.contains("NotAllowed") || rawMsg.contains("Permission")
-            failSession(
+            showVoiceError(
                 message: isPerm ? "需要授权麦克风权限" : "无法打开麦克风（请检查是否有通话占用）",
                 needsBootstrap: isPerm
             )
@@ -339,14 +345,14 @@ final class InKeyboardVoiceController {
         case .processTerminated:
             Self.sharedCapture?.tearDown()
             Self.sharedCapture = nil
-            failSession(message: "系统语音采集进程已重置，请再点一次麦克风", needsBootstrap: false)
+            showVoiceError(message: "系统语音采集进程已重置，请再点一次麦克风", needsBootstrap: false)
         }
     }
 
     private func finishCurrentSession() {
         guard let runId = activeRunId, !isStopping else { return }
         isStopping = true
-        onUiUpdate(KeyboardVoiceClient.UiSnapshot(
+        onUiUpdate(UiSnapshot(
             status: "正在识别…",
             subtitle: latestPartialText.isEmpty ? "本地端侧转写中，麦克风即将释放…" : latestPartialText,
             engineBadge: "iOS 内置离线 · 零联网",
@@ -366,47 +372,40 @@ final class InKeyboardVoiceController {
 
     private func finalizeSpeechRecognition(runId: UUID) {
         guard activeRunId == runId else { return }
-        let mode = activeMode ?? .dictation
         activeRunId = nil
         finalizingRunId = runId
         activeMode = nil
         isStopping = false
-        let box = speechEngineBox
-        speechEngineBox = nil
-
-        scheduleResumeOtherAudioIfNeeded()
-
-        guard let box else {
+        guard let box = speechEngineBox else {
             finalizingRunId = nil
             onUiUpdate(.hidden)
             return
         }
+        scheduleResumeOtherAudioIfNeeded()
 
         Self.asrQueue.async { [weak self] in
-            if !box.residual.isEmpty {
-                box.engine.append(samples: box.residual)
-                box.residual.removeAll()
-            }
-            let remainder = box.engine.finish()
-            box.engine.close()
+            let result = Result { try box.engine.finish() }
             Task { @MainActor in
-                guard let self else { return }
-                let stillSameRun = (self.finalizingRunId == runId)
-                if stillSameRun {
-                    self.finalizingRunId = nil
-                    if !remainder.isEmpty {
-                        self.onCommitSegment(remainder, mode == .dictation || mode == .pushToTalk)
-                    }
-                }
-                if self.activeRunId == nil {
-                    self.latestPartialText = ""
+                guard let self, self.finalizingRunId == runId else { return }
+                self.finalizingRunId = nil
+                self.speechEngineBox = nil
+                self.latestPartialText = ""
+                switch result {
+                case .success(let transcript):
+                    if let transcript { self.onCommitSegment(transcript) }
                     self.onUiUpdate(.hidden)
+                case .failure:
+                    self.showVoiceError(
+                        message: "系统离线语音识别失败",
+                        subtitle: AppleOnDeviceSpeechEngine.offlineKeyboardHint,
+                        needsBootstrap: false
+                    )
                 }
             }
         }
     }
 
-    private func failSession(message: String, needsBootstrap: Bool) {
+    private func showVoiceError(message: String, subtitle: String = "", needsBootstrap: Bool) {
         activeRunId = nil
         finalizingRunId = nil
         activeMode = nil
@@ -414,30 +413,27 @@ final class InKeyboardVoiceController {
         latestPartialText = ""
         if let box = speechEngineBox {
             speechEngineBox = nil
-            Self.asrQueue.async { box.engine.close() }
+            Self.asrQueue.async { box.engine.cancel() }
         }
         Self.sharedCapture?.stop(immediate: true)
         scheduleResumeOtherAudioIfNeeded()
 
-        onUiUpdate(KeyboardVoiceClient.UiSnapshot(
+        onUiUpdate(UiSnapshot(
             status: message,
-            subtitle: needsBootstrap ? "点击「一键激活」前往天枢输入法完成系统授权" : "",
+            subtitle: needsBootstrap ? "打开天枢 → 离线语音 → 开启权限" : subtitle,
             engineBadge: "离线语音提示",
             level: 0,
             recording: false,
-            isError: !needsBootstrap,
+            isError: true,
             needsBootstrap: needsBootstrap
         ))
-        if !needsBootstrap {
-            scheduleAutoDismiss(after: 2.8)
-        }
     }
 
     private func publishRecordingUi() {
         guard activeRunId != nil, !isStopping else { return }
         let isPtt = (activeMode == .pushToTalk)
         let defaultSub = isPtt ? "松手自动转写上屏 · 左滑或上滑取消" : "说完点下方「说完了」立即释放麦克风"
-        onUiUpdate(KeyboardVoiceClient.UiSnapshot(
+        onUiUpdate(UiSnapshot(
             status: isPtt ? "正在录音 · 松开上屏" : "正在录音…",
             subtitle: latestPartialText.isEmpty ? defaultSub : latestPartialText,
             engineBadge: "iOS 内置离线 · 零联网",
@@ -461,21 +457,6 @@ final class InKeyboardVoiceController {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
         }
-    }
-
-    private func scheduleAutoDismiss(after seconds: TimeInterval) {
-        cancelAutoDismiss()
-        let item = DispatchWorkItem { [weak self] in
-            guard let self, self.activeRunId == nil else { return }
-            self.onUiUpdate(.hidden)
-        }
-        autoDismissWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
-    }
-
-    private func cancelAutoDismiss() {
-        autoDismissWorkItem?.cancel()
-        autoDismissWorkItem = nil
     }
 }
 #endif

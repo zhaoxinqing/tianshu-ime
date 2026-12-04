@@ -158,7 +158,7 @@ def verify_tree(root: Path, binaries: list[Path] | None = None) -> tuple[int, in
             if not p.is_file():
                 continue
             rel_parts = p.relative_to(root).parts
-            if any(part.startswith(".") or part in {"third-party", "Tests", "CSherpaOnnx"} for part in rel_parts):
+            if any(part.startswith(".") or part in {"third-party", "Tests"} for part in rel_parts):
                 continue
             if p.suffix in {".swift", ".m", ".mm", ".c", ".cpp"}:
                 source_files.append(p)

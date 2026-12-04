@@ -269,7 +269,7 @@ public final class KeyboardLayoutEngine {
         if !state.privateInput {
             if state.voiceNeedsBootstrap {
                 keys.append(LayoutKey(
-                    label: "一键激活",
+                    label: "打开天枢",
                     bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnBottom - btnTop),
                     action: .voiceBootstrap,
                     control: "voice_panel_bootstrap",

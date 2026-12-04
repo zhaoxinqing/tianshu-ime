@@ -160,27 +160,25 @@ final class MigalaCoreKitTests: XCTestCase {
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        // Build a valid deflated ZIP using system `/usr/bin/zip`
         let srcDir = tmpDir.appendingPathComponent("src")
         try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
-        try Data("a 1\nb 2\n".utf8).write(to: srcDir.appendingPathComponent("tokens.txt"))
-        try Data(repeating: 0x42, count: 256).write(to: srcDir.appendingPathComponent("silero_vad.onnx"))
-        try Data(repeating: 0x7F, count: 512).write(to: srcDir.appendingPathComponent("model.int8.onnx"))
+        let original = Data(repeating: 0x7F, count: 512)
+        try original.write(to: srcDir.appendingPathComponent("model.gguf"))
+        let allowedFiles: [String: Int64] = ["model.gguf": 1024]
+        let destination = tmpDir.appendingPathComponent("out")
 
-        let zipURL = tmpDir.appendingPathComponent("sensevoice.zip")
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        proc.currentDirectoryURL = srcDir
-        proc.arguments = ["-q", "-9", zipURL.path, "tokens.txt", "silero_vad.onnx", "model.int8.onnx"]
-        try proc.run()
-        proc.waitUntilExit()
-        XCTAssertEqual(proc.terminationStatus, 0)
-
-        let voiceRoot = tmpDir.appendingPathComponent("voice-models")
-        let voiceStore = VoiceModelStore(root: voiceRoot)
-        let model = try voiceStore.importArchive(at: zipURL)
-        XCTAssertEqual(model.family, "SenseVoice")
-        XCTAssertEqual(voiceStore.active()?.id, model.id)
+        for (index, compression) in ["-9", "-0"].enumerated() {
+            let zipURL = tmpDir.appendingPathComponent("fixture-\(index).zip")
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            proc.currentDirectoryURL = srcDir
+            proc.arguments = ["-q", compression, zipURL.path, "model.gguf"]
+            try proc.run()
+            proc.waitUntilExit()
+            XCTAssertEqual(proc.terminationStatus, 0)
+            try SafeZipExtractor.unpack(archiveURL: zipURL, destinationDir: destination, allowedFiles: allowedFiles, maxTotalBytes: 1024)
+            XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("model.gguf")), original)
+        }
 
         // Rejects unexpected filenames
         let badSrc = tmpDir.appendingPathComponent("bad")
@@ -193,7 +191,9 @@ final class MigalaCoreKitTests: XCTestCase {
         proc2.arguments = ["-q", badZip.path, "evil.sh"]
         try proc2.run()
         proc2.waitUntilExit()
-        XCTAssertThrowsError(try voiceStore.importArchive(at: badZip))
+        XCTAssertThrowsError(try SafeZipExtractor.unpack(
+            archiveURL: badZip, destinationDir: destination, allowedFiles: allowedFiles, maxTotalBytes: 1024
+        ))
     }
 
     func testCoordinatorAndLayoutEngineParity() throws {
@@ -242,7 +242,7 @@ final class MigalaCoreKitTests: XCTestCase {
 
         // T9 typing + Spacebar commits top candidate
         for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-        waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
+        waitUntil { renderedState.composition.digits == [8, 1, 4, 6] && !renderedState.composition.candidates.isEmpty }
         XCTAssertTrue(renderedState.composition.active)
 
         let engine = KeyboardLayoutEngine()
@@ -268,7 +268,7 @@ final class MigalaCoreKitTests: XCTestCase {
             XCTAssertEqual(editor.before, tongGuo.text)
             editor.before = ""
             for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-            waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
+            waitUntil { renderedState.composition.digits == [8, 1, 4, 6] && !renderedState.composition.candidates.isEmpty }
         }
 
         // Unified bottom-row horizontal zones across T9 Chinese, 26-key Chinese, and 26-key English
@@ -286,10 +286,12 @@ final class MigalaCoreKitTests: XCTestCase {
             XCTAssertEqual(b2.width, b3.width, accuracy: 0.01)
         }
 
+        // The earlier selection can promote a learned candidate on this second pass.
+        let topCandidate = try XCTUnwrap(renderedState.composition.candidates.first)
         checkCommit = true
-        coord.accept(.text(" ")) // Spacebar commits top candidate `中国`
+        coord.accept(.text(" "))
         wait(for: [renderExpectation], timeout: 2.0)
-        XCTAssertEqual(editor.before, "中国")
+        XCTAssertEqual(editor.before, topCandidate.text)
 
         let predKeys = engine.build(
             panel: renderedPanel,

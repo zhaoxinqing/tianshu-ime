@@ -145,47 +145,6 @@ public enum OneHandedMode: Int, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Controls how long `HostApp`'s background audio session stays warm after voice input ends
-/// so subsequent short-tap and Spacebar Push-to-Talk triggers respond in `< 5 ms` with zero jump.
-public enum VoiceStandbyPolicy: String, CaseIterable, Codable, Sendable {
-    case smart3Min = "smart_3m"
-    case chat15Min = "chat_15m"
-    case persistent = "persistent"
-    case onDemandOnly = "on_demand"
-
-    public var displayName: String {
-        switch self {
-        case .onDemandOnly: return "键盘内按需直录（推荐 · 平时零占用不亮小黄点）"
-        case .smart3Min: return "后台待命 3 分钟（仅外部 SenseVoice 模型使用）"
-        case .chat15Min: return "后台待命 15 分钟（仅外部 SenseVoice 模型使用）"
-        case .persistent: return "后台常驻待命（会持续显示系统麦克风黄点）"
-        }
-    }
-
-    public var idleSeconds: TimeInterval? {
-        switch self {
-        case .smart3Min: return 180
-        case .chat15Min: return 900
-        case .persistent: return nil
-        case .onDemandOnly: return 2
-        }
-    }
-}
-
-public enum VoiceEnginePreference: String, CaseIterable, Codable, Sendable {
-    case autoPreferSenseVoice = "auto"
-    case sherpaOnly = "sherpa_only"
-    case appleOnDeviceOnly = "apple_on_device"
-
-    public var displayName: String {
-        switch self {
-        case .autoPreferSenseVoice: return "自动（默认系统内置离线语音 / 后台待命时优先 SenseVoice）"
-        case .appleOnDeviceOnly: return "iOS 系统内置离线语音（推荐 · 键盘内按需直录）"
-        case .sherpaOnly: return "仅本地导入模型（SenseVoice / Whisper · 需开启后台待命）"
-        }
-    }
-}
-
 public enum EditKind: String, CaseIterable, Codable, Sendable {
     case left, right, up, down, lineStart, lineEnd, selectAll, copy, cut, paste
 }
@@ -351,8 +310,6 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
     public var oneHanded: OneHandedMode
     public var fuzzyFlags: UInt32
     public var quickPhrases: [String]
-    public var voiceStandbyPolicy: VoiceStandbyPolicy
-    public var voiceEnginePreference: VoiceEnginePreference
 
     public var fullPinyin: Bool { chineseMode == .qwertyQuanpin }
 
@@ -366,9 +323,7 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         themePreset: ImeThemePreset = .iosMinimal,
         oneHanded: OneHandedMode = .off,
         fuzzyFlags: UInt32 = 0,
-        quickPhrases: [String] = DefaultQuickPhrases,
-        voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
-        voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice
+        quickPhrases: [String] = DefaultQuickPhrases
     ) {
         self.showKeyHints = showKeyHints
         self.haptics = haptics
@@ -380,8 +335,6 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         self.oneHanded = oneHanded
         self.fuzzyFlags = fuzzyFlags
         self.quickPhrases = quickPhrases.isEmpty ? DefaultQuickPhrases : quickPhrases
-        self.voiceStandbyPolicy = voiceStandbyPolicy
-        self.voiceEnginePreference = voiceEnginePreference
     }
 }
 

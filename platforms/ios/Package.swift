@@ -19,23 +19,16 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
-            name: "CSherpaOnnx",
-            path: "Sources/CSherpaOnnx",
-            publicHeadersPath: "include"
-        ),
-        .target(
             name: "MigalaCoreKit",
             dependencies: ["CMigalaFFI"],
             path: "Sources/MigalaCoreKit"
         ),
         .target(
             name: "MigalaJumpFreeVoice",
-            dependencies: ["MigalaCoreKit", "CSherpaOnnx"],
             path: "Sources/MigalaJumpFreeVoice",
             linkerSettings: [
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Speech"),
-                .linkedFramework("CoreAudio", .when(platforms: [.macOS])),
             ]
         ),
         .target(

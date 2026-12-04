@@ -26,7 +26,7 @@ public enum SafeZipError: LocalizedError, Equatable {
 }
 
 /// Pure-Swift security-hardened ZIP extractor using Apple's built-in `Compression` + `zlib` CRC32.
-/// Enforces identical security invariants to Android's `VoiceModels.unpack` & `TextRerankerModels.unpack`:
+/// Enforces identical security invariants to the Android model importers:
 /// - Rejects `..` or absolute paths
 /// - Rejects mixed flat + nested folder layouts or depth > 2
 /// - Whitelists allowed filenames and per-file + total archive byte caps
@@ -38,7 +38,7 @@ public enum SafeZipExtractor {
         allowedFiles: [String: Int64],
         maxTotalBytes: Int64
     ) throws {
-        // Memory-map the ZIP archive read-only so even a 200 MB SenseVoice ZIP uses near-zero dirty heap!
+        // Memory-map the ZIP archive read-only to avoid copying the archive into the heap!
         let data = try Data(contentsOf: archiveURL, options: .mappedIfSafe)
         try unpack(data: data, destinationDir: destinationDir, allowedFiles: allowedFiles, maxTotalBytes: maxTotalBytes)
     }

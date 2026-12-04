@@ -151,10 +151,6 @@ public final class KeyboardCanvasView: UIView {
     private var candidateLongPressItem: DispatchWorkItem?
     private var secondaryHoldWorkItem: DispatchWorkItem?
 
-    public var toolbarMicFrame: CGRect? {
-        keys.first(where: { $0.control == "toolbar_mic" })?.bounds
-    }
-
     public var settingsButtonFrame: CGRect? {
         keys.first(where: { $0.control == "tool_settings" })?.bounds
     }
@@ -581,7 +577,7 @@ public final class KeyboardCanvasView: UIView {
                 UIBezierPath(roundedRect: inset, cornerRadius: r).fill(with: down ? p.returnPressed : base)
                 let primaryText: String
                 if key.control == "voice_panel_bootstrap" {
-                    primaryText = "一键激活"
+                    primaryText = "打开天枢"
                 } else if uiState.voiceRecording {
                     primaryText = "■  说完了"
                 } else if uiState.voiceError {

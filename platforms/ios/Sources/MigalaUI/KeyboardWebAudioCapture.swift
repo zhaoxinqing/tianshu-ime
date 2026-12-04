@@ -39,7 +39,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     private let webView: WKWebView
     private var isPageLoaded = false
     private var isContentRuleReady = false
-    private var pendingStart = false
+    private var captureRun: UUID?
+    private var pendingStart: UUID?
 
     init(host: UIView) {
         let config = WKWebViewConfiguration()
@@ -65,8 +66,6 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
 
     private func installOfflineRuleListAndLoadPage() {
         guard let store = WKContentRuleListStore.default() else {
-            isContentRuleReady = true
-            webView.loadHTMLString(Self.inlineCaptureHTML, baseURL: Self.localOriginURL)
             return
         }
         store.compileContentRuleList(
@@ -75,9 +74,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         ) { [weak self] ruleList, _ in
             Task { @MainActor in
                 guard let self else { return }
-                if let ruleList {
-                    self.webView.configuration.userContentController.add(ruleList)
-                }
+                guard let ruleList else { return }
+                self.webView.configuration.userContentController.add(ruleList)
                 self.isContentRuleReady = true
                 self.webView.loadHTMLString(Self.inlineCaptureHTML, baseURL: Self.localOriginURL)
             }
@@ -91,27 +89,37 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     }
 
     func detach() {
-        pendingStart = false
+        pendingStart = nil
+        captureRun = nil
+        onEvent = nil
         webView.removeFromSuperview()
     }
 
-    func start() {
+    func start(runID: UUID) {
+        captureRun = runID
         guard isPageLoaded && isContentRuleReady else {
-            pendingStart = true
+            pendingStart = runID
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.pendingStart == runID else { return }
+                self.pendingStart = nil
+                self.onEvent?(.failed("Capture page unavailable"))
+            }
             return
         }
-        webView.evaluateJavaScript("tianshuStart()", completionHandler: nil)
+        webView.evaluateJavaScript("tianshuStart('\(runID.uuidString)')", completionHandler: nil)
     }
 
     func stop(immediate: Bool = false) {
-        pendingStart = false
+        pendingStart = nil
+        if immediate { captureRun = nil }
         guard isPageLoaded else { return }
         webView.evaluateJavaScript("tianshuStop(\(immediate ? "true" : "false"))", completionHandler: nil)
     }
 
     func tearDown() {
         onEvent = nil
-        pendingStart = false
+        pendingStart = nil
+        captureRun = nil
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -128,7 +136,7 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     ) {
         if let url = navigationAction.request.url {
             let absStr = url.absoluteString
-            if absStr == "about:blank" || absStr.hasPrefix("https://keyboard.tianshu.local") {
+            if absStr == "about:blank" || url == Self.localOriginURL {
                 decisionHandler(.allow)
                 return
             }
@@ -139,15 +147,16 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isPageLoaded = true
         onEvent?(.loaded)
-        if pendingStart {
-            pendingStart = false
-            start()
+        if let pendingStart {
+            self.pendingStart = nil
+            start(runID: pendingStart)
         }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isPageLoaded = false
-        pendingStart = false
+        pendingStart = nil
+        captureRun = nil
         onEvent?(.processTerminated)
     }
 
@@ -174,7 +183,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any],
-              let kind = body["type"] as? String else { return }
+              let kind = body["type"] as? String,
+              let captureRun, body["run"] as? String == captureRun.uuidString else { return }
 
         switch kind {
         case "started":
@@ -212,7 +222,7 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     <!doctype html><meta charset="utf-8"><script>
     const TARGET_RATE = 16000;
     let ctx = null, stream = null, source = null, node = null;
-    let running = false, generation = 0, healTimer = null;
+    let running = false, generation = 0, healTimer = null, run = null;
     let flushed = null, stopping = null, resamplePos = 0;
 
     const post = (m) => {
@@ -230,11 +240,12 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
       }
     }
 
-    async function tianshuStart() {
-      while (stopping) await stopping;
-      if (running) return;
-      running = true;
+    async function tianshuStart(runID) {
       const myGen = ++generation;
+      while (stopping) await stopping;
+      if (myGen !== generation || running) return;
+      running = true;
+      run = runID;
       const stale = () => myGen !== generation || !running;
       let s = null, c = null;
       try {
@@ -316,30 +327,35 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
             for (let i = 0; i < bytes.length; i += 0x4000) {
               bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x4000));
             }
-            post({ type: "pcm16", data: btoa(bin), peak });
+            post({ type: "pcm16", run: runID, data: btoa(bin), peak });
           }
           if (flushed) flushed();
         };
         source.connect(node);
         node.connect(c.destination);
         healTimer = setInterval(heal, 250);
-        post({ type: "started", rate: TARGET_RATE });
+        post({ type: "started", run: runID, rate: TARGET_RATE });
       } catch (err) {
         if (stale()) return releaseAll(s, c);
         running = false;
         if (s !== stream) releaseAll(s, c);
-        post({ type: "error", message: (err && (err.name + ": " + err.message)) || String(err) });
+        post({ type: "error", run: runID, message: (err && (err.name + ": " + err.message)) || String(err) });
       }
     }
 
     async function tianshuStop(immediate) {
       generation++;
+      if (stopping) {
+        if (immediate && flushed) flushed();
+        return stopping;
+      }
+      const stopRun = run;
       const wasRunning = running;
       running = false;
       if (healTimer) { clearInterval(healTimer); healTimer = null; }
       if (flushed) flushed();
       let done = () => {};
-      if (wasRunning) stopping = new Promise((r) => (done = r));
+      stopping = new Promise((r) => (done = r));
       if (!immediate && wasRunning && node && ctx && ctx.state === "running") {
         await new Promise((resolve) => {
           const timer = setTimeout(() => { if (flushed) flushed(); }, 180);
@@ -351,7 +367,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
       if (ctx) { try { await ctx.close(); } catch (_) {} }
       ctx = stream = source = node = null;
       resamplePos = 0;
-      if (wasRunning) post({ type: "stopped" });
+      run = null;
+      if (stopRun) post({ type: "stopped", run: stopRun });
       stopping = null;
       done();
     }
