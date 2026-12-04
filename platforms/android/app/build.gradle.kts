@@ -44,6 +44,9 @@ android {
         versionCode = 11
         versionName = "1.2.5"
     }
+    if (providers.gradleProperty("tianshu.textRerankTestApk").orNull == "true") {
+        buildTypes.getByName("debug").applicationIdSuffix = ".textab"
+    }
     if (releaseSigningFile.isPresent) {
         val signingFile = File(releaseSigningFile.get())
         require(signingFile.isAbsolute && signingFile.isFile) { "Set MIGALA_RELEASE_SIGNING_PROPERTIES to an absolute external file path" }

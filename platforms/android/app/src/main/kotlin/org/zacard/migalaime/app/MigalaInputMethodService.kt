@@ -57,7 +57,7 @@ class MigalaInputMethodService : InputMethodService() {
             activeModel = { textRerankerOps.models.active() },
             experiment = {
                 if (BuildConfig.DEBUG && preferences.preferences.getBoolean(ImePreferences.SameSpanRerankExperiment, false)) {
-                    NeuralRerankerSession.Experiment()
+                    NeuralRerankerSession.Experiment(minPromotionMargin = 0.7f)
                 } else null
             },
         )
