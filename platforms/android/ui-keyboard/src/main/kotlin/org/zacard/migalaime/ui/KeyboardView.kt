@@ -1016,7 +1016,9 @@ internal class KeyboardView(
                 typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             },
             key.width,
-        ).setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build().also {
+        ).setAlignment(Layout.Alignment.ALIGN_CENTER).apply {
+            if (Build.VERSION.SDK_INT >= 28) setUseLineSpacingFromFallbacks(true)
+        }.build().also {
             candidateLayouts.put(key, it)
         }
     }
@@ -1068,7 +1070,7 @@ internal class KeyboardView(
                         velocityTracker?.recycle()
                         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     }
-                    if (key.action != null || key.control.isNotEmpty()) haptic()
+                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background")) haptic()
                     if (isHoldableVoiceKey(key)) {
                         onAction(KeyboardAction.VoiceDown)
                         postDelayed(voiceHold, 220)

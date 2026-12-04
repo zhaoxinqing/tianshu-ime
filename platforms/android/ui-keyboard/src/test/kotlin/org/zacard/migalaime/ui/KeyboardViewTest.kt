@@ -647,7 +647,9 @@ class KeyboardViewTest {
         assertEquals(listOf(KeyboardAction.Select(1, enCands[1])), actions)
     }
 
-    @Test fun expandedSmallKeyboardWrapsLongCandidatesAndScrollsToOriginalLastIndex() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun expandedSmallKeyboardWrapsLongCandidatesAndScrollsToOriginalLastIndex() {
         val view = keyboard(Panels.FullPinyin)
         val dp = view.resources.displayMetrics.density
         view.layout(0, 0, (280 * dp).toInt(), (240 * dp).toInt())
