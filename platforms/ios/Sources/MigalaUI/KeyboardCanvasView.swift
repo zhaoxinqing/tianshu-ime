@@ -131,6 +131,7 @@ public final class KeyboardCanvasView: UIView {
         var lastPoint: CGPoint
         var dragged = false
         var consumed = false
+        var heldDictation = false
         var leftBounds = false
         var swipedUpSecondary = false
 
@@ -146,6 +147,7 @@ public final class KeyboardCanvasView: UIView {
     private var backspaceTimer: Timer?
     private var candidateLongPressItem: DispatchWorkItem?
     private var secondaryHoldWorkItem: DispatchWorkItem?
+    private var dictationHoldWorkItem: DispatchWorkItem?
     private var cachedAccessibilityElements: [UIAccessibilityElement]?
 
     private final class KeyAccessibilityElement: UIAccessibilityElement {
@@ -553,7 +555,7 @@ public final class KeyboardCanvasView: UIView {
             || key.action == .pinyin("'")
             || key.control == "shift"
             || key.control.hasPrefix("tab")
-        let primaryReturn = (key.action == .enter && key.label != "换行") || key.action == .insertDictation
+        let primaryReturn = (key.action == .enter && key.label != "换行") || key.action == .finishDictation
 
         ctx.saveGState()
         if let clip = key.clip {
@@ -1057,7 +1059,7 @@ public final class KeyboardCanvasView: UIView {
             let pt = touch.location(in: self)
             guard let hit = hitTestKey(at: pt) else { continue }
             if let existing = activePress {
-                if existing.key.action == .showDictation || existing.key.control == "dictation_button" { continue }
+                if existing.heldDictation || existing.key.action == .showDictation || existing.key.control == "dictation_button" { continue }
                 finishPress(existing, at: existing.lastPoint, event: event)
             }
 
@@ -1075,6 +1077,9 @@ public final class KeyboardCanvasView: UIView {
 
             if hit.gesture == .backspace {
                 scheduleBackspaceRepeat()
+            } else if !uiState.privateInput && !uiState.composition.active
+                        && (hit.gesture == .cursorSlide || hit.action == .showDictation) {
+                scheduleDictationHold(for: press)
             } else if case .select(_, let cand) = hit.action, MigalaPanels.isChinese(panel) {
                 scheduleCandidateLongPress(candidate: cand, for: press)
             } else if hit.gesture == .tap && hit.secondaryAction != nil {
@@ -1088,6 +1093,16 @@ public final class KeyboardCanvasView: UIView {
         let pt = press.touch.location(in: self)
         let dx = pt.x - press.startPoint.x
         let dy = pt.y - press.startPoint.y
+
+        if press.heldDictation {
+            if (dy < -32 && abs(dy) > abs(dx)) || (dx < -32 && abs(dx) > abs(dy)) {
+                activePress = nil
+                cancelTimers()
+                onAction?(.cancelDictation)
+                setNeedsDisplay()
+            }
+            return
+        }
 
         if press.key.gesture == .tap {
             if press.key.secondaryAction != nil && !press.consumed {
@@ -1173,6 +1188,7 @@ public final class KeyboardCanvasView: UIView {
                 setNeedsDisplay()
             }
         case .cursorSlide:
+            if abs(dy) > 22 { dictationHoldWorkItem?.cancel() }
             if abs(dx) > 10 || press.dragged {
                 press.dragged = true
                 cancelTimers()
@@ -1201,8 +1217,10 @@ public final class KeyboardCanvasView: UIView {
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let press = activePress, touches.contains(press.touch) else { return }
         cancelTimers()
         activePress = nil
+        if press.heldDictation { onAction?(.cancelDictation) }
         setNeedsDisplay()
     }
 
@@ -1210,6 +1228,11 @@ public final class KeyboardCanvasView: UIView {
         cancelTimers()
         activePress = nil
         defer { setNeedsDisplay() }
+
+        if press.heldDictation {
+            onAction?(.finishDictation)
+            return
+        }
 
         guard !press.dragged, !press.consumed else { return }
 
@@ -1219,7 +1242,6 @@ public final class KeyboardCanvasView: UIView {
             return
         }
         guard !press.leftBounds else { return }
-        // Dictation preview and insertion are explicit taps, including when another finger lands.
         if key.action == .showDictation || key.control == "dictation_button" {
             guard hitTestKey(at: point) == key else { return }
         }
@@ -1305,6 +1327,18 @@ public final class KeyboardCanvasView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(800), execute: item)
     }
 
+    private func scheduleDictationHold(for press: ActivePress) {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.activePress === press, !press.dragged, !press.leftBounds,
+                  !self.uiState.privateInput, !self.uiState.composition.active else { return }
+            press.heldDictation = true
+            self.triggerHaptic(heavy: true)
+            self.onAction?(.holdDictation)
+        }
+        dictationHoldWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(260), execute: item)
+    }
+
     private func scheduleSecondaryHold(for press: ActivePress) {
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.activePress === press, !press.dragged, !press.consumed, !press.leftBounds else { return }
@@ -1326,6 +1360,8 @@ public final class KeyboardCanvasView: UIView {
         candidateLongPressItem = nil
         secondaryHoldWorkItem?.cancel()
         secondaryHoldWorkItem = nil
+        dictationHoldWorkItem?.cancel()
+        dictationHoldWorkItem = nil
     }
 
     private func triggerHaptic(heavy: Bool = false) {

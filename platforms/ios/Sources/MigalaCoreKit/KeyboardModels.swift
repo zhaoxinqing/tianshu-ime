@@ -340,12 +340,16 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
 
 public enum KeyboardDictationPanel: Equatable, Sendable {
     case message(String)
-    case result(PendingDictation)
+    case preparing
+    case recording(hold: Bool)
+    case finishing
 
     public var text: String {
         switch self {
         case .message(let message): return message
-        case .result(let result): return result.text
+        case .preparing: return "正在连接听写会话…"
+        case .recording(let hold): return hold ? "正在听写。松手上屏，上滑取消。" : "正在听写。点「完成」上屏。"
+        case .finishing: return "正在本机转写…"
         }
     }
 }
@@ -418,9 +422,10 @@ public enum KeyboardAction: Equatable, Sendable {
     case clear
     case enter
     case showDictation
-    case insertDictation
-    case discardDictation
-    case closeDictation
+    case holdDictation
+    case finishDictation
+    case cancelDictation
+    case stopDictationWindow
 }
 
 public struct EditorRoute: Equatable, Sendable {

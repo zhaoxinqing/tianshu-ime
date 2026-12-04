@@ -273,7 +273,7 @@ func runAllChecks() throws {
     var voiceState = latestState
     voiceState.dictationPanel = .message("请手动打开天枢主 App")
     let voiceKeys = layout.build(panel: latestPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
-    verify(voiceKeys.compactMap(\.action) == [.closeDictation], "Dictation instructions expose only a return action")
+    verify(voiceKeys.compactMap(\.action) == [.cancelDictation], "Dictation instructions expose only a return action")
 
     // Password field blocks Chinese, clipboard, voice, and English word suggestions
     let pwEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))

@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.5-build128-foreground-dictation-sidestore-test
+  IPA_BASENAME: TianshuIME-iOS-v1.2.5-build129-keyboard-dictation-sidestore-test
 
 jobs:
   build-ios:
@@ -152,8 +152,8 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleVersion") != "128":
-                  sys.exit(f"{bundle.name}: expected build 128, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "129":
+                  sys.exit(f"{bundle.name}: expected build 129, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

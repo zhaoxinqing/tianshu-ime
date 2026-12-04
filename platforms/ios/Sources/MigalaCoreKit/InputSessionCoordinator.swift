@@ -498,7 +498,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
             commitTextDirectly(value, editor: editor, cursorInsidePair: cursorInsidePair, triggerPrediction: false)
 
-        case .nextInputMode, .dismissKeyboard, .showDictation, .insertDictation, .discardDictation, .closeDictation:
+        case .nextInputMode, .dismissKeyboard, .showDictation, .holdDictation, .finishDictation, .cancelDictation, .stopDictationWindow:
             break
         }
     }

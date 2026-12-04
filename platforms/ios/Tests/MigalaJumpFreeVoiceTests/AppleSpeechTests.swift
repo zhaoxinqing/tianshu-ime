@@ -83,23 +83,60 @@ final class AppleSpeechTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: imported), Data([1, 2, 3]))
     }
 
-    func testDictationHandoffOnlyConsumesThePreviewedResultOnce() throws {
+    func testDictationHandoffOnlyPublishesAfterReleaseAndConsumesOnce() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        var now = Date()
-        let host = PendingDictationStore(container: AppGroupContainer(customRootURL: root), now: { now })
-        let keyboard = PendingDictationStore(container: AppGroupContainer(customRootURL: root), now: { now })
-        XCTAssertNil(try keyboard.pending())
-        let old = try host.save("旧结果")
-        XCTAssertEqual(try keyboard.pending(), old)
-        let current = try host.save("新结果")
-        XCTAssertNil(try keyboard.take(id: old.id))
-        XCTAssertEqual(try keyboard.take(id: current.id), current)
-        XCTAssertNil(try keyboard.take(id: current.id))
-        _ = try host.save("超时结果")
-        now.addTimeInterval(600)
-        XCTAssertNil(try keyboard.pending())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("pending-dictation.json").path))
+        let host = VoiceIpcBus(container: AppGroupContainer(customRootURL: root), now: { 100 })
+        let keyboard = VoiceIpcBus(container: AppGroupContainer(customRootURL: root), now: { 100 })
+        let window = UUID(), oldID = UUID(), id = UUID()
+        XCTAssertThrowsError(try keyboard.begin(window: window, request: oldID))
+        try host.openWindow(id: window)
+        try keyboard.begin(window: window, request: oldID)
+        XCTAssertThrowsError(try keyboard.begin(window: window, request: id))
+        try keyboard.cancel(request: oldID)
+        try keyboard.begin(window: window, request: id)
+        try host.publish(window: window, request: oldID, text: "旧结果")
+        XCTAssertNil(try keyboard.take(request: oldID))
+        XCTAssertTrue(try host.acknowledge(window: window, request: id))
+        XCTAssertTrue(try XCTUnwrap(keyboard.current().request).capturing)
+        try host.publish(window: window, request: id, text: "提前结果")
+        XCTAssertNil(try keyboard.take(request: id))
+        XCTAssertTrue(try keyboard.release(request: id))
+        XCTAssertFalse(try host.acknowledge(window: window, request: id))
+        try host.publish(window: window, request: id, text: "新结果")
+        XCTAssertEqual(try keyboard.take(request: id)?.text, "新结果")
+        XCTAssertNil(try keyboard.take(request: id))
+    }
+
+    func testDictationExpiryStopAndCancelledReleaseDiscardResults() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var now: TimeInterval = 100
+        let host = VoiceIpcBus(container: AppGroupContainer(customRootURL: root), now: { now })
+        let keyboard = VoiceIpcBus(container: AppGroupContainer(customRootURL: root), now: { now })
+        let window = UUID(), lost = UUID(), cancelled = UUID(), stopped = UUID()
+        try host.openWindow(id: window)
+        try keyboard.begin(window: window, request: lost)
+        now += 1.6
+        XCTAssertFalse(try keyboard.renew(request: lost))
+        XCTAssertNil(try host.current().request)
+        now += 0.5
+        XCTAssertThrowsError(try keyboard.begin(window: window, request: cancelled))
+        XCTAssertTrue(try host.heartbeat(window: window))
+        try keyboard.begin(window: window, request: cancelled)
+        XCTAssertTrue(try keyboard.release(request: cancelled))
+        try keyboard.cancel(request: cancelled)
+        try host.publish(window: window, request: cancelled, text: "已取消")
+        XCTAssertNil(try keyboard.take(request: cancelled))
+        try keyboard.begin(window: window, request: stopped)
+        try keyboard.requestStop(window: window)
+        XCTAssertFalse(try keyboard.release(request: stopped))
+        XCTAssertFalse(try host.heartbeat(window: window))
+        try host.closeWindow(id: window)
+        XCTAssertNil(try host.current().window)
+        try host.openWindow(id: UUID())
+        now += VoiceIpcBus.windowSeconds
+        XCTAssertNil(try host.current().window)
     }
 
     func testKeyboardDictationLayoutAndReadOnlyAiBadge() throws {
@@ -116,13 +153,12 @@ final class AppleSpeechTests: XCTestCase {
         XCTAssertTrue(keys.contains(where: { $0.control == "globe_switch" }))
         XCTAssertEqual(keys.first(where: { $0.control == "space_key" })?.gesture, .cursorSlide)
 
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = PendingDictationStore(container: AppGroupContainer(customRootURL: root))
-        state.dictationPanel = .result(try store.save("预览文字"))
-        XCTAssertEqual(build().compactMap(\.action), [.closeDictation, .discardDictation, .insertDictation])
-        XCTAssertEqual(build().first(where: { $0.action == .insertDictation })?.bounds.height, 48)
+        state.dictationPanel = .recording(hold: false)
+        XCTAssertEqual(build().compactMap(\.action), [.cancelDictation, .finishDictation, .stopDictationWindow])
+        XCTAssertEqual(build().first(where: { $0.action == .finishDictation })?.bounds.height, 48)
+        state.dictationPanel = .recording(hold: true)
+        XCTAssertEqual(build().compactMap(\.action), [.cancelDictation, .stopDictationWindow])
         state.privateInput = true
-        XCTAssertFalse(build().contains(where: { $0.action == .showDictation || $0.action == .insertDictation }))
+        XCTAssertFalse(build().contains(where: { $0.action == .showDictation || $0.action == .finishDictation }))
     }
 }

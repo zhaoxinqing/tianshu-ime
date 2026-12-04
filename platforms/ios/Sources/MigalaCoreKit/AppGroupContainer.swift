@@ -10,6 +10,7 @@ public final class DarwinNotifier {
     public static let schemeChanged = "org.zacard.migalaime.scheme.changed"
     public static let userDictChanged = "org.zacard.migalaime.userdict.changed"
     public static let rerankerChanged = "org.zacard.migalaime.reranker.changed"
+    public static let voiceCommand = "org.zacard.migalaime.voice.command"
 
     private let lock = NSLock()
     private var handlers: [String: [UUID: @Sendable () -> Void]] = [:]

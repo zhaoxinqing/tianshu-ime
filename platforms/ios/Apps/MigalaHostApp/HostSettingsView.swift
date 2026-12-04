@@ -80,6 +80,7 @@ public final class HostSettingsViewModel: ObservableObject {
     @Published public var isExporting: Bool = false
 
     public let container: AppGroupContainer
+    let dictation: HostDictation
     public let preferences: ImePreferences
     public let assetStore: LocalAssetStore
     public let rerankerStore: TextRerankerModelStore
@@ -90,6 +91,7 @@ public final class HostSettingsViewModel: ObservableObject {
         let c = AppGroupContainer()
         let p = ImePreferences()
         self.container = c
+        self.dictation = HostDictation(container: c)
         self.preferences = p
         self.settings = p.settings()
         self.assetStore = LocalAssetStore(container: c) {
@@ -310,7 +312,7 @@ public struct MigalaHostRootView: View {
             NavigationStack {
                 List {
                     headerSection
-                    HostDictationSection(container: vm.container)
+                    HostDictationSection(dictation: vm.dictation)
                     setupWizardSection
                     sandboxSection
                     neuralRerankerSection
@@ -408,7 +410,7 @@ public struct MigalaHostRootView: View {
                         .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
                         .clipShape(Capsule())
                 }
-                Text("九宫格天枢双拼、26 键全拼、英文建议、Qwen3-0.6B 蒸馏文字重排与离线听写，均在本机运行。")
+                Text("九宫格天枢双拼、26 键全拼、英文建议、文字重排与离线听写，均在本机运行。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let banner = vm.bannerMessage, !banner.isEmpty {
@@ -441,7 +443,7 @@ public struct MigalaHostRootView: View {
 
     private var sandboxSection: some View {
         Section("输入测试沙盒") {
-            TextField("普通文本（双拼、AI 重排、插入听写结果）", text: $sandboxNormal)
+            TextField("普通文本（双拼、文字重排、键盘听写）", text: $sandboxNormal)
                 .submitLabel(.search)
             TextField("纯数字输入测试", text: $sandboxNumber)
                 .keyboardType(.decimalPad)
@@ -450,7 +452,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var neuralRerankerSection: some View {
-        Section("本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
+        Section("本地文字重排模型") {
             Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
                 .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
 
@@ -504,9 +506,12 @@ public struct MigalaHostRootView: View {
             Button {
                 vm.beginImport(.rerankerModelZip)
             } label: {
-                Label("从「文件」导入 Qwen3 蒸馏 Q4_0 / INT8 文字重排模型 ZIP", systemImage: "cpu")
+                Label("导入文字重排模型 ZIP", systemImage: "cpu")
             }
             .disabled(vm.isBusy)
+            Text("请选择天枢兼容的文字重排模型 ZIP。导入时会校验模型格式并运行自检。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

@@ -12,6 +12,8 @@ public final class AppleOnDeviceSpeechEngine {
 
     public nonisolated static let offlineUnavailableMessage = "系统端侧语音当前不可用。请在系统设置 → 通用 → 键盘启用听写，再用苹果键盘试一次中文听写。"
 
+    public static var isAvailableOnDevice: Bool { resolveOnDeviceRecognizer() != nil }
+
     private static func resolveOnDeviceRecognizer() -> SFSpeechRecognizer? {
         for id in ["zh-CN", "zh-Hans-CN", "zh-TW", "zh-HK"] {
             if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: id)),

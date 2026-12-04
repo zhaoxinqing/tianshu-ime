@@ -114,8 +114,8 @@ def audit_plist_file(path: Path) -> list[str]:
             for mode in key_bg:
                 if mode in {"fetch", "remote-notification", "voip"}:
                     errors.append(f"{path}: forbidden network background mode `{mode}`")
-                if mode == "audio":
-                    errors.append(f"{path}: dictation must not use the background audio mode")
+                if mode == "audio" and (is_extension or not RECORDING_PLIST_KEYS.issubset(data)):
+                    errors.append(f"{path}: background audio is only allowed in the host app with both recording usage descriptions")
     return errors
 
 

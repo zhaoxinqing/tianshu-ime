@@ -254,9 +254,12 @@ public final class KeyboardLayoutEngine {
         let buttons: [(String, KeyboardAction)]
         switch panel {
         case .message:
-            buttons = [("返回键盘", .closeDictation)]
-        case .result:
-            buttons = [("返回", .closeDictation), ("丢弃", .discardDictation), ("插入结果", .insertDictation)]
+            buttons = [("返回键盘", .cancelDictation)]
+        case .recording(let hold):
+            buttons = [("取消", .cancelDictation)] + (hold ? [] : [("完成", .finishDictation)])
+                + [("关闭会话", .stopDictationWindow)]
+        case .preparing, .finishing:
+            buttons = [("取消", .cancelDictation), ("关闭会话", .stopDictationWindow)]
         }
         keys.append(LayoutKey(
             label: panel.text,
@@ -272,7 +275,7 @@ public final class KeyboardLayoutEngine {
                 bounds: CGRect(x: pad + CGFloat(index) * buttonWidth, y: buttonTop, width: buttonWidth, height: buttonHeight),
                 action: button.1,
                 control: "dictation_button",
-                accent: button.1 == .insertDictation
+                accent: button.1 == .finishDictation
             ))
         }
     }
