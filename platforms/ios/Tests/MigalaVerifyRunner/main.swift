@@ -359,6 +359,14 @@ func runAllChecks() throws {
     coord.accept(.text(" ")) // Spacebar on English must NOT overwrite literal `dev`
     verify(editor.before == "don't The dev " && !latestState.composition.active, "English Spacebar preserves literal word without forced auto-correction")
 
+    editor.before = ""
+    coord.accept(.text("。"))
+    coord.commitDictation("温度是 3.5，明天再聊。")
+    verify(editor.before == "。温度是 3.5，明天再聊", "Dictation removes its final period and preserves typed and internal punctuation")
+    verify(InputSessionCoordinator.dictationTextForCommit("好的？") == "好的？", "Dictation preserves question marks")
+    verify(InputSessionCoordinator.dictationTextForCommit("Ask Dr.") == "Ask Dr.", "Dictation preserves periods in common abbreviations")
+    verify(InputSessionCoordinator.dictationTextForCommit("Wait...") == "Wait...", "Dictation preserves ellipses")
+
     var voiceState = latestState
     voiceState.voiceStatus = "正在录音…"
     voiceState.voiceRecording = true
@@ -382,7 +390,7 @@ func runAllChecks() throws {
     let defaults4 = UserDefaults(suiteName: suite4)!
     defer { defaults4.removePersistentDomain(forName: suite4) }
     let prefs4 = ImePreferences(defaults: defaults4, notifyDarwin: false)
-    verify(prefs4.settings().voiceStandbyPolicy == .onDemandOnly, "Default iOS voice policy is onDemandOnly (zero persistent Dynamic Island yellow dot)")
+    verify(prefs4.settings().voiceStandbyPolicy == .onDemandOnly, "Default iOS voice policy is onDemandOnly")
     prefs4.update { $0.voiceStandbyPolicy = .smart3Min } // Explicitly enable warm standby to verify optional SenseVoice daemon IPC
     let vStore4 = VoiceModelStore(root: container4.voiceModelsRoot)
 
@@ -415,8 +423,8 @@ func runAllChecks() throws {
         hasFullAccess: { true },
         postToMain: { $0() },
         onUiUpdate: { voiceUi = $0 },
-        onCommitSegment: { text, autoPunct in
-            dictatedCommits.append(autoPunct ? InputSessionCoordinator.punctuateDictation(text) : text)
+        onCommitSegment: { text, _ in
+            dictatedCommits.append(InputSessionCoordinator.dictationTextForCommit(text))
         },
         onOpenBootstrapURL: { jumpedURL = $0 }
     )
@@ -430,7 +438,7 @@ func runAllChecks() throws {
     synthCapture.pushFrames(count: 8, amplitude: 7200)
     Thread.sleep(forTimeInterval: 0.15)
     voiceClient.drainSegments()
-    verify(dictatedCommits == ["今天天气真不错。", "我们下午三点开会。"], "Received punctuated VAD segments over App Group IPC")
+    verify(dictatedCommits == ["今天天气真不错", "我们下午三点开会"], "Received VAD segments over App Group IPC without terminal periods")
 
     voiceClient.handle(.voice) // Finish dictation -> back to standby
     Thread.sleep(forTimeInterval: 0.12)
