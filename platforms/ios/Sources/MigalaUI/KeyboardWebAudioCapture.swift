@@ -99,14 +99,12 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         captureRun = runID
         guard isPageLoaded && isContentRuleReady else {
             pendingStart = runID
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-                guard let self, self.pendingStart == runID else { return }
-                self.pendingStart = nil
-                self.onEvent?(.failed("Capture page unavailable"))
-            }
             return
         }
-        webView.evaluateJavaScript("tianshuStart('\(runID.uuidString)')", completionHandler: nil)
+        webView.evaluateJavaScript("tianshuStart('\(runID.uuidString)')") { [weak self] _, error in
+            guard let self, self.captureRun == runID, error != nil else { return }
+            self.onEvent?(.failed("Capture page unavailable"))
+        }
     }
 
     func stop(immediate: Bool = false) {
@@ -258,13 +256,13 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         s = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
         if (stale()) return releaseAll(s, null);
 
+        stream = s;
         const AC = window.AudioContext || window.webkitAudioContext;
         c = new AC();
+        ctx = c;
         await c.resume();
         if (stale()) return releaseAll(s, c);
 
-        stream = s;
-        ctx = c;
         resamplePos = 0;
         const srcRate = c.sampleRate || 48000;
         const step = srcRate / TARGET_RATE;
@@ -338,7 +336,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
       } catch (err) {
         if (stale()) return releaseAll(s, c);
         running = false;
-        if (s !== stream) releaseAll(s, c);
+        releaseAll(s, c);
+        stream = ctx = null;
         post({ type: "error", run: runID, message: (err && (err.name + ": " + err.message)) || String(err) });
       }
     }

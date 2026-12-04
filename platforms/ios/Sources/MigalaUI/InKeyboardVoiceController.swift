@@ -66,6 +66,7 @@ final class InKeyboardVoiceController {
     private enum Mode { case dictation, pushToTalk }
     private var activeMode: Mode?
     private var isStopping = false
+    private var didStartCapture = false
     private var latestPartialText: String = ""
     private var currentLevel = 0
     private var lastUiTickTime: TimeInterval = 0
@@ -177,6 +178,7 @@ final class InKeyboardVoiceController {
         finalizingRunId = nil
         activeMode = nil
         isStopping = false
+        didStartCapture = false
         latestPartialText = ""
         currentLevel = 0
 
@@ -242,6 +244,7 @@ final class InKeyboardVoiceController {
         finalizingRunId = nil
         activeMode = mode
         isStopping = false
+        didStartCapture = false
         latestPartialText = ""
         currentLevel = 0
 
@@ -302,6 +305,7 @@ final class InKeyboardVoiceController {
                     guard let self, self.activeRunId == runId, !self.isStopping else { return }
                     self.wasOtherAudioPlaying = self.wasOtherAudioPlaying || otherPlaying
                     capture.start(runID: runId)
+                    self.watchCaptureStartup(runId: runId)
                 }
             }
         }
@@ -314,6 +318,7 @@ final class InKeyboardVoiceController {
             break
 
         case .started:
+            didStartCapture = true
             publishRecordingUi()
 
         case .samples(let samples, let rmsPeak):
@@ -349,6 +354,17 @@ final class InKeyboardVoiceController {
         }
     }
 
+    private func watchCaptureStartup(runId: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.activeRunId == runId, !self.isStopping, !self.didStartCapture else { return }
+            self.showVoiceError(
+                message: "麦克风启动超时",
+                subtitle: "确认语音权限已开启，退出通话后重试。",
+                needsBootstrap: false
+            )
+        }
+    }
+
     private func finishCurrentSession() {
         guard let runId = activeRunId, !isStopping else { return }
         isStopping = true
@@ -366,6 +382,7 @@ final class InKeyboardVoiceController {
         // Safety fallback in case WebKit's `stopped` message is delayed > 500 ms
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(520)) { [weak self] in
             guard let self, self.activeRunId == runId, self.isStopping else { return }
+            Self.sharedCapture?.stop(immediate: true)
             self.finalizeSpeechRecognition(runId: runId)
         }
     }

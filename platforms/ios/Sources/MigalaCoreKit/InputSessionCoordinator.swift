@@ -263,7 +263,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     private static let sentenceEndMarks = Set("。．.!！？?…｡")
     private static let dottedInitialism = #"(?:^|[^\p{L}\p{N}])(?:[A-Za-z]\.){2,}$"#
-    private static let commonDottedAbbreviation = #"(?i)(?:^|[^\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc)\.$"#
+    private static let commonDottedAbbreviation = #"(?i)(?:^|[^\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Ph\.D)\.$"#
 
     public static func dictationTextForCommit(_ rawText: String) -> String {
         var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -276,7 +276,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             // Recognition can separate successive terminators with a space.
             while let last = text.last, last.isWhitespace { text.removeLast() }
         }
-        return text
+        return text.allSatisfy { $0.isPunctuation || $0.isWhitespace } ? "" : text
     }
 
     // MARK: - Keyboard Action Dispatch
