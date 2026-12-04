@@ -9,8 +9,6 @@ on:
       - "docs/**"
       - "platforms/ios/**"
       - ".github/workflows/ios.yml"
-    tags:
-      - "v*"
   pull_request:
     branches:
       - main
@@ -22,12 +20,12 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "将签名版 Release APK 发布到私有仓库 Release（仅自己可见）"
+        description: "将签名 APK 上传到 GitHub Release。关闭时仅保留 Actions 构建产物。"
         required: false
         type: boolean
         default: false
       release_tag:
-        description: "手动发布时绑定的标签名（留空默认读取当前最新 v* 标签，如 v1.2.1）"
+        description: "手动发布时绑定的标签名（留空使用当前 Android 版本号）"
         required: false
         default: ""
 
@@ -141,7 +139,7 @@ jobs:
           if-no-files-found: error
 
       - name: Assemble signed Release APK & run Lint / APK security verification
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -201,7 +199,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/migala-signing"
 
       - name: Upload signed Release APK artifact
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: tianshu-ime-v${{ env.APP_VERSION }}-release-apk
@@ -210,21 +208,15 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish APK to Private GitHub Release (owner-only visibility)
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+      - name: Publish APKs to GitHub Release when explicitly requested
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          elif [ -n "${INPUT_TAG:-}" ]; then
-            TAG="$INPUT_TAG"
-          else
-            TAG="v${APP_VERSION}"
-          fi
-          echo "Publishing Android APKs to private release: $TAG"
+          TAG="${INPUT_TAG:-v${APP_VERSION}}"
+          echo "Publishing Android APKs to GitHub Release: $TAG"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --title "天枢输入法 ${TAG}" \

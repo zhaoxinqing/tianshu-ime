@@ -213,7 +213,7 @@ internal class TextRerankerModels(private val root: File) {
     }
 }
 
-/** Process-wide SAF operations for local INT8 text reranker models. */
+/** Process-wide SAF operations for local text reranker models. */
 internal class TextRerankerOperations private constructor(
     val models: TextRerankerModels,
     private val post: (() -> Unit) -> Unit = { Handler(Looper.getMainLooper()).post(it) },
@@ -242,8 +242,8 @@ internal class TextRerankerOperations private constructor(
     }
 
     fun importFrom(context: Context, uri: Uri): Boolean = submit(
-        "文字重排模型已导入并通过语义自检",
-        "导入或自检失败，请确认选择有效的 INT8 文字重排模型 ZIP",
+        context.getString(R.string.text_reranker_import_success),
+        context.getString(R.string.text_reranker_import_failed),
         changed = true,
     ) { store ->
         checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
