@@ -233,6 +233,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     public func commitDictation(_ rawText: String) {
         guard let editor, !editor.route.privateInput else { return }
+        // Apply sentence-ending cleanup here, where only finalized dictation is inserted.
         let text = Self.dictationTextForCommit(rawText)
         guard !text.isEmpty else { return }
         if !englishPrefix.isEmpty {

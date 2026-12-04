@@ -309,11 +309,11 @@ final class HostDictation: ObservableObject {
             do {
                 let raw = try await speech.finish() ?? ""
                 guard requestID == id, windowID == window else { return }
-                let text = InputSessionCoordinator.dictationTextForCommit(raw)
-                if text.isEmpty {
+                if InputSessionCoordinator.dictationTextForCommit(raw).isEmpty {
                     failRecognition(request: id, message: "没有识别到文字，请重新听写。")
                 } else {
-                    recognitionOutput = (text, nil)
+                    // Preserve the recognizer output until the keyboard commits it.
+                    recognitionOutput = (raw, nil)
                 }
             } catch {
                 failRecognition(request: id, message: Self.withError("系统端侧识别失败", error))

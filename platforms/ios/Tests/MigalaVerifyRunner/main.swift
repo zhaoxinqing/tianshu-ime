@@ -296,6 +296,9 @@ func runAllChecks() throws {
     coord.accept(.text("。"))
     verify(editor.before == "温度是 3.5，收到。", "Manual punctuation is unaffected")
 
+    coord.commitDictation("后天再聊。")
+    verify(editor.before == "温度是 3.5，收到。后天再聊", "Dictation strips its own final period and preserves the editor's manual period")
+
     print("ALL 4 IOS INTEGRATION VERIFICATION SUITES PASSED!")
 }
 
