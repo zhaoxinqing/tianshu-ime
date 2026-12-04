@@ -119,7 +119,7 @@ jobs:
             testNetworkPermissionGuard \
             assembleDebug \
             -Pmigala.robolectric.sdkDir=third-party/robolectric-sdks \
-            --no-daemon
+            --no-daemon --stacktrace
 
       - name: Prepare Debug APK artifact
         run: |
@@ -175,7 +175,7 @@ jobs:
           PY
 
           export MIGALA_RELEASE_SIGNING_PROPERTIES="$SIGN_DIR/release-signing.properties"
-          ./platforms/android/gradlew -p platforms/android lintRelease assembleRelease --no-daemon
+          ./platforms/android/gradlew -p platforms/android lintRelease assembleRelease --no-daemon --stacktrace
 
           BT="$ANDROID_HOME/build-tools/35.0.0"
           REL_APK="platforms/android/app/build/outputs/apk/release/app-release.apk"
