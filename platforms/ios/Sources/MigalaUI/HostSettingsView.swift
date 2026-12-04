@@ -683,7 +683,7 @@ public struct MigalaHostRootView: View {
                     openURL(url)
                 }
             } label: {
-                Label("打开 iOS 系统设置启用键盘", systemImage: "gearshape.fill")
+                Label("打开天枢的系统设置", systemImage: "gearshape.fill")
             }
         }
     }

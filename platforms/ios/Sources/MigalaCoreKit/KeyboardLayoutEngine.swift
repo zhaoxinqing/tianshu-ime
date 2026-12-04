@@ -303,15 +303,6 @@ public final class KeyboardLayoutEngine {
         let h = headerHeight - 8 * pt
 
         var leftCursor = padX
-        keys.append(LayoutKey(
-            label: "⚙",
-            bounds: CGRect(x: leftCursor, y: top, width: iconW, height: h),
-            action: .openSettings,
-            control: "tool_settings",
-            plain: true
-        ))
-        leftCursor += iconW + 2 * pt
-
         if state.needsInputModeSwitchKey {
             keys.append(LayoutKey(
                 label: "🌐",
@@ -339,7 +330,7 @@ public final class KeyboardLayoutEngine {
                 keys.append(LayoutKey(
                     label: "✦ AI",
                     bounds: CGRect(x: leftCursor, y: top, width: aiW, height: h),
-                    action: .openSettings,
+                    action: nil,
                     control: "ai_badge",
                     plain: true,
                     aiHighlight: true
