@@ -275,7 +275,7 @@ public final class HostSettingsViewModel: ObservableObject {
                         Task { @MainActor in
                             self.presentAlert(
                                 title: "需要本地语音识别权限",
-                                message: "未导入 SenseVoice 离线模型时需调用 iOS 端侧离线语音。请在「系统设置 → 隐私与安全性 → 语音识别」开启权限，或在下方导入 SenseVoice 模型 ZIP。"
+                                message: "未导入离线语音模型时使用 iOS 端侧语音识别。请在「系统设置 → 隐私与安全性 → 语音识别」开启权限，或在下方导入兼容的离线语音模型 ZIP。"
                             )
                         }
                         return
@@ -345,7 +345,7 @@ public final class HostSettingsViewModel: ObservableObject {
                     }
                     self.container.markVoicePermissionsAuthorized()
                     if self.isOnDevicePackReady {
-                        self.bannerMessage = "✅ 键盘内按需离线语音已就绪！平时零麦克风占用（不亮小黄点），切到任意聊天框点 🎤 或长按空格即可说话"
+                        self.bannerMessage = "键盘离线语音已就绪。点麦克风或长按空格即可说话。"
                     } else {
                         self.presentAlert(
                             title: "权限已就绪 · 差一步激活系统中文离线包",
@@ -645,13 +645,6 @@ public struct MigalaHostRootView: View {
                         .background(Color.blue.opacity(0.14))
                         .foregroundStyle(.blue)
                         .clipShape(Capsule())
-                    Text("按需直录 · 零常亮黄点")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.15))
-                        .foregroundStyle(.green)
-                        .clipShape(Capsule())
                     Text(vm.container.isSharedContainer ? "App Group 已连通" : "签名缺 App Group")
                         .font(.caption.bold())
                         .padding(.horizontal, 8)
@@ -660,7 +653,7 @@ public struct MigalaHostRootView: View {
                         .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
                         .clipShape(Capsule())
                 }
-                Text("纯本地九宫格天枢双拼 / 26键全拼 / 离线英文词联想 / Qwen3-0.6B 蒸馏语义重排 / 键盘内按需离线语音。开启「允许完全访问」仅用于本机词库、模型容器与键盘内离线语音权限，100% 零网络请求、零数据上传。")
+                Text("纯本地九宫格天枢双拼 / 26键全拼 / 离线英文词联想 / 本地文字重排 / 键盘内离线语音。开启「允许完全访问」后，键盘可使用 App Group 中的本机词库、模型和语音设置。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let banner = vm.bannerMessage, !banner.isEmpty {
@@ -696,30 +689,20 @@ public struct MigalaHostRootView: View {
     }
 
     private var jumpFreeVoiceSection: some View {
-        Section("2. 键盘内按需离线语音（告别常亮小黄点 · 零联网说明）") {
+        Section("2. 键盘内离线语音") {
             let allReady = vm.isMicAuthorized && vm.isSpeechAuthorized && vm.isOnDevicePackReady
 
-            VStack(alignment: .leading, spacing: 8) {
-                Label("为什么不再常亮灵动岛小黄点？", systemImage: "shield.lefthalf.filled.badge.checkmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-
-                Text("""
-                • 按需启用、松手即灭：采用键盘内按需音频采集架构，平时打字、切应用或锁屏绝不占用麦克风，灵动岛绝不常亮黄点；仅在您点击键盘「🎤」或长按「空格键」说话的几秒钟内开启麦克风，说完立即释放。
-                • iPhone 内置模型、100% 离线零传输：默认直接调用 iOS 系统内置的 Apple Neural Engine 端侧离线语音模型（强制锁定 requiresOnDeviceRecognition = true，内嵌音频桥已通过规则表封死全部网络访问），不联网、不上传任何音频或文字，飞行模式下同样可用。
-                • 首次启用说明：① 开启键盘「允许完全访问」；② 点击下方按钮完成麦克风与本地语音授权；③ 若新设备提示未就绪中文语音包，只需切到 iOS 系统自带键盘点一次听写，苹果系统即会自动下载官方离线中文包，此后永久离线可用。
-                """)
+            Text("首次使用请开启键盘「允许完全访问」，再授权麦克风与本地语音识别。如果系统中文离线包未就绪，请切换到系统键盘使用一次听写，再返回检查。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
+                .padding(.vertical, 4)
 
             VStack(alignment: .leading, spacing: 6) {
                 voiceCheckRow(
                     ok: vm.isMicAuthorized,
                     title: "麦克风权限",
-                    detail: vm.isMicAuthorized ? "已授权（仅说话时按需开启）" : "待授权"
+                    detail: vm.isMicAuthorized ? "已授权" : "待授权"
                 )
                 voiceCheckRow(
                     ok: vm.isSpeechAuthorized,
@@ -738,7 +721,7 @@ public struct MigalaHostRootView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
-                    Text("键盘内按需离线语音已全部就绪！无需开启任何后台守护，在任意聊天框点击「🎤」或长按「空格键」即可直接说话上屏。")
+                    Text("离线语音已就绪。可在普通输入框点击麦克风或长按空格听写。")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.green)
                 }
@@ -756,13 +739,13 @@ public struct MigalaHostRootView: View {
                 Button {
                     vm.authorizeInKeyboardOfflineVoice()
                 } label: {
-                    Label("一键授权麦克风与本地离线语音（不开启后台常驻）", systemImage: "mic.badge.plus")
+                    Label("授权麦克风与本地语音识别", systemImage: "mic.badge.plus")
                         .font(.subheadline.weight(.semibold))
                 }
             }
 
-            DisclosureGroup("进阶可选项：外部 SenseVoice 离线模型与后台待命") {
-                Text("说明：日常使用推荐保持上方默认的「iOS 系统内置离线语音（键盘内按需直录）」，无需导入模型且绝不常亮黄点。仅当您导入了外部 200MB SenseVoice 模型并希望在键盘中使用它时，才需手动开启后台待命（后台待命期间系统会显示麦克风黄点）。")
+            DisclosureGroup("进阶选项：外部离线语音模型与后台待命") {
+                Text("iOS 系统内置语音使用系统中文离线包。使用已导入的外部语音模型时，请开启后台待命。后台待命期间，系统会显示麦克风指示。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 2)
@@ -779,7 +762,7 @@ public struct MigalaHostRootView: View {
                     vm.toggleVoiceStandby()
                 } label: {
                     Label(
-                        warm ? "关闭后台语音守护并立即熄灭麦克风黄点" : "手动开启后台语音热待命（仅外部 SenseVoice 使用）",
+                        warm ? "关闭后台语音待命" : "开启后台语音待命",
                         systemImage: warm ? "stop.circle.fill" : "waveform.circle"
                     )
                     .foregroundStyle(warm ? .red : .blue)
@@ -837,9 +820,12 @@ public struct MigalaHostRootView: View {
                 Button {
                     vm.beginImport(.voiceModelZip)
                 } label: {
-                    Label("从「文件」导入 SenseVoice / Whisper 离线模型 ZIP", systemImage: "square.and.arrow.down")
+                    Label("导入离线语音模型 ZIP", systemImage: "square.and.arrow.down")
                 }
                 .disabled(vm.isBusy)
+                Text("请使用兼容的 ONNX 语音模型 ZIP。导入时会校验模型文件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -869,7 +855,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var neuralRerankerSection: some View {
-        Section("4. 本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
+        Section("本地文字重排模型") {
             Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
                 .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
 
@@ -923,9 +909,12 @@ public struct MigalaHostRootView: View {
             Button {
                 vm.beginImport(.rerankerModelZip)
             } label: {
-                Label("从「文件」导入 Qwen3 蒸馏 Q4_0 / INT8 文字重排模型 ZIP", systemImage: "cpu")
+                Label("导入文字重排模型 ZIP", systemImage: "cpu")
             }
             .disabled(vm.isBusy)
+            Text("请使用兼容的 Q4_0 或 INT8 文字重排模型 ZIP。导入时会校验模型格式并运行自检。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
