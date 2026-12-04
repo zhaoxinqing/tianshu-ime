@@ -16,6 +16,7 @@ jni = { version = "0.21", optional = true }
 [features]
 default = ["jni-bridge"]
 jni-bridge = ["dep:jni"]
+local-eval = ["migala-core/local-eval"]
 
 [dev-dependencies]
 tempfile.workspace = true

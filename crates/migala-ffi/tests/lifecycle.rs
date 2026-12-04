@@ -34,7 +34,21 @@ fn ffi_typing_lifecycle_and_invalid_handles() {
             serde_json::from_str(&read(migala_engine_snapshot_json(id))).unwrap();
         assert_eq!(snapshot["preedit"], "8146");
         assert_eq!(snapshot["candidates"][0]["text"], "中国");
+        assert_eq!(snapshot["candidates"][0]["consumed_units"], 4);
+        assert_eq!(snapshot["has_explicit_syllable_edit"], false);
         assert!(!snapshot["pinyin_candidates"].as_array().unwrap().is_empty());
+        #[cfg(feature = "local-eval")]
+        {
+            let target = CString::new("中国").unwrap();
+            let observed: serde_json::Value = serde_json::from_str(&read(unsafe {
+                migala_eval_candidate_recall(id, target.as_ptr())
+            }))
+            .unwrap();
+            assert_eq!(observed["full_decoder_output"], true);
+            let after: serde_json::Value =
+                serde_json::from_str(&read(migala_engine_snapshot_json(id))).unwrap();
+            assert_eq!(snapshot, after);
+        }
         assert_eq!(
             unsafe { migala_engine_lock_syllable(id, 0, ptr::null()) },
             -1
@@ -44,6 +58,9 @@ fn ffi_typing_lifecycle_and_invalid_handles() {
             unsafe { migala_engine_lock_syllable(id, 0, reading.as_ptr()) },
             0
         );
+        let locked: serde_json::Value =
+            serde_json::from_str(&read(migala_engine_snapshot_json(id))).unwrap();
+        assert_eq!(locked["has_explicit_syllable_edit"], true);
         assert_eq!(migala_engine_select_candidate(id, 0), 0);
         let commit: serde_json::Value =
             serde_json::from_str(&read(migala_engine_snapshot_json(id))).unwrap();

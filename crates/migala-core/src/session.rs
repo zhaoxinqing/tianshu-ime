@@ -55,7 +55,7 @@ pub struct Candidate {
     pub kind: CandidateKind,
     pub consumed_syllables: usize,
     pub pinyin: String,
-    #[serde(skip)]
+    #[serde(flatten)]
     pub(crate) segment: CommittedSegment,
     pub pinned: bool,
     pub corrected: bool,
@@ -95,6 +95,7 @@ pub struct SessionSnapshot<'a> {
     pub boundaries: &'a [usize],
     pub locks: Vec<(usize, &'static str)>,
     pub focus_slot: Option<usize>,
+    pub has_explicit_syllable_edit: bool,
     pub candidates: &'a [Candidate],
     pub pinyin_candidates: &'a [PinyinCandidate],
     pub action: KeyAction,
@@ -123,10 +124,13 @@ pub trait ContextualReranker: Send + Sync {
     fn rerank(&self, committed_context: &str, top_candidates: &mut [Candidate]);
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize)]
 pub(crate) struct CommittedSegment {
+    #[serde(skip)]
     pub text: String,
+    #[serde(skip)]
     pub syllables: Vec<SyllableId>,
+    #[serde(skip)]
     pub last_static_id: Option<u32>,
     pub consumed_units: usize,
 }
@@ -785,6 +789,7 @@ impl MigalaEngine {
                 .map(|&(start, _, id)| (start, id.spelling()))
                 .collect(),
         };
+        let has_explicit_syllable_edit = !locks.is_empty() || self.session.focus_slot.is_some();
         SessionSnapshot {
             mode: self.session.mode,
             position: self.session.position(),
@@ -797,6 +802,7 @@ impl MigalaEngine {
             boundaries: &self.session.boundaries,
             locks,
             focus_slot: self.pinyin.first().map(|p| p.slot),
+            has_explicit_syllable_edit,
             candidates: &self.candidates,
             pinyin_candidates: &self.pinyin,
             action: self.action,
@@ -1200,9 +1206,38 @@ impl MigalaEngine {
             &self.aux,
             &self.user_cache,
             self.last_committed_static_id,
+            #[cfg(feature = "local-eval")]
+            None,
         )?;
         self.filter_and_rerank();
         Ok(())
+    }
+
+    /// Re-run decode against a supplied evaluation target without changing the session.
+    #[cfg(feature = "local-eval")]
+    pub fn observe_candidate_recall(&mut self, target: &str) -> Result<crate::CandidateRecall> {
+        self.ensure_user_cache()?;
+        let mut probe = crate::decoder::RecallProbe {
+            target,
+            recall: crate::CandidateRecall::default(),
+        };
+        let (candidates, _) = decode(
+            &self.session,
+            &self.scheme,
+            &self.dictionary,
+            &self.aux,
+            &self.user_cache,
+            self.last_committed_static_id,
+            Some(&mut probe),
+        )?;
+        let units = match self.session.mode {
+            InputMode::T9Shuangpin | InputMode::T9Quanpin => self.session.digits.len(),
+            InputMode::QwertyQuanpin => self.session.letters.len(),
+        };
+        probe.recall.full_decoder_output = candidates
+            .iter()
+            .any(|c| c.segment.consumed_units == units && c.text == target);
+        Ok(probe.recall)
     }
 
     fn filter_and_rerank(&mut self) {
