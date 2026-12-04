@@ -34,8 +34,8 @@ private final class MockOfflineAsrEngine: AsrEngineProvider, @unchecked Sendable
     private var mode: VoiceIpcMode = .dictation
     private var onSegment: ((String) -> Void)?
     private(set) var receivedFramesCount = 0
-    var scriptedDictationSegments: [String] = ["今天天气真不错", "我们下午三点开会"]
-    var scriptedPushToTalkResult: String = "好的收到马上处理"
+    var scriptedDictationSegments: [String] = ["今天天气真不错", "我们下午三点开会。"]
+    var scriptedPushToTalkResult: String = "好的收到马上处理。"
 
     func load(modelDirectory: URL?) throws {}
     func selfTest() throws {}
@@ -166,9 +166,8 @@ final class JumpFreeVoiceTests: XCTestCase {
             hasFullAccess: { true },
             postToMain: { block in block() },
             onUiUpdate: { snap in latestUi = snap },
-            onCommitSegment: { text, autoPunct in
-                let finalStr = autoPunct ? InputSessionCoordinator.punctuateDictation(text) : text
-                committedTexts.append(finalStr)
+            onCommitSegment: { text, _ in
+                committedTexts.append(InputSessionCoordinator.dictationTextForCommit(text))
             },
             onOpenBootstrapURL: { url in openedBootstrapURL = url }
         )
@@ -183,7 +182,7 @@ final class JumpFreeVoiceTests: XCTestCase {
         capture.emitSpeechFrames(count: 8, amplitude: 7500)
         Thread.sleep(forTimeInterval: 0.15)
         client.drainSegments()
-        XCTAssertEqual(committedTexts, ["今天天气真不错。", "我们下午三点开会。"])
+        XCTAssertEqual(committedTexts, ["今天天气真不错", "我们下午三点开会"])
 
         // Tap `说完了` (`.voice`) to finish dictation and return to `.standby`
         client.handle(.voice)

@@ -169,8 +169,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
                 needsBootstrap: snap.needsBootstrap
             )
         }
-        let handleVoiceSegment: (String, Bool) -> Void = { [weak self] text, autoPunctuate in
-            self?.coordinator?.commitDictation(text, autoPunctuate: autoPunctuate)
+        let handleVoiceSegment: (String, Bool) -> Void = { [weak self] text, _ in
+            self?.coordinator?.commitDictation(text)
         }
         let handleBootstrapURL: (URL) -> Void = { [weak self] url in
             self?.openContainingAppURL(url)
