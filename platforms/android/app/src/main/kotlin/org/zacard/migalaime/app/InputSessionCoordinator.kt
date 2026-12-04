@@ -948,7 +948,8 @@ internal class InputSessionCoordinator(
                     native.key(operation.value)
                 }
                 is KeyboardAction.Select -> {
-                    val index = composition.candidates.nativeIndexOf(operation.candidate)
+                    val index = if (composition.candidates.getOrNull(operation.index) == operation.candidate) operation.index
+                    else composition.candidates.indexOfFirst { it.sameWord(operation.candidate) }
                     if (index < 0) return Effect()
                     native.checkpoint()
                     checkpoint = true
@@ -996,7 +997,7 @@ internal class InputSessionCoordinator(
         fun finishComposition(preferredTop: Candidate? = preferredTopCandidate): Effect {
             preferredTopCandidate = null
             val index = preferredTop
-                ?.let { top -> composition.candidates.nativeIndexOf(top) }
+                ?.let { top -> composition.candidates.indexOfFirst { it.sameWord(top) } }
                 ?.takeIf { it >= 0 }
                 ?: composition.candidates
                     .indexOfFirst { it.consumedSyllables == composition.syllableCount }
@@ -1017,12 +1018,7 @@ internal class InputSessionCoordinator(
             return Effect(Composition(), composition.preedit, candidate = true)
         }
 
-        private fun List<Candidate>.nativeIndexOf(candidate: Candidate): Int {
-            fun Candidate.matches() = text == candidate.text && pinyin == candidate.pinyin &&
-                consumedSyllables == candidate.consumedSyllables && consumedUnits == candidate.consumedUnits
-            return candidate.nativeIndex?.takeIf { getOrNull(it)?.matches() == true }
-                ?: if (candidate.nativeIndex == null) indexOfFirst { it.matches() } else -1
-        }
+        private fun Candidate.sameWord(other: Candidate) = text == other.text && pinyin == other.pinyin && consumedSyllables == other.consumedSyllables
     }
 
     private companion object {

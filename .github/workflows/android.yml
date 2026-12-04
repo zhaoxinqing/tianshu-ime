@@ -116,7 +116,7 @@ jobs:
 
       - name: Run Android unit tests, zero-network guard & assemble Debug APK
         env:
-          TEXT_RERANK_TEST_APK: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/android-text-rerank' }}
+          SIDE_BY_SIDE_TEST_APK: ${{ github.event_name == 'pull_request' && github.head_ref == 'fix/android-text-rerank' }}
         run: |
           ./platforms/android/gradlew -p platforms/android \
             testDebugUnitTest \
@@ -124,7 +124,7 @@ jobs:
             testNetworkPermissionGuard \
             assembleDebug \
             -Pmigala.robolectric.sdkDir=third-party/robolectric-sdks \
-            -Ptianshu.textRerankTestApk="$TEXT_RERANK_TEST_APK" \
+            -Ptianshu.sideBySideTestApk="$SIDE_BY_SIDE_TEST_APK" \
             --no-daemon
 
       - name: Prepare Debug APK artifact

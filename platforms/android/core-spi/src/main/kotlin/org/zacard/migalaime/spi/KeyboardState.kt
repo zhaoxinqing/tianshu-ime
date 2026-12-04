@@ -100,8 +100,6 @@ data class Candidate(
     val score: Float = 0f,
     val corrected: Boolean = false,
     val userBoosted: Boolean = false,
-    val consumedUnits: Int = 0,
-    val nativeIndex: Int? = null,
 )
 
 data class PinyinChoice(val slot: Int, val spelling: String)
@@ -114,7 +112,6 @@ data class Composition(
     val pinyinChoices: List<PinyinChoice> = emptyList(),
     val syllableCount: Int = (digits.size + 1) / 2,
     val focusSlot: Int? = null,
-    val hasExplicitSyllableEdit: Boolean = false,
 ) {
     val active: Boolean get() = preedit.isNotEmpty()
 }

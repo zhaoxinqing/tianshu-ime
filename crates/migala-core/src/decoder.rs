@@ -35,23 +35,6 @@ const TYPO_EDGE_PENALTY: f32 = 2.35;
 
 pub(crate) type UserCache = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
 
-/// Recall for one supplied target. Edges and beams report survivors at their boundaries.
-#[cfg(feature = "local-eval")]
-#[derive(Debug, Default, serde::Serialize)]
-pub struct CandidateRecall {
-    pub direct_before_edge_trim: bool,
-    pub direct_after_edge_trim: bool,
-    pub full_beam: bool,
-    pub full_candidate_collection: bool,
-    pub full_decoder_output: bool,
-}
-
-#[cfg(feature = "local-eval")]
-pub(crate) struct RecallProbe<'a> {
-    pub target: &'a str,
-    pub recall: CandidateRecall,
-}
-
 struct Edge<'a> {
     word: &'a str,
     ids: Vec<SyllableId>,
@@ -95,7 +78,6 @@ pub(crate) fn decode(
     aux: &LexiconAux,
     user_cache: &UserCache,
     last_committed_static_id: Option<u32>,
-    #[cfg(feature = "local-eval")] probe: Option<&mut RecallProbe<'_>>,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let previous = session
         .committed_segments
@@ -105,15 +87,9 @@ pub(crate) fn decode(
             last_committed_static_id.map_or(PreviousWord::Start, |id| PreviousWord::Word(Some(id)))
         });
     match session.mode {
-        InputMode::T9Shuangpin => decode_shuangpin(
-            session,
-            scheme,
-            dictionary,
-            user_cache,
-            previous,
-            #[cfg(feature = "local-eval")]
-            probe,
-        ),
+        InputMode::T9Shuangpin => {
+            decode_shuangpin(session, scheme, dictionary, user_cache, previous)
+        }
         InputMode::T9Quanpin => {
             let dag =
                 build_t9_quanpin_dag(&session.digits, &session.boundaries, &session.span_locks);
@@ -136,8 +112,6 @@ pub(crate) fn decode(
                 session.fuzzy,
                 filter_pos,
                 None,
-                #[cfg(feature = "local-eval")]
-                probe,
             )?;
             if session.span_locks.is_empty() && session.boundaries.is_empty() {
                 inject_t9_super_jianpin(&session.digits, dictionary, aux, user_cache, &mut results);
@@ -166,8 +140,6 @@ pub(crate) fn decode(
                 session.fuzzy,
                 filter_pos,
                 Some((&session.letters, &session.boundaries, &session.span_locks)),
-                #[cfg(feature = "local-eval")]
-                probe,
             )?;
             if session.span_locks.is_empty() && session.boundaries.is_empty() {
                 inject_qwerty_super_jianpin(
@@ -211,7 +183,6 @@ fn decode_shuangpin(
     dictionary: &StaticDictionary,
     user_cache: &UserCache,
     previous: PreviousWord,
-    #[cfg(feature = "local-eval")] mut probe: Option<&mut RecallProbe<'_>>,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let size = session.digits.len().div_ceil(2);
     if size == 0 {
@@ -350,18 +321,6 @@ fn decode_shuangpin(
     let mut results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
         (node_end * 2).min(session.digits.len())
     });
-    #[cfg(feature = "local-eval")]
-    if let Some(probe) = probe.as_mut() {
-        observe_collection(
-            probe,
-            &lattice,
-            &beams,
-            size,
-            session.digits.len(),
-            &results,
-        );
-        probe.recall.direct_before_edge_trim = probe.recall.direct_after_edge_trim;
-    }
     promote_shuangpin_per_char_selection(session, dictionary, user_cache, size, &mut results);
     inject_t9_english(&session.digits, &mut results);
     Ok((results, pinyin_candidates))
@@ -473,18 +432,14 @@ fn promote_shuangpin_per_char_selection(
 
     // Part B: Surface prefix words & 1st-syllable single characters right behind the top full-span
     // candidates so progressive selection is always reachable without burying real 2-char words!
-    let slot0_explicit = session.last_edited_slot == Some(0)
-        || (session.locks.len() == 1 && session.locks[0].0 == 0);
+    let slot0_explicit =
+        session.last_edited_slot == Some(0) || (session.locks.len() == 1 && session.locks[0].0 == 0);
     if size < 2 {
         return;
     }
 
     let keep_full = if edited_later_slot.is_some() {
-        if size == 2 {
-            8usize
-        } else {
-            4usize
-        }
+        if size == 2 { 8usize } else { 4usize }
     } else if size == 2 && !slot0_explicit {
         3usize
     } else if slot0_explicit {
@@ -550,7 +505,6 @@ fn decode_dag(
     fuzzy: FuzzyConfig,
     filter_pos: Option<usize>,
     qwerty_mixed: Option<(&str, &[usize], &[(usize, usize, SyllableId)])>,
-    #[cfg(feature = "local-eval")] mut probe: Option<&mut RecallProbe<'_>>,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let n = dag.len();
     if n == 0 {
@@ -666,14 +620,6 @@ fn decode_dag(
             }
         }
         if !edges.is_empty() {
-            #[cfg(feature = "local-eval")]
-            if start == 0 {
-                if let Some(probe) = probe.as_mut() {
-                    probe.recall.direct_before_edge_trim = edges
-                        .iter()
-                        .any(|edge| edge.end == n && edge.word == probe.target);
-                }
-            }
             dedup_and_trim_edges(&mut edges, start == 0);
         }
         lattice.push(edges);
@@ -686,32 +632,8 @@ fn decode_dag(
             rank_dag_pinyin(dag, &lattice, &beams, pos, n)
         });
     let mut results = collect_candidates(&lattice, &beams, n, user_cache, |node_end| node_end);
-    #[cfg(feature = "local-eval")]
-    if let Some(probe) = probe {
-        observe_collection(probe, &lattice, &beams, n, n, &results);
-    }
     promote_dag_per_char_selection(&mut results, n);
     Ok((results, pinyin_candidates))
-}
-
-#[cfg(feature = "local-eval")]
-fn observe_collection(
-    probe: &mut RecallProbe<'_>,
-    lattice: &[Vec<Edge<'_>>],
-    beams: &[Vec<Path>],
-    end: usize,
-    units: usize,
-    candidates: &[Candidate],
-) {
-    probe.recall.direct_after_edge_trim = lattice[0]
-        .iter()
-        .any(|edge| edge.end == end && edge.word == probe.target);
-    probe.recall.full_beam = beams[end]
-        .iter()
-        .any(|&path| whole_sentence(lattice, beams, path, units).text == probe.target);
-    probe.recall.full_candidate_collection = candidates
-        .iter()
-        .any(|c| c.segment.consumed_units == units && c.text == probe.target);
 }
 
 /// Ensures multi-syllable `T9Quanpin` and `QwertyQuanpin` compositions always surface prefix phrases
@@ -1239,10 +1161,8 @@ fn static_dag_edges<'a>(
     if pos >= dag.len() || depth >= MAX_WORD_DEPTH {
         return;
     }
-    let has_exact_full_span = pos == 0
-        && dag[0]
-            .iter()
-            .any(|e| e.end == dag.len() && e.exact && !e.corrected);
+    let has_exact_full_span =
+        pos == 0 && dag[0].iter().any(|e| e.end == dag.len() && e.exact && !e.corrected);
     for edge in &dag[pos] {
         let base_edge_pen = if edge.corrected {
             TYPO_EDGE_PENALTY
@@ -1262,14 +1182,13 @@ fn static_dag_edges<'a>(
             let next_penalty = penalty + base_edge_pen + fuz_pen;
             let exact_end = dictionary.exact_end(next.clone(), depth + 1);
             let syl_len = depth + 1;
-            let entry_cap =
-                if pos == 0 && depth == 0 && edge.exact && !edge.corrected && fuz_pen == 0.0 {
-                    MAX_SINGLE_CHAR_EDGES
-                } else if edge.exact && !edge.corrected && fuz_pen == 0.0 {
-                    64
-                } else {
-                    16
-                };
+            let entry_cap = if pos == 0 && depth == 0 && edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                MAX_SINGLE_CHAR_EDGES
+            } else if edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                64
+            } else {
+                16
+            };
             for entry in dictionary.range(next.start..exact_end).take(entry_cap) {
                 edges.push(Edge {
                     word: entry.word,
@@ -1534,9 +1453,7 @@ fn collect_candidates(
     // jianpin splits (`zhan+g` 战国, `sha+n` 杀你, `yin+ni` 印尼) so single-character selection is immediate!
     let full_span_chars: Vec<&Edge<'_>> = first
         .iter()
-        .filter(|edge| {
-            edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned
-        })
+        .filter(|edge| edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned)
         .collect();
     if !full_span_chars.is_empty() {
         for edge in full_span_chars.iter().take(8) {

@@ -3,7 +3,6 @@ package org.zacard.migalaime.app
 import org.json.JSONArray
 import org.json.JSONObject
 import org.zacard.migalaime.spi.Candidate
-import org.zacard.migalaime.spi.CandidateKind
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.ContextualReranker
 import org.zacard.migalaime.spi.MigalaNative
@@ -31,11 +30,7 @@ internal class NeuralRerankerSession(
     private val destroyNative: (Long) -> Unit = MigalaNative::destroyReranker,
     private val idleMillis: Long = 180_000,
     private val lambda: Float = 1.6f,
-    private val experiment: () -> Experiment? = { null },
-    private val onEvaluated: ((indices: List<Int>, scores: FloatArray) -> Unit)? = null,
 ) : Closeable, ContextualReranker {
-
-    data class Experiment(val minPromotionMargin: Float = 0f, val protectedStatisticalLead: Float = Float.POSITIVE_INFINITY)
 
     data class LiveStats(
         val totalRuns: Int,
@@ -78,14 +73,11 @@ internal class NeuralRerankerSession(
 
     /** Synchronous [ContextualReranker] implementation (used by tests or direct callers). */
     override fun rerank(committedContext: String, candidates: List<Candidate>): List<Candidate> {
-        val policy = experiment()
-        val indices = competingIndices(Composition(candidates = candidates), policy)
-        if (indices.size < 2) return candidates
+        val slice = competingSlice(candidates) ?: return candidates
         val active = activeModel() ?: return candidates
-        val scores = scoreOnCurrentThread(active, committedContext, indices.map(candidates::get))
+        val scores = scoreOnCurrentThread(active, committedContext, candidates.subList(slice.first, slice.second))
             ?: return candidates
-        onEvaluated?.invoke(indices, scores.copyOf())
-        return applyScores(candidates, indices, scores, lambda, policy)
+        return applyScores(candidates, slice.first, slice.second, scores, lambda)
     }
 
     /**
@@ -103,9 +95,7 @@ internal class NeuralRerankerSession(
     ): RerankOutcome? {
         if (closed) return null
         val candidates = composition.candidates
-        val policy = experiment()
-        val indices = competingIndices(composition, policy)
-        if (indices.size < 2) return null
+        val slice = competingSlice(candidates) ?: return null
         val model = activeModel() ?: return null
         val requestId = latestRequest.incrementAndGet()
         val syncLatch = CountDownLatch(1)
@@ -125,7 +115,7 @@ internal class NeuralRerankerSession(
                     syncLatch.countDown()
                     return@execute
                 }
-                val sub = indices.map(candidates::get)
+                val sub = candidates.subList(slice.first, slice.second)
                 val t0 = System.nanoTime()
                 val scores = runScores(nativeHandle, committedContext, sub)
                 val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
@@ -133,8 +123,7 @@ internal class NeuralRerankerSession(
                     syncLatch.countDown()
                     return@execute
                 }
-                onEvaluated?.invoke(indices, scores.copyOf())
-                val reranked = applyScores(candidates, indices, scores, lambda, policy)
+                val reranked = applyScores(candidates, slice.first, slice.second, scores, lambda)
                 val promoted = reranked.firstOrNull()?.text != candidates.firstOrNull()?.text
                 val reorderedPinyin = reorderPinyinChoices(composition, reranked)
                 recordStats(elapsedMs, reranked.firstOrNull()?.text.orEmpty(), promoted)
@@ -429,42 +418,14 @@ internal class NeuralRerankerSession(
             return if (end - start >= 2) start to end else null
         }
 
-        internal fun competingIndices(composition: Composition, policy: Experiment?): List<Int> {
-            val candidates = composition.candidates
-            if (policy == null) {
-                val slice = competingSlice(candidates) ?: return emptyList()
-                return (slice.first until slice.second).toList()
-            }
-            if (composition.hasExplicitSyllableEdit || composition.locks.isNotEmpty()) return emptyList()
-            val first = candidates.firstOrNull { !it.pinned } ?: return emptyList()
-            if (first.consumedUnits <= 0 || first.kind == CandidateKind.Prefix ||
-                first.kind == CandidateKind.Extension || first.pinyin.isEmpty() || first.pinyin == "@en") return emptyList()
-            val singleCharacter = first.kind == CandidateKind.Character
-            return candidates.indices.asSequence().filter { index ->
-                val candidate = candidates[index]
-                !candidate.pinned && candidate.consumedUnits == first.consumedUnits &&
-                    (candidate.kind == CandidateKind.Character) == singleCharacter &&
-                    candidate.kind != CandidateKind.Prefix && candidate.kind != CandidateKind.Extension &&
-                    candidate.pinyin.isNotEmpty() && candidate.pinyin != "@en"
-            }.take(MAX_CANDIDATES).toList().takeIf { it.size >= 2 }.orEmpty()
-        }
-
         internal fun applyScores(
             candidates: List<Candidate>,
             start: Int,
             end: Int,
             neuralScores: FloatArray,
             lambda: Float = 1.6f,
-        ): List<Candidate> = applyScores(candidates, (start until end).toList(), neuralScores, lambda, null)
-
-        internal fun applyScores(
-            candidates: List<Candidate>,
-            indices: List<Int>,
-            neuralScores: FloatArray,
-            lambda: Float = 1.6f,
-            policy: Experiment? = null,
         ): List<Candidate> {
-            val slice = indices.map(candidates::get)
+            val slice = candidates.subList(start, end)
             val distinctPinyins = slice.map { it.pinyin }.filter { it.isNotEmpty() }.toSet().size
             val entropyBoost = when {
                 distinctPinyins >= 3 -> 1.25f
@@ -479,18 +440,12 @@ internal class NeuralRerankerSession(
                     i to (slice[i].score + loyaltyShield + effectiveLambda * neuralScores[i])
                 }
                 .sortedWith(compareByDescending<Pair<Int, Float>> { it.second }.thenBy { it.first })
-            val winner = ranked.first()
-            val incumbent = ranked.first { it.first == 0 }
-            val order = if (policy != null && winner.first != 0 &&
-                (winner.second - incumbent.second < policy.minPromotionMargin ||
-                    slice[0].score - slice[winner.first].score >= policy.protectedStatisticalLead)) {
-                listOf(incumbent) + ranked.filter { it.first != 0 }
-            } else ranked
-            val result = candidates.toMutableList()
-            for ((slot, rankedCandidate) in order.withIndex()) {
-                val (source, score) = rankedCandidate
-                result[indices[slot]] = slice[source].copy(score = score)
+            val result = ArrayList<Candidate>(candidates.size)
+            for (i in 0 until start) result.add(candidates[i])
+            for ((srcIdx, combinedScore) in ranked) {
+                result.add(slice[srcIdx].copy(score = combinedScore))
             }
+            for (i in end until candidates.size) result.add(candidates[i])
             return result
         }
     }

@@ -77,7 +77,6 @@ internal class ImePreferences(context: Context) {
         const val ChineseMode = "chineseMode"
         const val FullPinyin = "fullPinyin"
         const val NeuralRerank = "neuralRerankEnabled"
-        const val SameSpanRerankExperiment = "sameSpanRerankExperiment"
         const val ThemePreset = "themePreset"
         const val OneHanded = "oneHandedMode"
         const val FuzzyPinyin = "fuzzyFlags"

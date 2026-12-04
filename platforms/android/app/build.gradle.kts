@@ -31,7 +31,6 @@ android {
     buildToolsVersion = "35.0.0"
     ndkVersion = "27.2.12479018"
     androidResources { noCompress += "bin" }
-    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -44,8 +43,8 @@ android {
         versionCode = 11
         versionName = "1.2.5"
     }
-    if (providers.gradleProperty("tianshu.textRerankTestApk").orNull == "true") {
-        buildTypes.getByName("debug").applicationIdSuffix = ".textab"
+    if (providers.gradleProperty("tianshu.sideBySideTestApk").orNull == "true") {
+        buildTypes.getByName("debug").applicationIdSuffix = ".test"
     }
     if (releaseSigningFile.isPresent) {
         val signingFile = File(releaseSigningFile.get())

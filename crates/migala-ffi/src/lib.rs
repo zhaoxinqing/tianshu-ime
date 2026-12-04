@@ -231,27 +231,6 @@ pub extern "C" fn migala_engine_snapshot_json(id: u64) -> *mut c_char {
     guarded(|| Ok(owned_string(with_engine(id, snapshot)))).unwrap_or(ptr::null_mut())
 }
 
-/// Query one supplied target in a local evaluation build. The result is caller-owned.
-///
-/// # Safety
-/// `target` must be a valid, NUL-terminated UTF-8 string for the duration of the call.
-#[cfg(feature = "local-eval")]
-#[no_mangle]
-pub unsafe extern "C" fn migala_eval_candidate_recall(
-    id: u64,
-    target: *const c_char,
-) -> *mut c_char {
-    guarded(|| {
-        let target = text(target)?;
-        Ok(owned_string(with_engine(id, |engine| {
-            Ok(serde_json::to_string(
-                &engine.observe_candidate_recall(target)?,
-            )?)
-        })))
-    })
-    .unwrap_or(ptr::null_mut())
-}
-
 /// # Safety
 /// Non-null strings must be NUL-terminated UTF-8 for this call.
 #[no_mangle]

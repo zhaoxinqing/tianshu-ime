@@ -83,18 +83,17 @@ class InputSessionCoordinatorTest {
     @Test fun nativeSnapshotPreservesPartialCommitCandidateLayersAndPinState() {
         val snapshot = NativeSessionEngine.parseSnapshot(
             """{
-                "preedit":"66", "digits":[6,6], "locks":[[0,"mo"]], "action":"Commit", "has_explicit_syllable_edit":true,
+                "preedit":"66", "digits":[6,6], "locks":[[0,"mo"]], "action":"Commit",
                 "committed_text":"周", "completed_phrase":null,
-                "candidates":[{"text":"末","pinyin":"mo","kind":"Character","consumed_syllables":1,"consumed_units":2,"pinned":true}],
+                "candidates":[{"text":"末","pinyin":"mo","kind":"Character","consumed_syllables":1,"pinned":true}],
                 "pinyin_candidates":[{"slot":0,"spelling":"mo","score":null}]
             }""".trimIndent(),
         )
         assertEquals("周", snapshot.committed)
         assertEquals("66", snapshot.composition.preedit)
         assertEquals(mapOf(0 to "mo"), snapshot.composition.locks)
-        assertTrue(snapshot.composition.hasExplicitSyllableEdit)
         assertEquals(listOf(PinyinChoice(0, "mo")), snapshot.composition.pinyinChoices)
-        assertEquals(listOf(tail.copy(pinned = true, consumedUnits = 2, nativeIndex = 0)), snapshot.composition.candidates)
+        assertEquals(listOf(tail.copy(pinned = true)), snapshot.composition.candidates)
     }
 
     @Test fun progressiveCommitOnlyInsertsEachSegmentOnce() {

@@ -10,8 +10,6 @@ mod scheme;
 mod session;
 mod user_dict;
 
-#[cfg(feature = "local-eval")]
-pub use decoder::CandidateRecall;
 pub use fuzzy::FuzzyConfig;
 pub use neural_lm::NeuralLm;
 pub use scheme::{digit, syllables, DigitPair, ShuangpinScheme, ShuangpinSchemeLoader, SyllableId};
