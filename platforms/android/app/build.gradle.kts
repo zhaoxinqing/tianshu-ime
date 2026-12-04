@@ -40,9 +40,10 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.2.5"
+        versionCode = 12
+        versionName = "1.2.6"
     }
+    buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {
         val signingFile = File(releaseSigningFile.get())
         require(signingFile.isAbsolute && signingFile.isFile) { "Set MIGALA_RELEASE_SIGNING_PROPERTIES to an absolute external file path" }

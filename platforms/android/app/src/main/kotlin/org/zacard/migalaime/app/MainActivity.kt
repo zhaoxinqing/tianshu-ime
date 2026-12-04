@@ -109,7 +109,7 @@ class MainActivity : Activity() {
             setTextColor(primaryText)
             setPadding(dp(4), dp(4), dp(4), dp(2))
         })
-        content.addView(text("v1.2.5 · 零联网权限 · 白霜现代词库 / 英文联想 / Qwen3 蒸馏 AI", 13.5f).apply {
+        content.addView(text("v${BuildConfig.VERSION_NAME} · 零联网权限 · 白霜现代词库 / 英文联想 / 离线 AI 重排", 13.5f).apply {
             setTextColor(secondaryText)
             setPadding(dp(4), 0, dp(4), dp(14))
         })
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
 
         // 3. Offline Neural Text Reranker Card (AI)
         val settings = keyboardPreferences.settings()
-        content.addView(card("本地文字重排模型（离线 AI 语义消歧）") { card ->
+        content.addView(card(getString(R.string.text_reranker_model_title)) { card ->
             textRerankerBadge = TextView(this).apply {
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
@@ -154,6 +154,9 @@ class MainActivity : Activity() {
             card.addView(textRerankerBadge)
             textRerankerStatus = text("", 14.5f)
             card.addView(textRerankerStatus)
+            card.addView(text(getString(R.string.text_reranker_import_format), 13f).apply {
+                setTextColor(secondaryText)
+            })
             textRerankerTelemetry = text("", 13f).apply { setTextColor(secondaryText) }
             card.addView(textRerankerTelemetry)
             textRerankerToggle = Switch(this).apply {
@@ -168,7 +171,7 @@ class MainActivity : Activity() {
                 }
             }
             card.addView(textRerankerToggle)
-            textRerankerImportButton = styledButton("从本地导入文字模型 (.zip)", primary = true) {
+            textRerankerImportButton = styledButton(getString(R.string.text_reranker_import_zip), primary = true) {
                 if (textRerankerOps.busy) return@styledButton
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -179,7 +182,7 @@ class MainActivity : Activity() {
                 try {
                     startActivityForResult(intent, 3)
                 } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, R.string.model_import_picker_unavailable, Toast.LENGTH_SHORT).show()
                 }
             }
             card.addView(textRerankerImportButton)
@@ -290,10 +293,13 @@ class MainActivity : Activity() {
         })
 
         // 6. Offline Voice Card
-        content.addView(card("离线语音") { card ->
+        content.addView(card(getString(R.string.voice_model_title)) { card ->
             voiceModelStatus = text("", 14.5f)
             card.addView(voiceModelStatus)
-            card.addView(styledButton("导入本地语音模型 ZIP", primary = false) {
+            card.addView(text(getString(R.string.voice_model_import_format), 13f).apply {
+                setTextColor(secondaryText)
+            })
+            card.addView(styledButton(getString(R.string.voice_model_import_zip), primary = false) {
                 if (modelOperations.busy) return@styledButton
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -304,7 +310,7 @@ class MainActivity : Activity() {
                 try {
                     startActivityForResult(intent, 2)
                 } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, "此设备没有可用的系统文件选择器", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, R.string.model_import_picker_unavailable, Toast.LENGTH_SHORT).show()
                 }
             })
             card.addView(styledButton("切换或移除语音模型", primary = false) {
@@ -337,7 +343,7 @@ class MainActivity : Activity() {
     private fun runAiDiagnostic() {
         val active = textRerankerOps.models.active()
         if (active == null) {
-            Toast.makeText(this, "请先导入本地文字重排模型 (.zip)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.text_reranker_model_required, Toast.LENGTH_SHORT).show()
             return
         }
         if (runningDiag) return
@@ -524,14 +530,14 @@ class MainActivity : Activity() {
 
     private fun importVoiceModel(uri: Uri) {
         if (!VoiceModelOperations.importFrom(applicationContext, uri)) {
-            Toast.makeText(this, "正在处理语音模型，请完成后重试", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.voice_model_import_busy, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun importTextReranker(uri: Uri) {
         textRerankerDiagResult = null
         if (!textRerankerOps.importFrom(applicationContext, uri)) {
-            Toast.makeText(this, "正在处理文字重排模型，请完成后重试", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.text_reranker_import_busy, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -545,7 +551,7 @@ class MainActivity : Activity() {
 
         val badgeActive = active != null && enabled
         textRerankerBadge.text = when {
-            textRerankerOps.busy -> "正在导入与自检…"
+            textRerankerOps.busy -> getString(R.string.text_reranker_model_processing)
             badgeActive -> "✦ AI 重排已启用 · 离线生效中"
             active != null -> "已导入但已停用 · 当前使用 N-gram"
             else -> "未导入 · 当前使用内置 N-gram 引擎"
@@ -554,14 +560,11 @@ class MainActivity : Activity() {
         textRerankerBadge.background = roundedRect(if (badgeActive) aiSoft else neutralBtnBg, 12)
 
         val summary = when {
-            active == null -> "导入 text-reranker-zh-int8.zip 后，打字时键盘顶栏将显示「✦ AI」，候选词智能重排也会以紫色「✦」标出。"
+            active == null -> getString(R.string.text_reranker_model_hint)
             enabled -> "已启用：${active.name} (${formatSizeMb(active.sizeBytes)} MB)"
             else -> "已停用：${active.name} (${formatSizeMb(active.sizeBytes)} MB)"
         }
-        textRerankerStatus.text = when {
-            textRerankerOps.busy -> "正在导入并自检文字重排模型…"
-            else -> listOfNotNull(summary, textRerankerOps.outcome?.message).joinToString("\n")
-        }
+        textRerankerStatus.text = listOfNotNull(summary, textRerankerOps.outcome?.message).joinToString("\n")
 
         val stats = NeuralRerankerSession.liveStats
         val liveLine = stats?.let {
@@ -588,9 +591,9 @@ class MainActivity : Activity() {
     private fun refreshVoiceModel() {
         val active = modelOperations.models.active()?.let {
             "当前模型 · ${it.family} · ${it.id.take(8)} (${directorySizeMb(it.directory)} MB)"
-        } ?: "尚未导入语音模型"
+        } ?: getString(R.string.voice_model_missing)
         voiceModelStatus.text = when {
-            modelOperations.busy -> "正在处理语音模型"
+            modelOperations.busy -> getString(R.string.voice_model_processing)
             else -> listOfNotNull(active, modelOperations.outcome?.message).joinToString("\n")
         }
     }
