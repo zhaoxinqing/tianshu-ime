@@ -264,10 +264,11 @@ class MigalaInputMethodService : InputMethodService() {
         }
         coordinator.accept(KeyboardAction.Clear)
         val token = ++voiceGeneration
+        var previousSegment = ""
         voiceRun = voiceSession.start(model, null, segment = { segment ->
             main.post {
                 if (voiceGeneration == token && coordinator.permitsVoice()) {
-                    coordinator.commitDictation(if (voiceMode == AsrMode.Dictation) punctuate(segment) else segment)
+                    coordinator.commitDictation(segment, previousSegment)?.let { previousSegment = it }
                 }
             }
         }, level = { level ->
@@ -288,13 +289,6 @@ class MigalaInputMethodService : InputMethodService() {
             }
         })
         coordinator.voiceStatus(getString(voiceStatus()))
-    }
-
-    private fun punctuate(text: String): String {
-        val trimmed = text.trimEnd()
-        if (trimmed.isEmpty()) return text
-        if (trimmed.last() in "。？！.!?…，”’）】》:;：；".toList()) return trimmed
-        return trimmed + if (trimmed.any { it in '\u3400'..'\u9fff' }) "。" else ". "
     }
 
     private fun voiceStatus() = if (!voiceHasAudio) R.string.voice_preparing else when (voiceMode) {

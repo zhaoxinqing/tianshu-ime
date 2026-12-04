@@ -226,14 +226,16 @@ internal class InputSessionCoordinator(
         }
     }
 
-    fun commitDictation(value: String) {
-        val bridge = editor?.takeIf { it.isCurrent() && !it.route.privateInput } ?: return
+    fun commitDictation(rawText: String, previousSegment: String = ""): String? {
+        val bridge = editor?.takeIf { it.isCurrent() && !it.route.privateInput } ?: return null
+        val value = dictationCommitText(rawText, previousSegment)
+        if (value.isEmpty()) return null
         if (panel == Panels.English && state.composition.active) {
             englishEpoch.incrementAndGet()
             state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
             publish()
         }
-        deliverDirect(bridge, KeyboardAction.Text(value), dictated = true)
+        return value.takeIf { deliverDirect(bridge, KeyboardAction.Text(it), dictated = true) }
     }
 
     fun permitsVoice() = editor?.let { it.isCurrent() && !it.route.privateInput } == true
@@ -744,7 +746,8 @@ internal class InputSessionCoordinator(
         }
     }
 
-    private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false) {
+    private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false): Boolean {
+        var textDispatched = false
         when (action) {
             is KeyboardAction.Text -> {
                 // Smart decimal point: typing Chinese '。' right after an ASCII digit (e.g. `3` + `。`) commits `.` (`3.14`)!
@@ -754,8 +757,8 @@ internal class InputSessionCoordinator(
                     action.value
                 }
                 val result = bridge.commit(resolved, action.cursorInsidePair, dictated)
-                if (!result.blocked && result != EditorActionBridge.CommitResult.Unconfirmed &&
-                    bridge.route.allowLearning && !bridge.route.privateInput) {
+                textDispatched = !result.blocked && result != EditorActionBridge.CommitResult.Unconfirmed
+                if (textDispatched && bridge.route.allowLearning && !bridge.route.privateInput) {
                     rollingContext = (rollingContext + resolved).takeLast(MAX_ROLLING_CONTEXT)
                 }
                 reportCommitIssue(result)
@@ -790,6 +793,7 @@ internal class InputSessionCoordinator(
                 publish()
             }
         }
+        return textDispatched
     }
 
     private fun reportCommitIssue(result: EditorActionBridge.CommitResult) = when (result) {

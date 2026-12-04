@@ -52,12 +52,58 @@ class VoiceInputTest {
     @Test fun shortTapStartsDictationAndSecondTapStopsIt() = Harness().use { h ->
         h.open()
         h.tap()
-        h.until { h.editor.text.toString() == "你好。" }
+        h.until { h.editor.text.toString() == "你好" }
         assertEquals(AsrMode.Dictation, h.engine.mode)
         h.tap()
-        h.until { h.releases.get() == 1 }
-        assertEquals("你好。", h.editor.text.toString())
+        h.until { h.status() == null }
+        assertEquals("你好", h.editor.text.toString())
         assertEquals(1, h.opens.get())
+        assertEquals(1, h.releases.get())
+    }
+
+    @Test fun dictationCleansLiveAndFinalSegmentsAndKeepsEnglishWordsSeparated() = Harness(
+        whisper = true,
+        segments = listOf("天气很好，温度是 23.5。！", "Hello, U.S..?!", "？！…", "Meet Dr. Smith?!"),
+        finalSegment = "Thanks!",
+    ).use { h ->
+        h.open()
+        h.tap()
+        h.until { h.editor.text.toString() == "天气很好，温度是 23.5 Hello, U.S. Meet Dr. Smith" }
+        h.tap()
+        h.until { h.status() == null }
+        assertEquals("天气很好，温度是 23.5 Hello, U.S. Meet Dr. Smith Thanks", h.editor.text.toString())
+    }
+
+    @Test fun pushToTalkPreservesQuotationAndEmojiAndKeyboardCanStillTypeAStop() = Harness(
+        finalSegment = "她说：“好。你呢？”👍，又说：“再见。”！？…",
+    ).use { h ->
+        val transcript = "她说：“好。你呢？”👍，又说：“再见。”"
+        h.open()
+        h.down()
+        h.hold()
+        h.await(h.engine.appended)
+        h.up()
+        h.until { h.status() == null }
+        assertEquals(transcript, h.editor.text.toString())
+        h.downLabel("。")
+        h.up()
+        h.until { h.editor.text.toString() == "$transcript。" }
+    }
+
+    @Test fun punctuationOnlyResultDoesNotReplaceTheEditorsSelection() = Harness(
+        finalSegment = " 。 ﹖？！... … ",
+    ).use { h ->
+        h.open()
+        h.editor.setText("保留")
+        h.editor.selectAll()
+        h.down()
+        h.hold()
+        h.await(h.engine.appended)
+        h.up()
+        h.until { h.status() == null }
+        assertEquals("保留", h.editor.text.toString())
+        assertEquals(0, h.editor.selectionStart)
+        assertEquals(2, h.editor.selectionEnd)
     }
 
     @Test fun holdKeepsPreRollAndCommitsOnlyAfterRelease() = Harness().use { h ->
@@ -111,6 +157,25 @@ class VoiceInputTest {
         assertEquals(1, h.opens.get())
         h.engine.allowFinish.countDown()
         h.until { h.editor.text.toString() == "你好" }
+    }
+
+    @Test fun changingEditorDropsResultsAlreadyPostedToMainThreadAndResetsSegmentSpacing() = Harness(
+        segments = listOf("Hello."),
+        finalSegment = "Goodbye?!",
+    ).use { h ->
+        h.open()
+        h.tap()
+        h.until { h.editor.text.toString() == "Hello" }
+        h.tap()
+        // Model finish has posted its final segment, but the main thread has not delivered it.
+        h.await(h.engine.cancelled)
+        val original = h.editor
+        h.open()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Hello", original.text.toString())
+        assertEquals("", h.editor.text.toString())
+        h.tap()
+        h.until { h.editor.text.toString() == "Hello" }
     }
 
     @Test fun permissionAndMissingModelPreventRecording() {
@@ -168,7 +233,13 @@ class VoiceInputTest {
         assertEquals(1, h.releases.get())
     }
 
-    private class SyntheticEngine(blocked: Boolean, blockFinish: Boolean) : AsrEngineProvider {
+    private class SyntheticEngine(
+        blocked: Boolean,
+        blockFinish: Boolean,
+        private val segments: List<String>,
+        private val finalSegment: String,
+        private val whisper: Boolean,
+    ) : AsrEngineProvider {
         val appended = CountDownLatch(1)
         val cancelled = CountDownLatch(1)
         val closed = CountDownLatch(1)
@@ -178,31 +249,44 @@ class VoiceInputTest {
         val allowFinish = CountDownLatch(if (blockFinish) 1 else 0)
         @Volatile var mode: AsrMode? = null
         private var segment: ((String) -> Unit)? = null
-        override fun load(modelDirectory: File) { require(VoiceModels.family(modelDirectory) == "SenseVoice") }
+        override fun load(modelDirectory: File) {
+            require(VoiceModels.family(modelDirectory) == if (whisper) "Whisper" else "SenseVoice")
+        }
         override fun start(mode: AsrMode, onSegment: (String) -> Unit) { this.mode = mode; segment = onSegment }
         override fun append(samples: ShortArray) {
             check(samples[0] == 2000.toShort())
             appended.countDown()
             check(allowResult.await(5, TimeUnit.SECONDS))
-            if (mode == AsrMode.Dictation) segment?.invoke("你好")
+            if (mode == AsrMode.Dictation) segments.forEach { segment?.invoke(it) }
         }
         override fun finish(): String {
             finishes.incrementAndGet()
             finishing.countDown()
             check(allowFinish.await(5, TimeUnit.SECONDS))
-            return if (mode == AsrMode.PushToTalk) "你好" else ""
+            if (mode == AsrMode.PushToTalk) return finalSegment.ifEmpty { "你好。" }
+            segment?.invoke(finalSegment)
+            return ""
         }
         override fun cancel() { cancelled.countDown() }
         override fun close() = closed.countDown()
     }
 
-    private class Harness(granted: Boolean = true, model: Boolean = true, blockInference: Boolean = false, blockFinish: Boolean = false, idleMillis: Long = 180_000) : AutoCloseable {
+    private class Harness(
+        granted: Boolean = true,
+        model: Boolean = true,
+        blockInference: Boolean = false,
+        blockFinish: Boolean = false,
+        idleMillis: Long = 180_000,
+        whisper: Boolean = false,
+        segments: List<String> = listOf("你好"),
+        finalSegment: String = "",
+    ) : AutoCloseable {
         private val app = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildService(MigalaInputMethodService::class.java).create()
         private val service = controller.get()
         private val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         private val host = service.onCreateInputView() as KeyboardHost
-        val engine = SyntheticEngine(blockInference, blockFinish)
+        val engine = SyntheticEngine(blockInference, blockFinish, segments, finalSegment, whisper)
         val opens = AtomicInteger()
         val releases = AtomicInteger()
         val audioStarted = CountDownLatch(1)
@@ -213,7 +297,11 @@ class VoiceInputTest {
         init {
             val root = app.voiceModelRoot()
             root.deleteRecursively()
-            if (model) VoiceModels(root).importArchive(senseFixture().inputStream()) {}
+            if (model) {
+                val archive = if (whisper) voiceZip("encoder.int8.onnx", "decoder.int8.onnx", "silero_vad.onnx", "tokens.txt")
+                else senseFixture()
+                VoiceModels(root).importArchive(archive.inputStream()) {}
+            }
             if (granted) shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
             else shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
             service.voiceSession.close()
