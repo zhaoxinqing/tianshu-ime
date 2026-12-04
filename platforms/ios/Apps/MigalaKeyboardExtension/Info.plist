@@ -19,13 +19,9 @@
     <key>CFBundleShortVersionString</key>
     <string>1.2.5</string>
     <key>CFBundleVersion</key>
-    <string>126</string>
+    <string>129</string>
     <key>MigalaAppGroupIdentifier</key>
     <string>group.org.zacard.migalaime</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>天枢键盘仅在您点击麦克风或按住空格说话期间按需采集音频，松手立即释放麦克风（绝不常亮小黄点），100% 端侧本地离线转写、零联网无数据上传。</string>
-    <key>NSSpeechRecognitionUsageDescription</key>
-    <string>天枢键盘调用 iPhone 系统内置端侧离线语音模型在本地完成语音转文字（强制 requiresOnDeviceRecognition），全程零联网、零数据上传。</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>

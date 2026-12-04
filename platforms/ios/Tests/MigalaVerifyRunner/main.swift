@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import MigalaCoreKit
-import MigalaJumpFreeVoice
 import MigalaUI
 
 @inline(__always)
@@ -60,75 +59,6 @@ private final class VerifyMockEditor: MigalaEditorClient {
     }
 }
 
-private final class SyntheticCapture: PcmCaptureSource, @unchecked Sendable {
-    private var callback: (@Sendable ([Int16]) -> Void)?
-    private(set) var started = false
-
-    func start(onFrame: @escaping @Sendable ([Int16]) -> Void) throws {
-        started = true
-        callback = onFrame
-    }
-
-    func stop() {
-        started = false
-        callback = nil
-    }
-
-    func pushFrames(count: Int, amplitude: Int16 = 6800) {
-        guard let callback else { return }
-        let frame = (0..<800).map { i -> Int16 in (i % 8 < 4) ? amplitude : -amplitude }
-        for _ in 0..<count {
-            callback(frame)
-        }
-    }
-}
-
-private final class ScriptedOfflineAsr: AsrEngineProvider, @unchecked Sendable {
-    var engineDisplayName: String = "SenseVoice-Small 离线"
-    private let lock = NSLock()
-    private var mode: VoiceIpcMode = .dictation
-    private var onSegment: ((String) -> Void)?
-    private(set) var receivedFrames = 0
-
-    func load(modelDirectory: URL?) throws {}
-    func selfTest() throws {}
-
-    func start(mode: VoiceIpcMode, onSegment: @escaping (String) -> Void) throws {
-        lock.withLock {
-            self.mode = mode
-            self.onSegment = onSegment
-            self.receivedFrames = 0
-        }
-    }
-
-    func append(samples: [Int16]) {
-        var emit: String?
-        var handler: ((String) -> Void)?
-        lock.withLock {
-            receivedFrames += 1
-            if mode == .dictation {
-                if receivedFrames == 3 {
-                    emit = "今天天气真不错"
-                    handler = onSegment
-                } else if receivedFrames == 6 {
-                    emit = "我们下午三点开会"
-                    handler = onSegment
-                }
-            }
-        }
-        if let emit, let handler { handler(emit) }
-    }
-
-    func finish() -> String {
-        lock.withLock {
-            (mode == .pushToTalk && receivedFrames > 0) ? "好的收到马上处理" : ""
-        }
-    }
-
-    func cancel() { lock.withLock { onSegment = nil } }
-    func close() { cancel() }
-}
-
 func runAllChecks() throws {
     let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // main.swift -> MigalaVerifyRunner
@@ -141,7 +71,7 @@ func runAllChecks() throws {
     let defaultSchemeURL = repoRoot.appendingPathComponent("shared-assets/schemes/migala3.json")
     let schemeJson = try String(contentsOf: defaultSchemeURL, encoding: .utf8)
 
-    print("[1/5] Verifying MigalaCoreBridge (T9 Shuangpin, 26-Key Qwerty, Super Jianpin, Mixed EN, Predictions)...")
+    print("[1/4] Verifying MigalaCoreBridge (T9 Shuangpin, 26-Key Qwerty, Super Jianpin, Mixed EN, Predictions)...")
     let tmp1 = FileManager.default.temporaryDirectory.appendingPathComponent("migala-v1-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: tmp1, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tmp1) }
@@ -192,7 +122,7 @@ func runAllChecks() throws {
     verify(!preds.predictions.isEmpty, "Post-commit predictions should be non-empty")
     bridge.close()
 
-    print("[2/5] Verifying Cross-Platform Assets (.migala-userdict.tsv SHA-256, Legacy Scheme, SafeZipExtractor)...")
+    print("[2/4] Verifying Cross-Platform Assets (.migala-userdict.tsv SHA-256, Legacy Scheme)...")
     let tmp2 = FileManager.default.temporaryDirectory.appendingPathComponent("migala-v2-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: tmp2) }
     let container2 = AppGroupContainer(customRootURL: tmp2)
@@ -216,26 +146,7 @@ func runAllChecks() throws {
     verify(rejectedTamper, "Tampered TSV backup must fail SHA-256 verification")
     try assetStore.restoreUserDictionary(tsvText: backupText)
 
-    // SafeZipExtractor deflate + path guard test
-    let zipSrc = tmp2.appendingPathComponent("zipsrc")
-    try FileManager.default.createDirectory(at: zipSrc, withIntermediateDirectories: true)
-    try Data("a 1\n".utf8).write(to: zipSrc.appendingPathComponent("tokens.txt"))
-    try Data(repeating: 0x33, count: 256).write(to: zipSrc.appendingPathComponent("silero_vad.onnx"))
-    try Data(repeating: 0x55, count: 512).write(to: zipSrc.appendingPathComponent("model.int8.onnx"))
-    let zipOut = tmp2.appendingPathComponent("sensevoice.zip")
-    let zipProc = Process()
-    zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-    zipProc.currentDirectoryURL = zipSrc
-    zipProc.arguments = ["-q", "-9", zipOut.path, "tokens.txt", "silero_vad.onnx", "model.int8.onnx"]
-    try zipProc.run()
-    zipProc.waitUntilExit()
-    verify(zipProc.terminationStatus == 0, "Created deflated SenseVoice fixture ZIP")
-
-    let voiceStore = VoiceModelStore(root: container2.voiceModelsRoot)
-    let importedModel = try voiceStore.importArchive(at: zipOut)
-    verify(importedModel.family == "SenseVoice" && voiceStore.active()?.id == importedModel.id, "Imported & activated SenseVoice ZIP")
-
-    print("[3/5] Verifying InputSessionCoordinator, Dynamic Return Key, One-Handed & Password Privacy...")
+    print("[3/4] Verifying InputSessionCoordinator, Dynamic Return Key, One-Handed & Password Privacy...")
     var latestPanel = ""
     var latestState = KeyboardUiState()
     let coord = InputSessionCoordinator(
@@ -253,7 +164,7 @@ func runAllChecks() throws {
     editor.after = ""
 
     for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-    waitUntil { latestState.composition.active && !latestState.composition.candidates.isEmpty }
+    waitUntil { latestState.composition.digits == [8, 1, 4, 6] && !latestState.composition.candidates.isEmpty }
     verify(latestState.composition.active, "Composition active for 8146")
 
     let preeditSegs = PreeditFormatter.buildSegments(for: latestState)
@@ -360,11 +271,9 @@ func runAllChecks() throws {
     verify(editor.before == "don't The dev " && !latestState.composition.active, "English Spacebar preserves literal word without forced auto-correction")
 
     var voiceState = latestState
-    voiceState.voiceStatus = "正在录音…"
-    voiceState.voiceRecording = true
+    voiceState.dictationPanel = .message("请手动打开天枢主 App")
     let voiceKeys = layout.build(panel: latestPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
-    verify(!voiceKeys.contains(where: { $0.control == "tool_settings" || $0.control == "mode_icon" }), "v1.2.2 voice mode hides top toolbar")
-    verify(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height == 66, "v1.2.2 voice primary button enlarged to 66pt")
+    verify(voiceKeys.compactMap(\.action) == [.cancelDictation], "Dictation instructions expose only a return action")
 
     // Password field blocks Chinese, clipboard, voice, and English word suggestions
     let pwEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))
@@ -374,96 +283,20 @@ func runAllChecks() throws {
     Thread.sleep(forTimeInterval: 0.05)
     verify(!latestState.composition.active && latestState.composition.candidates.isEmpty, "Password field suppresses English word suggestions")
 
-    print("[4/5] Verifying Jump-Free Speech Recognition (Standby Privacy Gate + Short-Tap VAD + Spacebar PTT)...")
-    let tmp4 = FileManager.default.temporaryDirectory.appendingPathComponent("migala-v4-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: tmp4) }
-    let container4 = AppGroupContainer(customRootURL: tmp4)
-    let suite4 = "verify.migala.\(UUID().uuidString)"
-    let defaults4 = UserDefaults(suiteName: suite4)!
-    defer { defaults4.removePersistentDomain(forName: suite4) }
-    let prefs4 = ImePreferences(defaults: defaults4, notifyDarwin: false)
-    verify(prefs4.settings().voiceStandbyPolicy == .onDemandOnly, "Default iOS voice policy is onDemandOnly (zero persistent Dynamic Island yellow dot)")
-    prefs4.update { $0.voiceStandbyPolicy = .smart3Min } // Explicitly enable warm standby to verify optional SenseVoice daemon IPC
-    let vStore4 = VoiceModelStore(root: container4.voiceModelsRoot)
+    print("[4/4] Verifying Voice Commit and Manual Punctuation...")
+    coord.commitDictation("不应写入。")
+    verify(pwEditor.before == "pass", "Dictation is blocked in a private field")
+    editor.before = ""
+    editor.after = ""
+    coord.start(editor: editor)
+    coord.commitDictation("。！？")
+    verify(editor.before.isEmpty, "Punctuation-only speech inserts nothing")
+    coord.commitDictation("温度是 3.5，收到。？！")
+    verify(editor.before == "温度是 3.5，收到", "Voice commit preserves interior punctuation and decimals")
+    coord.accept(.text("。"))
+    verify(editor.before == "温度是 3.5，收到。", "Manual punctuation is unaffected")
 
-    let synthCapture = SyntheticCapture()
-    let scriptedAsr = ScriptedOfflineAsr()
-    let daemon = JumpFreeVoiceDaemon(
-        container: container4,
-        preferences: prefs4,
-        voiceStore: vStore4,
-        captureFactory: { synthCapture },
-        customEngineFactory: { (scriptedAsr, nil) }
-    )
-
-    let standbySema = DispatchSemaphore(value: 0)
-    daemon.activateStandby { _ in standbySema.signal() }
-    _ = standbySema.wait(timeout: .now() + 2.0)
-    verify(daemon.ipc.isDaemonWarm() && daemon.ipc.readState().phase == .standby, "Daemon entered warm standby")
-
-    // Privacy gate check in standby
-    synthCapture.pushFrames(count: 35, amplitude: 9000)
-    Thread.sleep(forTimeInterval: 0.06)
-    verify(scriptedAsr.receivedFrames == 0, "Standby privacy gate dropped 100% of idle frames")
-
-    var dictatedCommits: [String] = []
-    var voiceUi = KeyboardVoiceClient.UiSnapshot.hidden
-    var jumpedURL: URL?
-
-    let voiceClient = KeyboardVoiceClient(
-        ipc: VoiceIpcBus(container: container4),
-        hasFullAccess: { true },
-        postToMain: { $0() },
-        onUiUpdate: { voiceUi = $0 },
-        onCommitSegment: { text, autoPunct in
-            dictatedCommits.append(autoPunct ? InputSessionCoordinator.punctuateDictation(text) : text)
-        },
-        onOpenBootstrapURL: { jumpedURL = $0 }
-    )
-
-    // Short-tap continuous VAD dictation -> 0 jump!
-    voiceClient.handle(.voiceDown)
-    voiceClient.handle(.voice)
-    Thread.sleep(forTimeInterval: 0.08)
-    verify(jumpedURL == nil && voiceUi.recording, "Zero-jump short-tap dictation active")
-
-    synthCapture.pushFrames(count: 8, amplitude: 7200)
-    Thread.sleep(forTimeInterval: 0.15)
-    voiceClient.drainSegments()
-    verify(dictatedCommits == ["今天天气真不错。", "我们下午三点开会。"], "Received punctuated VAD segments over App Group IPC")
-
-    voiceClient.handle(.voice) // Finish dictation -> back to standby
-    Thread.sleep(forTimeInterval: 0.12)
-    voiceClient.syncFromDaemonState()
-    verify(daemon.ipc.readState().phase == .standby && voiceUi.status.isEmpty, "Returned cleanly to warm standby")
-
-    // Spacebar Push-to-Talk -> 0 jump!
-    dictatedCommits.removeAll()
-    voiceClient.handle(.voiceDown)
-    voiceClient.handle(.voiceHold)
-    Thread.sleep(forTimeInterval: 0.08)
-    verify(voiceUi.status == "松开立即上屏", "Spacebar Push-to-Talk holding UI active")
-    synthCapture.pushFrames(count: 5, amplitude: 5600)
-    Thread.sleep(forTimeInterval: 0.08)
-    voiceClient.handle(.voiceRelease)
-    Thread.sleep(forTimeInterval: 0.15)
-    voiceClient.drainSegments()
-    voiceClient.syncFromDaemonState()
-    verify(dictatedCommits == ["好的收到马上处理"] && jumpedURL == nil, "Spacebar Push-to-Talk committed immediately on release with zero jump")
-
-    daemon.shutdownSync()
-
-    print("[5/5] Verifying DictationSegments Continuation Speech Filter...")
-    verify(!DictationSegments.hasContinuationSpeech([Float](repeating: 0, count: 640)), "Rejects digital silence")
-    let hum = (0..<640).map { i in 0.05 * Float(sin(2.0 * .pi * 25.0 * Double(i) / 16000.0)) }
-    verify(!DictationSegments.hasContinuationSpeech(hum), "Rejects low-frequency hum")
-    let voiced = (0..<640).map { i -> Float in
-        let t = Double(i) / 16000.0
-        return Float(0.08 * sin(2.0 * .pi * 220.0 * t) + 0.05 * sin(2.0 * .pi * 550.0 * t))
-    }
-    verify(DictationSegments.hasContinuationSpeech(voiced), "Accepts voiced speech harmonic")
-
-    print("ALL 5 IOS CORE & JUMP-FREE VOICE VERIFICATION SUITES PASSED!")
+    print("ALL 4 IOS INTEGRATION VERIFICATION SUITES PASSED!")
 }
 
 try runAllChecks()

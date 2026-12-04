@@ -2,8 +2,7 @@ import CoreFoundation
 import Foundation
 
 /// Lightweight cross-process Darwin notification helper (`CFNotificationCenterGetDarwinNotifyCenter`).
-/// Delivers zero-payload kernel mach notifications in `< 2 ms` between `HostApp`, `KeyboardExtension`,
-/// and `LiveActivity` without touching any network API.
+/// Delivers zero-payload kernel mach notifications in `< 2 ms` between the host app and keyboard extension without touching any network API.
 public final class DarwinNotifier {
     public static let shared = DarwinNotifier()
 
@@ -11,10 +10,7 @@ public final class DarwinNotifier {
     public static let schemeChanged = "org.zacard.migalaime.scheme.changed"
     public static let userDictChanged = "org.zacard.migalaime.userdict.changed"
     public static let rerankerChanged = "org.zacard.migalaime.reranker.changed"
-    public static let voiceModelChanged = "org.zacard.migalaime.voicemodel.changed"
-    public static let voiceCommand = "org.zacard.migalaime.voice.cmd"
-    public static let voiceStateChanged = "org.zacard.migalaime.voice.state"
-    public static let voiceSegmentReady = "org.zacard.migalaime.voice.segment"
+    public static let voiceCommand = "org.zacard.migalaime.voice.command"
 
     private let lock = NSLock()
     private var handlers: [String: [UUID: @Sendable () -> Void]] = [:]
@@ -205,27 +201,7 @@ public final class AppGroupContainer: @unchecked Sendable {
     public var userDictURL: URL { rootURL.appendingPathComponent("user_dict.sqlite3") }
     public var customSchemeURL: URL { rootURL.appendingPathComponent("custom-scheme.json") }
     public var bundledSchemeFallbackURL: URL { rootURL.appendingPathComponent("migala3.default.json") }
-    public var voiceModelsRoot: URL { subdir("voice-models") }
     public var textRerankerModelsRoot: URL { subdir("text-reranker-models") }
-    public var voiceIpcDir: URL { subdir("voice-ipc") }
-    public var voiceBootstrapReadyURL: URL { voiceIpcDir.appendingPathComponent("bootstrap_ready.flag") }
-    public var voicePermissionsReadyURL: URL { voiceIpcDir.appendingPathComponent("permissions_ready.flag") }
-
-    public var isVoiceBootstrapReady: Bool {
-        FileManager.default.fileExists(atPath: voiceBootstrapReadyURL.path)
-    }
-
-    public func markVoiceBootstrapReady() {
-        try? atomicWrite(Data("1".utf8), to: voiceBootstrapReadyURL)
-    }
-
-    public var isVoicePermissionsAuthorized: Bool {
-        FileManager.default.fileExists(atPath: voicePermissionsReadyURL.path)
-    }
-
-    public func markVoicePermissionsAuthorized() {
-        try? atomicWrite(Data("1".utf8), to: voicePermissionsReadyURL)
-    }
 
     /// Atomically installs `sys_dict.bin` from app/extension bundle if missing or size differs,
     /// preserving inode immutability for live `mmap` readers via atomic rename.
@@ -329,8 +305,6 @@ public final class ImePreferences: @unchecked Sendable {
         let oneHanded = OneHandedMode.fromCode(defaults.integer(forKey: Keys.oneHanded))
         let fuzzy = UInt32(bitPattern: Int32(truncatingIfNeeded: defaults.integer(forKey: Keys.fuzzyFlags)))
         let phrases = parsePhrases(defaults.string(forKey: Keys.quickPhrases))
-        let standby = VoiceStandbyPolicy(rawValue: defaults.string(forKey: Keys.voiceStandby) ?? "") ?? .onDemandOnly
-        let voicePref = VoiceEnginePreference(rawValue: defaults.string(forKey: Keys.voiceEngine) ?? "") ?? .autoPreferSenseVoice
 
         return KeyboardSettings(
             showKeyHints: showHints,
@@ -342,9 +316,7 @@ public final class ImePreferences: @unchecked Sendable {
             themePreset: theme,
             oneHanded: oneHanded,
             fuzzyFlags: fuzzy,
-            quickPhrases: phrases,
-            voiceStandbyPolicy: standby,
-            voiceEnginePreference: voicePref
+            quickPhrases: phrases
         )
     }
 
@@ -365,8 +337,6 @@ public final class ImePreferences: @unchecked Sendable {
         defaults.set(s.themePreset.rawValue, forKey: Keys.themePreset)
         defaults.set(s.oneHanded.rawValue, forKey: Keys.oneHanded)
         defaults.set(Int(Int32(bitPattern: s.fuzzyFlags)), forKey: Keys.fuzzyFlags)
-        defaults.set(s.voiceStandbyPolicy.rawValue, forKey: Keys.voiceStandby)
-        defaults.set(s.voiceEnginePreference.rawValue, forKey: Keys.voiceEngine)
         let cleaned = s.quickPhrases.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(30)
         if let data = try? JSONEncoder().encode(Array(cleaned)), let str = String(data: data, encoding: .utf8) {
             defaults.set(str, forKey: Keys.quickPhrases)
@@ -405,7 +375,5 @@ public final class ImePreferences: @unchecked Sendable {
         static let haptics = "haptics"
         static let hapticStrength = "hapticStrength"
         static let heightPercent = "heightPercent"
-        static let voiceStandby = "voiceStandbyPolicy"
-        static let voiceEngine = "voiceEnginePreference"
     }
 }

@@ -1,10 +1,7 @@
 import Foundation
 import MigalaCoreKit
-import MigalaJumpFreeVoice
 
 #if canImport(SwiftUI) && os(iOS)
-import AVFoundation
-import Speech
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -28,15 +25,13 @@ public struct ExportDocumentFile: FileDocument {
 
 @MainActor
 public final class HostSettingsViewModel: ObservableObject {
-    public enum ImportKind: Identifiable {
-        case voiceModelZip
+    public enum ImportKind: Identifiable, Sendable {
         case rerankerModelZip
         case customSchemeJson
         case userDictTsv
 
         public var id: String {
             switch self {
-            case .voiceModelZip: return "voice_zip"
             case .rerankerModelZip: return "reranker_zip"
             case .customSchemeJson: return "scheme_json"
             case .userDictTsv: return "dict_tsv"
@@ -45,7 +40,6 @@ public final class HostSettingsViewModel: ObservableObject {
 
         public var progressTitle: String {
             switch self {
-            case .voiceModelZip: return "正在解压并自检离线语音模型…"
             case .rerankerModelZip: return "正在导入并自检文字重排模型…"
             case .customSchemeJson: return "正在校验自定义双拼键位…"
             case .userDictTsv: return "正在校验并合并个人词库…"
@@ -54,7 +48,7 @@ public final class HostSettingsViewModel: ObservableObject {
 
         public var allowedTypes: [UTType] {
             switch self {
-            case .voiceModelZip, .rerankerModelZip:
+            case .rerankerModelZip:
                 return [.zip, .archive, .data, .item]
             case .customSchemeJson:
                 return [.json, .plainText, .data, .item]
@@ -65,19 +59,10 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     @Published public var settings: KeyboardSettings
-    @Published public var isKeyboardEnabled: Bool = false
-    @Published public var isMicAuthorized: Bool = false
-    @Published public var isSpeechAuthorized: Bool = false
-    @Published public var isOnDevicePackReady: Bool = false
-    @Published public var isPermissionDenied: Bool = false
-    @Published public var daemonState: VoiceDaemonState = VoiceDaemonState()
-    @Published public var installedVoiceModels: [VoiceModelStore.Model] = []
-    @Published public var activeVoiceModelId: String?
     @Published public var activeReranker: TextRerankerModelStore.Model?
     @Published public var rerankerDiagnosticText: String?
     @Published public var currentSchemeName: String = "天枢双拼（默认）"
     @Published public var bannerMessage: String?
-    @Published public var voiceImportStatus: String?
     @Published public var rerankerImportStatus: String?
     @Published public var alertTitle: String = ""
     @Published public var alertMessage: String?
@@ -95,20 +80,18 @@ public final class HostSettingsViewModel: ObservableObject {
     @Published public var isExporting: Bool = false
 
     public let container: AppGroupContainer
+    let dictation: HostDictation
     public let preferences: ImePreferences
     public let assetStore: LocalAssetStore
-    public let voiceStore: VoiceModelStore
     public let rerankerStore: TextRerankerModelStore
-    public let ipc: VoiceIpcBus
 
-    private var stateToken: UUID?
-    private var bootstrapObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
 
     public init() {
         let c = AppGroupContainer()
         let p = ImePreferences()
         self.container = c
+        self.dictation = HostDictation(container: c)
         self.preferences = p
         self.settings = p.settings()
         self.assetStore = LocalAssetStore(container: c) {
@@ -118,39 +101,13 @@ public final class HostSettingsViewModel: ObservableObject {
             }
             return #"{"schemeId":"migala3","displayName":"天枢双拼","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
         }
-        self.voiceStore = VoiceModelStore(root: c.voiceModelsRoot)
         self.rerankerStore = TextRerankerModelStore(root: c.textRerankerModelsRoot)
-        self.ipc = VoiceIpcBus(container: c)
 
         let bundledDict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
         let bundledScheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
         _ = try? c.ensureStaticAssetsInstalled(bundledDictURL: bundledDict, bundledSchemeURL: bundledScheme)
 
-        ensureDaemonInitialized()
-        voiceStore.recover()
         refreshAll()
-        // NOTE: Do NOT auto-start background microphone standby on launch!
-        // v1.2.5 defaults to in-keyboard on-demand offline voice so Dynamic Island NEVER shows a persistent yellow dot.
-
-        self.stateToken = DarwinNotifier.shared.observe(DarwinNotifier.voiceStateChanged) { [weak self] in
-            Task { @MainActor in
-                self?.daemonState = self?.ipc.readState() ?? VoiceDaemonState()
-            }
-        }
-        self.bootstrapObserver = NotificationCenter.default.addObserver(
-            forName: .migalaVoiceBootstrapRequested,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.settings.voiceEnginePreference == .sherpaOnly {
-                    self.requestVoicePermissionsAndStartStandby()
-                } else {
-                    self.authorizeInKeyboardOfflineVoice()
-                }
-            }
-        }
         self.activeObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
@@ -163,12 +120,6 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     deinit {
-        if let t = stateToken {
-            DarwinNotifier.shared.removeObserver(name: DarwinNotifier.voiceStateChanged, token: t)
-        }
-        if let obs = bootstrapObserver {
-            NotificationCenter.default.removeObserver(obs)
-        }
         if let act = activeObserver {
             NotificationCenter.default.removeObserver(act)
         }
@@ -181,195 +132,17 @@ public final class HostSettingsViewModel: ObservableObject {
         isShowingImporter = true
     }
 
-    public func ensureDaemonInitialized() {
-        guard JumpFreeVoiceDaemon.shared == nil else { return }
-        #if canImport(ActivityKit)
-        let liveMgr: VoiceLiveActivityManaging?
-        if #available(iOS 16.2, *) {
-            liveMgr = SystemVoiceLiveActivityManager.shared
-        } else {
-            liveMgr = nil
-        }
-        #else
-        let liveMgr: VoiceLiveActivityManaging? = nil
-        #endif
-        JumpFreeVoiceDaemon.shared = JumpFreeVoiceDaemon(
-            container: container,
-            preferences: preferences,
-            voiceStore: voiceStore,
-            ipc: ipc,
-            liveActivity: liveMgr
-        )
-    }
-
     public func refreshAll() {
         settings = preferences.settings()
-        daemonState = ipc.readState()
-        installedVoiceModels = voiceStore.available()
-        activeVoiceModelId = voiceStore.active()?.id
         activeReranker = rerankerStore.active()
         if let scheme = try? assetStore.currentScheme() {
             currentSchemeName = scheme.usingFallback ? "\(scheme.name) · 自定义文件已损坏回退" : scheme.name
         }
-        let micPerm = AVAudioSession.sharedInstance().recordPermission
-        let speechPerm = SFSpeechRecognizer.authorizationStatus()
-        isMicAuthorized = (micPerm == .granted)
-        isSpeechAuthorized = (speechPerm == .authorized)
-        isPermissionDenied = (micPerm == .denied || speechPerm == .denied || speechPerm == .restricted)
-        isOnDevicePackReady = AppleOnDeviceSpeechEngine.isSupportedOnDevice
-        if isMicAuthorized && isSpeechAuthorized {
-            container.markVoicePermissionsAuthorized()
-        }
-        let bundlePrefix = Bundle.main.bundleIdentifier ?? "org.zacard.migalaime"
-        isKeyboardEnabled = UITextInputMode.activeInputModes.contains { mode in
-            guard let id = mode.value(forKey: "identifier") as? String else { return false }
-            return id.contains(bundlePrefix)
-        }
+
     }
 
     public func saveSettings() {
         preferences.save(settings)
-    }
-
-    public func toggleVoiceStandby() {
-        if ipc.isDaemonWarm() {
-            JumpFreeVoiceDaemon.shared?.stopAll()
-            bannerMessage = "已关闭后台免跳转语音守护并释放麦克风"
-            refreshAll()
-            return
-        }
-        requestVoicePermissionsAndStartStandby()
-    }
-
-    public func autoWarmStandbyIfAlreadyAuthorized() {
-        guard settings.voiceStandbyPolicy != .onDemandOnly,
-              !ipc.isDaemonWarm(),
-              AVAudioSession.sharedInstance().recordPermission == .granted else {
-            return
-        }
-        ensureDaemonInitialized()
-        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                if case .success = result {
-                    self.bannerMessage = "后台免跳转语音已自动进入热待命，切回任意应用即可直接语音输入"
-                }
-                self.refreshAll()
-            }
-        }
-    }
-
-    public func requestVoicePermissionsAndStartStandby() {
-        ensureDaemonInitialized()
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
-            guard let self else { return }
-            guard micGranted else {
-                Task { @MainActor in
-                    self.presentAlert(title: "需要麦克风权限", message: "请在「系统设置 → 隐私与安全性 → 麦克风」中开启 Tianshu IME 的麦克风权限后再试。")
-                }
-                return
-            }
-            if self.settings.voiceEnginePreference != .sherpaOnly && self.voiceStore.active() == nil {
-                SFSpeechRecognizer.requestAuthorization { authStatus in
-                    if authStatus == .denied || authStatus == .restricted {
-                        Task { @MainActor in
-                            self.presentAlert(
-                                title: "需要本地语音识别权限",
-                                message: "未导入 SenseVoice 离线模型时需调用 iOS 端侧离线语音。请在「系统设置 → 隐私与安全性 → 语音识别」开启权限，或在下方导入 SenseVoice 模型 ZIP。"
-                            )
-                        }
-                        return
-                    }
-                    self.startDaemonStandbyNow()
-                }
-            } else {
-                self.startDaemonStandbyNow()
-            }
-        }
-    }
-
-    private func startDaemonStandbyNow() {
-        // Pre-verify selected offline ASR engine so any missing SenseVoice / system dictation pack is caught immediately
-        let resolved = OfflineAsrResolver.makeEngine(preference: settings.voiceEnginePreference, voiceStore: voiceStore)
-        do {
-            try resolved.engine.load(modelDirectory: resolved.modelDirectory)
-            resolved.engine.close()
-        } catch {
-            Task { @MainActor in
-                self.presentAlert(title: "离线语音引擎未就绪", message: error.localizedDescription)
-                self.refreshAll()
-            }
-            return
-        }
-
-        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success:
-                    self.bannerMessage = "✅ 免跳转语音守护已就绪（引擎：\(resolved.engine.engineDisplayName)）！切回任意聊天应用，点麦克风或长按空格即可直接说话上屏"
-                case .failure(let err):
-                    self.presentAlert(title: "启动免跳转守护失败", message: err.localizedDescription)
-                }
-                self.refreshAll()
-            }
-        }
-    }
-
-    /// One-tap permission grant for the default Hex-style In-Keyboard On-Demand Offline Voice:
-    /// Requests Microphone + Local Speech Recognition permissions and records authorization in App Group
-    /// WITHOUT opening any background audio session (so Dynamic Island NEVER shows a yellow dot while idle!).
-    public func authorizeInKeyboardOfflineVoice() {
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
-            guard let self else { return }
-            guard micGranted else {
-                Task { @MainActor in
-                    self.refreshAll()
-                    self.presentAlert(
-                        title: "需要开启麦克风权限",
-                        message: "请前往「系统设置 → 隐私与安全性 → 麦克风」开启 Tianshu IME 权限。天枢仅在您按住说话的几秒内按需启用麦克风，平时绝不占用。"
-                    )
-                }
-                return
-            }
-            SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.refreshAll()
-                    guard authStatus == .authorized else {
-                        self.presentAlert(
-                            title: "需要本地语音识别权限",
-                            message: "请前往「系统设置 → 隐私与安全性 → 语音识别」开启 Tianshu IME 权限。识别全程强制锁定 iPhone 本地端侧离线模型（requiresOnDeviceRecognition = true），零联网无数据上传。"
-                        )
-                        return
-                    }
-                    self.container.markVoicePermissionsAuthorized()
-                    if self.isOnDevicePackReady {
-                        self.bannerMessage = "✅ 键盘内按需离线语音已就绪！平时零麦克风占用（不亮小黄点），切到任意聊天框点 🎤 或长按空格即可说话"
-                    } else {
-                        self.presentAlert(
-                            title: "权限已就绪 · 差一步激活系统中文离线包",
-                            message: "麦克风与本地语音权限均已开启！当前 iPhone 尚未缓存苹果内置离线中文语音包：请切换到 iOS 系统自带键盘点一次听写说句话，系统即会自动下载官方离线中文包，此后天枢键盘即可永久离线识别（含飞行模式）。"
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    public func handleIncomingURL(_ url: URL) {
-        guard url.scheme == "migalaime" else { return }
-        if url.host == "voice-permissions" {
-            authorizeInKeyboardOfflineVoice()
-        } else if url.host == "voice-daemon" {
-            if settings.voiceEnginePreference == .sherpaOnly {
-                requestVoicePermissionsAndStartStandby()
-            } else {
-                authorizeInKeyboardOfflineVoice()
-            }
-        } else {
-            refreshAll()
-        }
     }
 
     public func handleFileImporterCompletion(_ result: Result<[URL], Error>) {
@@ -396,7 +169,6 @@ public final class HostSettingsViewModel: ObservableObject {
         let tempCopyURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("migala-pick-\(UUID().uuidString)-\(pickedURL.lastPathComponent)")
 
-        let vStore = self.voiceStore
         let rStore = self.rerankerStore
         let aStore = self.assetStore
 
@@ -428,21 +200,6 @@ public final class HostSettingsViewModel: ObservableObject {
                 if let copyErr { throw copyErr }
 
                 switch kind {
-                case .voiceModelZip:
-                    let model = try vStore.importArchive(at: tempCopyURL) { stagingDir in
-                        if SherpaOnnxCRuntime.isAvailable {
-                            let engine = SherpaOnnxAsrEngine()
-                            try engine.load(modelDirectory: stagingDir)
-                            try engine.selfTest()
-                            engine.close()
-                        }
-                    }
-                    let mb = String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)
-                    let onnxStatus = SherpaOnnxCRuntime.isAvailable ? "已通过 1 秒静音 ONNX 推理自检" : "模型文件已校验落盘"
-                    succeeded = true
-                    title = "语音模型导入成功"
-                    detail = "已激活 \(model.family) 离线语音模型（\(mb) MB，\(onnxStatus)）。"
-
                 case .rerankerModelZip:
                     let model = try rStore.importArchive(at: tempCopyURL)
                     let mb = String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)
@@ -470,13 +227,7 @@ public final class HostSettingsViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.isBusy = false
-                if kind == .voiceModelZip {
-                    self.voiceImportStatus = (succeeded ? "✅ " : "❌ ") + detail
-                    if succeeded && self.settings.voiceEnginePreference == .appleOnDeviceOnly {
-                        self.settings.voiceEnginePreference = .autoPreferSenseVoice
-                        self.saveSettings()
-                    }
-                } else if kind == .rerankerModelZip {
+                if kind == .rerankerModelZip {
                     self.rerankerImportStatus = (succeeded ? "✅ " : "❌ ") + detail
                     if succeeded && !self.settings.neuralRerankEnabled {
                         self.settings.neuralRerankEnabled = true
@@ -561,8 +312,8 @@ public struct MigalaHostRootView: View {
             NavigationStack {
                 List {
                     headerSection
+                    HostDictationSection(dictation: vm.dictation)
                     setupWizardSection
-                    jumpFreeVoiceSection
                     sandboxSection
                     neuralRerankerSection
                     keyboardPreferencesSection
@@ -572,7 +323,6 @@ public struct MigalaHostRootView: View {
                 .onAppear {
                     vm.refreshAll()
                 }
-                .onOpenURL { url in vm.handleIncomingURL(url) }
                 .fileImporter(
                     isPresented: $vm.isShowingImporter,
                     allowedContentTypes: vm.activeAllowedTypes,
@@ -660,7 +410,7 @@ public struct MigalaHostRootView: View {
                         .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
                         .clipShape(Capsule())
                 }
-                Text("纯本地九宫格天枢双拼 / 26键全拼 / 离线英文词联想 / Qwen3-0.6B 蒸馏语义重排 / 键盘内按需离线语音。开启「允许完全访问」仅用于本机词库、模型容器与键盘内离线语音权限，100% 零网络请求、零数据上传。")
+                Text("九宫格天枢双拼、26 键全拼、英文建议、文字重排与离线听写，均在本机运行。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let banner = vm.bannerMessage, !banner.isEmpty {
@@ -678,13 +428,9 @@ public struct MigalaHostRootView: View {
     }
 
     private var setupWizardSection: some View {
-        Section("1. 快速启用向导") {
-            HStack {
-                Image(systemName: vm.isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(vm.isKeyboardEnabled ? .green : .orange)
-                Text(vm.isKeyboardEnabled ? "已在系统键盘列表中启用天枢输入法" : "请前往「系统设置 → 通用 → 键盘 → 键盘」添加 Tianshu Keyboard 并开启「允许完全访问」")
-                    .font(.subheadline)
-            }
+        Section("快速启用向导") {
+            Text("在「系统设置 → 通用 → 键盘 → 键盘」添加 Tianshu Keyboard。要共享听写结果和文字模型，请开启「允许完全访问」。")
+                .font(.subheadline)
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
@@ -695,172 +441,9 @@ public struct MigalaHostRootView: View {
         }
     }
 
-    private var jumpFreeVoiceSection: some View {
-        Section("2. 键盘内按需离线语音（告别常亮小黄点 · 零联网说明）") {
-            let allReady = vm.isMicAuthorized && vm.isSpeechAuthorized && vm.isOnDevicePackReady
-
-            VStack(alignment: .leading, spacing: 8) {
-                Label("为什么不再常亮灵动岛小黄点？", systemImage: "shield.lefthalf.filled.badge.checkmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-
-                Text("""
-                • 按需启用、松手即灭：采用键盘内按需音频采集架构，平时打字、切应用或锁屏绝不占用麦克风，灵动岛绝不常亮黄点；仅在您点击键盘「🎤」或长按「空格键」说话的几秒钟内开启麦克风，说完立即释放。
-                • iPhone 内置模型、100% 离线零传输：默认直接调用 iOS 系统内置的 Apple Neural Engine 端侧离线语音模型（强制锁定 requiresOnDeviceRecognition = true，内嵌音频桥已通过规则表封死全部网络访问），不联网、不上传任何音频或文字，飞行模式下同样可用。
-                • 首次启用说明：① 开启键盘「允许完全访问」；② 点击下方按钮完成麦克风与本地语音授权；③ 若新设备提示未就绪中文语音包，只需切到 iOS 系统自带键盘点一次听写，苹果系统即会自动下载官方离线中文包，此后永久离线可用。
-                """)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
-
-            VStack(alignment: .leading, spacing: 6) {
-                voiceCheckRow(
-                    ok: vm.isMicAuthorized,
-                    title: "麦克风权限",
-                    detail: vm.isMicAuthorized ? "已授权（仅说话时按需开启）" : "待授权"
-                )
-                voiceCheckRow(
-                    ok: vm.isSpeechAuthorized,
-                    title: "本地语音识别权限",
-                    detail: vm.isSpeechAuthorized ? "已授权（强制端侧离线）" : "待授权"
-                )
-                voiceCheckRow(
-                    ok: vm.isOnDevicePackReady,
-                    title: "iOS 系统内置离线中文包",
-                    detail: vm.isOnDevicePackReady ? "已就绪（支持飞行模式离线转写）" : "需在系统自带键盘听写一次触发苹果下载"
-                )
-            }
-            .padding(.vertical, 2)
-
-            if allReady {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                    Text("键盘内按需离线语音已全部就绪！无需开启任何后台守护，在任意聊天框点击「🎤」或长按「空格键」即可直接说话上屏。")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                }
-                .padding(.vertical, 2)
-            } else if vm.isPermissionDenied {
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        openURL(url)
-                    }
-                } label: {
-                    Label("前往系统设置开启麦克风与语音识别权限", systemImage: "gear.badge.checkmark")
-                        .font(.subheadline.weight(.semibold))
-                }
-            } else {
-                Button {
-                    vm.authorizeInKeyboardOfflineVoice()
-                } label: {
-                    Label("一键授权麦克风与本地离线语音（不开启后台常驻）", systemImage: "mic.badge.plus")
-                        .font(.subheadline.weight(.semibold))
-                }
-            }
-
-            DisclosureGroup("进阶可选项：外部 SenseVoice 离线模型与后台待命") {
-                Text("说明：日常使用推荐保持上方默认的「iOS 系统内置离线语音（键盘内按需直录）」，无需导入模型且绝不常亮黄点。仅当您导入了外部 200MB SenseVoice 模型并希望在键盘中使用它时，才需手动开启后台待命（后台待命期间系统会显示麦克风黄点）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
-
-                Picker("离线语音引擎", selection: $vm.settings.voiceEnginePreference) {
-                    ForEach(VoiceEnginePreference.allCases, id: \.self) { pref in
-                        Text(pref.displayName).tag(pref)
-                    }
-                }
-                .onChange(of: vm.settings.voiceEnginePreference) { _ in vm.saveSettings() }
-
-                let warm = vm.ipc.isDaemonWarm()
-                Button {
-                    vm.toggleVoiceStandby()
-                } label: {
-                    Label(
-                        warm ? "关闭后台语音守护并立即熄灭麦克风黄点" : "手动开启后台语音热待命（仅外部 SenseVoice 使用）",
-                        systemImage: warm ? "stop.circle.fill" : "waveform.circle"
-                    )
-                    .foregroundStyle(warm ? .red : .blue)
-                }
-
-                Picker("后台保活策略", selection: $vm.settings.voiceStandbyPolicy) {
-                    ForEach(VoiceStandbyPolicy.allCases, id: \.self) { policy in
-                        Text(policy.displayName).tag(policy)
-                    }
-                }
-                .onChange(of: vm.settings.voiceStandbyPolicy) { _ in vm.saveSettings() }
-
-                ForEach(vm.installedVoiceModels, id: \.id) { model in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("✅ 已安装：\(model.family) 离线模型 (\(String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)) MB)")
-                                .font(.subheadline.weight(.semibold))
-                            Text("ID: \(model.id.prefix(8))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if vm.activeVoiceModelId == model.id {
-                            Text("已启用")
-                                .font(.caption.bold())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.15))
-                                .foregroundStyle(.green)
-                                .clipShape(Capsule())
-                        } else {
-                            Button("启用") {
-                                try? vm.voiceStore.activate(id: model.id)
-                                vm.refreshAll()
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Button(role: .destructive) {
-                            try? vm.voiceStore.remove(id: model.id)
-                            vm.voiceImportStatus = nil
-                            vm.refreshAll()
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-
-                if let vStatus = vm.voiceImportStatus {
-                    Text(vStatus)
-                        .font(.caption)
-                        .foregroundStyle(vStatus.hasPrefix("✅") ? .green : .red)
-                }
-
-                Button {
-                    vm.beginImport(.voiceModelZip)
-                } label: {
-                    Label("从「文件」导入 SenseVoice / Whisper 离线模型 ZIP", systemImage: "square.and.arrow.down")
-                }
-                .disabled(vm.isBusy)
-            }
-        }
-    }
-
-    private func voiceCheckRow(ok: Bool, title: String, detail: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "clock.badge.exclamationmark")
-                .foregroundStyle(ok ? .green : .orange)
-                .font(.subheadline)
-            Text(title)
-                .font(.caption.weight(.semibold))
-            Spacer()
-            Text(detail)
-                .font(.caption2)
-                .foregroundStyle(ok ? Color.secondary : Color.orange)
-        }
-    }
-
     private var sandboxSection: some View {
-        Section("3. 输入测试沙盒") {
-            TextField("普通文本（实测九宫格天枢双拼、AI 重排与免跳转语音）", text: $sandboxNormal)
+        Section("输入测试沙盒") {
+            TextField("普通文本（双拼、文字重排、键盘听写）", text: $sandboxNormal)
                 .submitLabel(.search)
             TextField("纯数字输入测试", text: $sandboxNumber)
                 .keyboardType(.decimalPad)
@@ -869,7 +452,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var neuralRerankerSection: some View {
-        Section("4. 本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
+        Section("本地文字重排模型") {
             Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
                 .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
 
@@ -923,14 +506,17 @@ public struct MigalaHostRootView: View {
             Button {
                 vm.beginImport(.rerankerModelZip)
             } label: {
-                Label("从「文件」导入 Qwen3 蒸馏 Q4_0 / INT8 文字重排模型 ZIP", systemImage: "cpu")
+                Label("导入文字重排模型 ZIP", systemImage: "cpu")
             }
             .disabled(vm.isBusy)
+            Text("请选择天枢兼容的文字重排模型 ZIP。导入时会校验模型格式并运行自检。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
     private var keyboardPreferencesSection: some View {
-        Section("5. 输入模式、主题与手感微调") {
+        Section("输入模式、主题与手感微调") {
             Picker("中文输入模式", selection: $vm.settings.chineseMode) {
                 ForEach(MigalaInputMode.allCases, id: \.self) { mode in
                     Text(mode.displayName).tag(mode)
@@ -994,7 +580,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var crossPlatformAssetsSection: some View {
-        Section("6. 跨端词库备份与自定义键位（与 Android 100% 互通）") {
+        Section("跨端词库备份与自定义键位（与 Android 100% 互通）") {
             Text("当前键位方案：\(vm.currentSchemeName)")
                 .font(.subheadline)
             Button("导入自定义双拼键位 JSON") { vm.beginImport(.customSchemeJson) }

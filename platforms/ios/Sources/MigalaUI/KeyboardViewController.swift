@@ -1,12 +1,7 @@
 import Foundation
 import MigalaCoreKit
-import MigalaJumpFreeVoice
 
 #if canImport(UIKit) && os(iOS)
-#if canImport(AppIntents)
-import AppIntents
-#endif
-import SwiftUI
 import UIKit
 
 /// Adapts iOS `UITextDocumentProxy` to `MigalaEditorClient`, enforcing password/private field privacy isolation.
@@ -117,7 +112,6 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
 }
 
 /// Production iOS Custom Keyboard Extension controller (`UIInputViewController`).
-/// Respects the 60–70 MB Jetsam ceiling (`< 30 MB` dirty RAM) and powers Jump-Free Speech Recognition (`不跳转语音识别`).
 open class MigalaKeyboardViewController: UIInputViewController {
     private lazy var container = AppGroupContainer()
     private lazy var preferences = ImePreferences()
@@ -141,15 +135,23 @@ open class MigalaKeyboardViewController: UIInputViewController {
     private var heightConstraint: NSLayoutConstraint?
     private var proxyAdapter: TextDocumentProxyAdapter!
     private var coordinator: InputSessionCoordinator!
-    private var voiceClient: KeyboardVoiceClient!
-    private var inKeyboardVoice: InKeyboardVoiceController!
+    private lazy var voiceIpc = VoiceIpcBus(container: container)
+    private var voiceTimer: Timer?
+    private var voiceSession: VoiceSession?
 
-    #if canImport(AppIntents)
-    private var coldIntentMicHost: UIViewController?
-    private var settingsIntentHost: UIViewController?
-    private var bootstrapIntentHost: UIViewController?
-    private var pendingColdSessionId: String = UUID().uuidString.lowercased()
-    #endif
+    private struct VoiceSession {
+        let id: UUID
+        let windowID: UUID
+        let documentID: UUID
+        let contextBefore: String?
+        let contextAfter: String?
+        let selection: String?
+        let hold: Bool
+        let started: TimeInterval
+        var deadline: TimeInterval
+        var lastRenew: TimeInterval
+        var released = false
+    }
 
     private var darwinTokens: [(String, UUID)] = []
 
@@ -158,42 +160,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         provisionStaticAssetsIfNeeded()
 
         proxyAdapter = TextDocumentProxyAdapter(controller: self)
-        let handleVoiceUiSnapshot: (KeyboardVoiceClient.UiSnapshot) -> Void = { [weak self] snap in
-            self?.coordinator?.updateVoiceUi(
-                status: snap.status,
-                subtitle: snap.subtitle,
-                engineBadge: snap.engineBadge,
-                level: snap.level,
-                recording: snap.recording,
-                error: snap.isError,
-                needsBootstrap: snap.needsBootstrap
-            )
-        }
-        let handleVoiceSegment: (String, Bool) -> Void = { [weak self] text, autoPunctuate in
-            self?.coordinator?.commitDictation(text, autoPunctuate: autoPunctuate)
-        }
-        let handleBootstrapURL: (URL) -> Void = { [weak self] url in
-            self?.openContainingAppURL(url)
-        }
-
-        voiceClient = KeyboardVoiceClient(
-            ipc: VoiceIpcBus(container: container),
-            hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
-            isSharedContainerAvailable: { [weak self] in self?.container.isSharedContainer ?? false },
-            onUiUpdate: handleVoiceUiSnapshot,
-            onCommitSegment: handleVoiceSegment,
-            onOpenBootstrapURL: handleBootstrapURL
-        )
-
-        inKeyboardVoice = InKeyboardVoiceController(
-            container: container,
-            hostView: canvasView,
-            hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
-            onUiUpdate: handleVoiceUiSnapshot,
-            onCommitSegment: handleVoiceSegment,
-            onOpenBootstrapURL: handleBootstrapURL
-        )
-
         coordinator = InputSessionCoordinator(
             engineFactory: { [weak self] in
                 guard let self else { return nil }
@@ -211,10 +177,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
                 let dark = self.traitCollection.userInterfaceStyle == .dark
                 self.canvasView.update(panel: panel, state: state, darkMode: dark)
                 self.updateKeyboardHeight(percent: state.settings.heightPercent)
-                self.syncIntentOverlays(state: state)
-            },
-            onVoiceTrigger: { [weak self] in
-                self?.routeVoiceAction(.voice)
             }
         )
 
@@ -233,7 +195,9 @@ open class MigalaKeyboardViewController: UIInputViewController {
         ])
 
         canvasView.onNextInputModeTouch = { [weak self] fromView, event in
-            self?.handleInputModeList(from: fromView, with: event)
+            guard let self else { return }
+            self.cancelDictation()
+            self.handleInputModeList(from: fromView, with: event)
         }
         canvasView.onAction = { [weak self] action in
             self?.handleKeyboardAction(action)
@@ -243,12 +207,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         coordinator.applySettings(preferences.settings())
     }
 
-    open override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        canvasView.layoutIfNeeded()
-        syncIntentOverlays(state: coordinator?.state ?? KeyboardUiState())
-    }
-
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         coordinator.applySettings(preferences.settings())
@@ -256,179 +214,200 @@ open class MigalaKeyboardViewController: UIInputViewController {
             editor: proxyAdapter,
             needsInputModeSwitchKey: needsInputModeSwitchKey
         )
-        if !shouldUseBackgroundDaemonVoice {
-            inKeyboardVoice.prepareIdleIfAuthorized()
-        }
     }
 
-    open override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        inKeyboardVoice.parkOnDisappear()
-        voiceClient.cancelActiveSession()
+    open override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        cancelDictation()
         coordinator.finish()
         rerankerSession.trimMemory()
     }
 
     open override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        inKeyboardVoice.evictOnMemoryWarning()
+        cancelDictation()
         rerankerSession.trimMemory()
-    }
-
-    private var shouldUseBackgroundDaemonVoice: Bool {
-        let pref = preferences.settings().voiceEnginePreference
-        if pref == .appleOnDeviceOnly {
-            return false
-        }
-        if pref == .sherpaOnly {
-            return true
-        }
-        // `.autoPreferSenseVoice`: only use background HostApp daemon if user explicitly activated it
-        return voiceClient.isDaemonWarm
-    }
-
-    private var isAnyVoiceSessionActive: Bool {
-        inKeyboardVoice.isSessionActive || voiceClient.isSessionActive
-    }
-
-    private func cancelAllVoiceSessions() {
-        inKeyboardVoice.cancelActiveSession()
-        voiceClient.cancelActiveSession()
-    }
-
-    private func routeVoiceAction(_ action: KeyboardAction) {
-        if inKeyboardVoice.isSessionActive {
-            inKeyboardVoice.handle(action)
-        } else if voiceClient.isSessionActive {
-            voiceClient.handle(action)
-        } else if shouldUseBackgroundDaemonVoice {
-            voiceClient.handle(action)
-        } else {
-            inKeyboardVoice.handle(action)
-        }
     }
 
     open override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if voiceSession != nil { cancelDictation() }
         coordinator?.textDidChangeExternally()
+    }
+
+    open override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        if voiceSession != nil { cancelDictation() }
     }
 
     private func handleKeyboardAction(_ action: KeyboardAction) {
         switch action {
-        case .openSettings:
-            cancelAllVoiceSessions()
-            if let url = URL(string: "migalaime://settings") {
-                openContainingAppURL(url)
-            }
         case .dismissKeyboard:
-            cancelAllVoiceSessions()
+            cancelDictation()
             dismissKeyboard()
         case .nextInputMode:
+            cancelDictation()
             advanceToNextInputMode()
         case .togglePinyin:
-            cancelAllVoiceSessions()
             let next = preferences.settings().chineseMode.next()
             preferences.setChineseMode(next)
             coordinator.applySettings(preferences.settings())
         case .setMode(let mode):
-            cancelAllVoiceSessions()
             preferences.setChineseMode(mode)
             coordinator.applySettings(preferences.settings())
         case .setOneHanded(let mode):
             preferences.setOneHanded(mode)
             coordinator.applySettings(preferences.settings())
-        case .voice, .voiceDown, .voiceHold, .voiceRelease, .voiceCancel, .voiceBootstrap:
-            guard coordinator.permitsVoice else { return }
-            if action == .voice || action == .voiceHold {
-                coordinator.accept(.clear)
-            }
-            routeVoiceAction(action)
+        case .showDictation:
+            startDictation(hold: false)
+        case .holdDictation:
+            startDictation(hold: true)
+        case .finishDictation:
+            finishDictation()
+        case .cancelDictation:
+            cancelDictation()
+        case .stopDictationWindow:
+            stopDictationWindow()
         default:
-            if isAnyVoiceSessionActive {
-                cancelAllVoiceSessions()
-            }
             coordinator.accept(action)
         }
     }
 
-    /// Synchronizes official `AppIntents` button overlays for:
-    /// 1) iOS 18+ cold zero-jump `StartVoiceDictationIntent` (`openAppWhenRun = false`) once initial Mic auth is ready
-    /// 2) `OpenVoiceBootstrapIntent` (`openAppWhenRun = true`) on `一键激活` (works 100% on iOS 16–18 where `openURL:` is blocked)
-    /// 3) `OpenHostSettingsIntent` (`openAppWhenRun = true`) on toolbar `⚙` Settings icon
-    private func syncIntentOverlays(state: KeyboardUiState) {
-        #if canImport(AppIntents)
-        // 1. Cold zero-jump mic overlay ONLY when user explicitly forced `.sherpaOnly` external model mode;
-        //    default in-keyboard offline voice captures directly inside the keyboard with zero Dynamic Island dot!
-        if #available(iOS 18.0, *),
-           preferences.settings().voiceEnginePreference == .sherpaOnly,
-           hasFullAccess,
-           container.isSharedContainer,
-           container.isVoiceBootstrapReady,
-           !state.privateInput,
-           state.voiceStatus.isEmpty,
-           !voiceClient.isDaemonWarm,
-           let micRect = canvasView.toolbarMicFrame,
-           micRect.width > 10 {
-            let sid = pendingColdSessionId
-            let overlay = ColdZeroJumpMicOverlayView(sessionId: sid) { [weak self] launchedSid in
-                guard let self else { return }
-                self.coordinator.accept(.clear)
-                self.voiceClient.attachIntentSession(sessionId: launchedSid, mode: .dictation)
-                self.pendingColdSessionId = UUID().uuidString.lowercased()
-            }
-            mountOverlay(overlay, into: &coldIntentMicHost, frame: micRect)
-        } else {
-            coldIntentMicHost?.view.isHidden = true
+    private func startDictation(hold: Bool) {
+        guard voiceSession == nil, view.window != nil, coordinator.permitsVoice else { return }
+        guard hasFullAccess, container.isSharedContainer else {
+            coordinator.showDictationPanel(.message("请开启天枢键盘的「允许完全访问」，再到天枢主 App 开启听写会话。"))
+            return
         }
-
-        // 2. `一键激活` bootstrap button overlay (`OpenVoiceBootstrapIntent`, iOS 17+; iOS 16 uses responder-chain `openURL:`)
-        if #available(iOS 17.0, *),
-           state.voiceNeedsBootstrap,
-           let bootRect = canvasView.bootstrapButtonFrame,
-           bootRect.width > 10 {
-            let overlay = BootstrapAppIntentOverlayView { [weak self] in
-                self?.cancelAllVoiceSessions()
+        do {
+            let state = try voiceIpc.current()
+            guard let window = state.window, window.isReady(), !state.stopRequested else {
+                let hint = "请打开天枢主 App，点「开启 3 分钟键盘听写」，再切回输入框。"
+                coordinator.showDictationPanel(.message([state.error, hint].compactMap { $0 }.joined(separator: "\n")))
+                return
             }
-            mountOverlay(overlay, into: &bootstrapIntentHost, frame: bootRect)
-        } else {
-            bootstrapIntentHost?.view.isHidden = true
-        }
-
-        // 3. Toolbar `⚙` settings button overlay (`OpenHostSettingsIntent`, iOS 17+; iOS 16 uses responder-chain `openURL:`)
-        if #available(iOS 17.0, *),
-           state.voiceStatus.isEmpty,
-           let settingsRect = canvasView.settingsButtonFrame,
-           settingsRect.width > 10 {
-            let overlay = SettingsAppIntentOverlayView { [weak self] in
-                self?.cancelAllVoiceSessions()
+            let id = UUID()
+            try voiceIpc.begin(window: window.id, request: id)
+            let now = ProcessInfo.processInfo.systemUptime
+            let proxy = textDocumentProxy
+            voiceSession = .init(
+                id: id, windowID: window.id, documentID: proxy.documentIdentifier,
+                contextBefore: proxy.documentContextBeforeInput, contextAfter: proxy.documentContextAfterInput,
+                selection: proxy.selectedText, hold: hold, started: now,
+                deadline: min(now + VoiceIpcBus.maxRecordingSeconds, window.deadline), lastRenew: now
+            )
+            coordinator.showDictationPanel(.preparing)
+            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateDictation() }
             }
-            mountOverlay(overlay, into: &settingsIntentHost, frame: settingsRect)
-        } else {
-            settingsIntentHost?.view.isHidden = true
+            voiceTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        } catch VoiceIpcBus.IPCError.busy {
+            coordinator.showDictationPanel(.message("另一条听写正在结束，请稍后重试。"))
+        } catch {
+            coordinator.showDictationPanel(.message("暂时无法连接天枢听写会话，请重试。"))
         }
-        #endif
     }
 
-    #if canImport(AppIntents)
-    private func mountOverlay<V: View>(_ rootView: V, into slot: inout UIViewController?, frame: CGRect) {
-        if let host = slot as? UIHostingController<V> {
-            host.rootView = rootView
-            host.view.frame = frame
-            host.view.isHidden = false
-        } else {
-            slot?.view.removeFromSuperview()
-            slot?.removeFromParent()
-            let host = UIHostingController(rootView: rootView)
-            host.view.backgroundColor = .clear
-            host.view.isOpaque = false
-            host.view.frame = frame
-            addChild(host)
-            canvasView.addSubview(host.view)
-            host.didMove(toParent: self)
-            slot = host
+    private func finishDictation() {
+        guard var session = voiceSession, !session.released else { return }
+        guard isCurrentDocument(session) else {
+            cancelDictation()
+            return
+        }
+        // Stop accepting lease renewals as soon as the user releases the key.
+        session.released = true
+        session.deadline = ProcessInfo.processInfo.systemUptime + 4
+        voiceSession = session
+        coordinator.showDictationPanel(.finishing)
+        updateDictation()
+    }
+
+    private func updateDictation() {
+        guard var session = voiceSession else { return }
+        guard isCurrentDocument(session) else { cancelDictation(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now < session.deadline else {
+            cancelDictation(message: "本次听写已超时，请重试。")
+            return
+        }
+        do {
+            let state = try voiceIpc.current()
+            guard let window = state.window, window.id == session.windowID,
+                  window.isAlive(at: ProcessInfo.processInfo.systemUptime), !state.stopRequested else {
+                cancelDictation(message: state.error ?? "听写会话已关闭，请到天枢主 App 重新开启。")
+                return
+            }
+            guard let request = state.request, request.id == session.id else {
+                cancelDictation(message: "本次听写已结束，请重试。")
+                return
+            }
+            switch request.phase {
+            case .recording:
+                if session.released {
+                    _ = try voiceIpc.release(request: session.id)
+                } else if now - session.lastRenew >= 0.35 {
+                    if try voiceIpc.renew(request: session.id) {
+                        session.lastRenew = now
+                        voiceSession = session
+                    }
+                }
+                if !session.released {
+                    if request.capturing {
+                        let panel = KeyboardDictationPanel.recording(hold: session.hold)
+                        if coordinator.state.dictationPanel != panel { coordinator.showDictationPanel(panel) }
+                    } else if now - session.started > 2 {
+                        cancelDictation(message: "听写会话启动超时，请重试。")
+                    }
+                }
+            case .released:
+                break
+            case .failed, .result:
+                guard let result = try voiceIpc.take(request: session.id) else { return }
+                cancelDictation(message: result.phase == .failed ? result.text : nil)
+                if session.released, result.phase == .result, let text = result.text, canCommitDictation(session) {
+                    coordinator.commitDictation(text)
+                }
+            }
+        } catch let error as POSIXError where error.code == .EWOULDBLOCK {
+            return
+        } catch {
+            cancelDictation(message: "听写会话通信失败，请重试。")
         }
     }
-    #endif
+
+    private func isCurrentDocument(_ session: VoiceSession) -> Bool {
+        view.window != nil && coordinator.permitsVoice && hasFullAccess
+            && textDocumentProxy.documentIdentifier == session.documentID
+    }
+
+    private func canCommitDictation(_ session: VoiceSession) -> Bool {
+        guard isCurrentDocument(session) else { return false }
+        let proxy = textDocumentProxy
+        return proxy.documentContextBeforeInput == session.contextBefore
+            && proxy.documentContextAfterInput == session.contextAfter
+            && proxy.selectedText == session.selection
+    }
+
+    private func cancelDictation(message: String? = nil) {
+        voiceTimer?.invalidate()
+        voiceTimer = nil
+        if let id = voiceSession?.id { try? voiceIpc.cancel(request: id) }
+        voiceSession = nil
+        if coordinator?.state.dictationPanel != nil || message != nil {
+            coordinator?.showDictationPanel(message.map(KeyboardDictationPanel.message))
+        }
+    }
+
+    private func stopDictationWindow() {
+        guard let id = voiceSession?.windowID else { return }
+        do {
+            try voiceIpc.requestStop(window: id)
+            cancelDictation()
+        } catch {
+            cancelDictation(message: "暂时无法关闭会话，请到天枢主 App 点「关闭听写会话」。")
+        }
+    }
 
     private func updateKeyboardHeight(percent: Int) {
         let baseH = KeyboardLayoutEngine.defaultHeaderPt + KeyboardLayoutEngine.defaultBodyPt
@@ -474,89 +453,5 @@ open class MigalaKeyboardViewController: UIInputViewController {
         }
     }
 
-    private func openContainingAppURL(_ url: URL) {
-        extensionContext?.open(url, completionHandler: nil)
-        // Modern `openURL:options:completionHandler:` responder-chain fallback for iOS 16/17
-        let modernSel = sel_registerName("openURL:options:completionHandler:")
-        var responder: UIResponder? = self
-        while let current = responder {
-            if current.responds(to: modernSel) {
-                typealias OpenFn = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
-                if let imp = current.method(for: modernSel) {
-                    let fn = unsafeBitCast(imp, to: OpenFn.self)
-                    fn(current, modernSel, url as NSURL, [:] as NSDictionary, nil)
-                }
-                return
-            }
-            responder = current.next
-        }
-    }
 }
-
-#if canImport(AppIntents)
-@available(iOS 18.0, *)
-private struct ColdZeroJumpMicOverlayView: View {
-    let sessionId: String
-    let onTriggered: (String) -> Void
-
-    var body: some View {
-        Button(intent: StartVoiceDictationIntent(sessionId: sessionId)) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                let launchedSid = sessionId
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) {
-                    onTriggered(launchedSid)
-                }
-            }
-        )
-    }
-}
-
-@available(iOS 17.0, *)
-private struct BootstrapAppIntentOverlayView: View {
-    let onTapped: () -> Void
-
-    var body: some View {
-        Button(intent: OpenVoiceBootstrapIntent()) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                    onTapped()
-                }
-            }
-        )
-    }
-}
-
-@available(iOS 17.0, *)
-private struct SettingsAppIntentOverlayView: View {
-    let onTapped: () -> Void
-
-    var body: some View {
-        Button(intent: OpenHostSettingsIntent()) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                    onTapped()
-                }
-            }
-        )
-    }
-}
-#endif
 #endif

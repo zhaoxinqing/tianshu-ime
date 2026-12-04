@@ -11,27 +11,23 @@ on:
     branches:
       - main
       - ios
+      - fix/ios-sidestore-app-group
   workflow_dispatch:
     inputs:
       bundle_id:
         description: "自定义 Bundle ID 前缀（留空默认 org.zacard.migalaime）"
         required: false
         default: ""
-      with_sherpa_onnx:
-        description: "内置 sherpa-onnx v2.0.3 + ONNX Runtime 1.28.2（支持 SenseVoice-Small / Whisper 离线模型包）"
-        required: false
-        type: boolean
-        default: true
 
 permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.5-build126-onnx-sidestore-test
+  IPA_BASENAME: TianshuIME-iOS-v1.2.5-build129-keyboard-dictation-sidestore-test
 
 jobs:
   build-ios:
-    name: Build iOS IPA with ONNX (Xcode 16.4)
+    name: Build iOS IPA and verify SideStore signatures
     runs-on: macos-15-intel
     timeout-minutes: 40
 
@@ -86,53 +82,12 @@ jobs:
       - name: Build MigalaFFI.xcframework & run Swift verification suite
         run: |
           ./scripts/build_ios_xcframework.sh --ios-required
+          python3 -m unittest discover -s scripts -p test_verify_ios_zero_network.py
+          (cd platforms/ios && swift test -Xlinker -L../../target/release -Xlinker -lmigala_ffi)
           (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
 
-      - name: Cache sherpa-onnx v2.0.3 & ONNX Runtime 1.28.2 iOS arm64 binaries
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
-        uses: actions/cache@v4
-        with:
-          path: |
-            platforms/ios/third-party/libsherpa-onnx-ios-arm64.a
-            platforms/ios/third-party/onnxruntime.xcframework
-          key: sherpa-onnx-v2.0.3-ort-1.28.2-ios-arm64-v1
-
-      - name: Build sherpa-onnx v2.0.3 + ONNX Runtime 1.28.2 for iOS arm64
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
-        run: ./scripts/fetch_sherpa_ios.sh --ios-device-only
-
       - name: Build unsigned Release iOS App & Extensions
-        env:
-          ENABLE_ONNX: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         run: |
-          HOST_EXTRA=""
-          if [ "$ENABLE_ONNX" = "true" ]; then
-            TP="$(pwd)/platforms/ios/third-party"
-            SHERPA_LIB="$TP/libsherpa-onnx-ios-arm64.a"
-            ORT_FW_DIR="$TP/onnxruntime.xcframework/ios-arm64"
-            SHERPA_SYMS="
-              -Wl,-u,_SherpaOnnxCreateOfflineRecognizer
-              -Wl,-u,_SherpaOnnxDestroyOfflineRecognizer
-              -Wl,-u,_SherpaOnnxCreateOfflineStream
-              -Wl,-u,_SherpaOnnxDestroyOfflineStream
-              -Wl,-u,_SherpaOnnxAcceptWaveformOffline
-              -Wl,-u,_SherpaOnnxDecodeOfflineStream
-              -Wl,-u,_SherpaOnnxGetOfflineStreamResult
-              -Wl,-u,_SherpaOnnxDestroyOfflineRecognizerResult
-              -Wl,-u,_SherpaOnnxCreateVoiceActivityDetector
-              -Wl,-u,_SherpaOnnxDestroyVoiceActivityDetector
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorAcceptWaveform
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorEmpty
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorDetected
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorFront
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorPop
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorReset
-              -Wl,-u,_SherpaOnnxVoiceActivityDetectorFlush
-              -Wl,-u,_SherpaOnnxDestroySpeechSegment
-            "
-            HOST_EXTRA="$(echo $SHERPA_SYMS) $SHERPA_LIB -F$ORT_FW_DIR -framework onnxruntime -framework Accelerate -framework CoreML -framework Foundation -lbz2"
-          fi
-
           xcodebuild build \
             -project platforms/ios/MigalaIME.xcodeproj \
             -scheme MigalaHostApp \
@@ -142,24 +97,15 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            STRIP_INSTALLED_PRODUCT=NO \
-            MIGALA_HOST_EXTRA_LDFLAGS="$HOST_EXTRA"
+            STRIP_INSTALLED_PRODUCT=NO
 
-      - name: Verify ONNX symbols & zero-network compliance across all Mach-O binaries
-        env:
-          ENABLE_ONNX: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
+      - name: Verify zero-network compliance across all Mach-O binaries
         run: |
           APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
           python3 scripts/verify_ios_zero_network.py \
             --binary "$APP_DIR/MigalaHostApp" \
             --binary "$APP_DIR/PlugIns/MigalaKeyboardExtension.appex/MigalaKeyboardExtension" \
             --binary "$APP_DIR/PlugIns/MigalaVoiceWidgetExtension.appex/MigalaVoiceWidgetExtension"
-
-          if [ "$ENABLE_ONNX" = "true" ]; then
-            COUNT=$(nm -gU "$APP_DIR/MigalaHostApp" | grep -c "_SherpaOnnx")
-            echo "Verified $COUNT global _SherpaOnnx symbols linked inside MigalaHostApp!"
-            test "$COUNT" -ge 18
-          fi
 
       - name: Ad-hoc sign and package iOS IPA for sideloading
         run: |
@@ -206,8 +152,8 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleVersion") != "126":
-                  sys.exit(f"{bundle.name}: expected build 126, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "129":
+                  sys.exit(f"{bundle.name}: expected build 129, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

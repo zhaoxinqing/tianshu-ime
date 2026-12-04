@@ -145,47 +145,6 @@ public enum OneHandedMode: Int, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Controls how long `HostApp`'s background audio session stays warm after voice input ends
-/// so subsequent short-tap and Spacebar Push-to-Talk triggers respond in `< 5 ms` with zero jump.
-public enum VoiceStandbyPolicy: String, CaseIterable, Codable, Sendable {
-    case smart3Min = "smart_3m"
-    case chat15Min = "chat_15m"
-    case persistent = "persistent"
-    case onDemandOnly = "on_demand"
-
-    public var displayName: String {
-        switch self {
-        case .onDemandOnly: return "键盘内按需直录（推荐 · 平时零占用不亮小黄点）"
-        case .smart3Min: return "后台待命 3 分钟（仅外部 SenseVoice 模型使用）"
-        case .chat15Min: return "后台待命 15 分钟（仅外部 SenseVoice 模型使用）"
-        case .persistent: return "后台常驻待命（会持续显示系统麦克风黄点）"
-        }
-    }
-
-    public var idleSeconds: TimeInterval? {
-        switch self {
-        case .smart3Min: return 180
-        case .chat15Min: return 900
-        case .persistent: return nil
-        case .onDemandOnly: return 2
-        }
-    }
-}
-
-public enum VoiceEnginePreference: String, CaseIterable, Codable, Sendable {
-    case autoPreferSenseVoice = "auto"
-    case sherpaOnly = "sherpa_only"
-    case appleOnDeviceOnly = "apple_on_device"
-
-    public var displayName: String {
-        switch self {
-        case .autoPreferSenseVoice: return "自动（默认系统内置离线语音 / 后台待命时优先 SenseVoice）"
-        case .appleOnDeviceOnly: return "iOS 系统内置离线语音（推荐 · 键盘内按需直录）"
-        case .sherpaOnly: return "仅本地导入模型（SenseVoice / Whisper · 需开启后台待命）"
-        }
-    }
-}
-
 public enum EditKind: String, CaseIterable, Codable, Sendable {
     case left, right, up, down, lineStart, lineEnd, selectAll, copy, cut, paste
 }
@@ -351,8 +310,6 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
     public var oneHanded: OneHandedMode
     public var fuzzyFlags: UInt32
     public var quickPhrases: [String]
-    public var voiceStandbyPolicy: VoiceStandbyPolicy
-    public var voiceEnginePreference: VoiceEnginePreference
 
     public var fullPinyin: Bool { chineseMode == .qwertyQuanpin }
 
@@ -366,9 +323,7 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         themePreset: ImeThemePreset = .iosMinimal,
         oneHanded: OneHandedMode = .off,
         fuzzyFlags: UInt32 = 0,
-        quickPhrases: [String] = DefaultQuickPhrases,
-        voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
-        voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice
+        quickPhrases: [String] = DefaultQuickPhrases
     ) {
         self.showKeyHints = showKeyHints
         self.haptics = haptics
@@ -380,8 +335,22 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         self.oneHanded = oneHanded
         self.fuzzyFlags = fuzzyFlags
         self.quickPhrases = quickPhrases.isEmpty ? DefaultQuickPhrases : quickPhrases
-        self.voiceStandbyPolicy = voiceStandbyPolicy
-        self.voiceEnginePreference = voiceEnginePreference
+    }
+}
+
+public enum KeyboardDictationPanel: Equatable, Sendable {
+    case message(String)
+    case preparing
+    case recording(hold: Bool)
+    case finishing
+
+    public var text: String {
+        switch self {
+        case .message(let message): return message
+        case .preparing: return "正在连接听写会话…"
+        case .recording(let hold): return hold ? "正在听写。松手上屏，上滑取消。" : "正在听写。点「完成」上屏。"
+        case .finishing: return "正在本机转写…"
+        }
     }
 }
 
@@ -393,13 +362,7 @@ public struct KeyboardUiState: Equatable, Sendable {
     public var allowChinese: Bool
     public var privateInput: Bool
     public var needsInputModeSwitchKey: Bool
-    public var voiceStatus: String
-    public var voiceSubtitle: String
-    public var voiceEngineBadge: String
-    public var voiceLevel: Int
-    public var voiceRecording: Bool
-    public var voiceError: Bool
-    public var voiceNeedsBootstrap: Bool
+    public var dictationPanel: KeyboardDictationPanel?
     public var schemeHints: SchemeKeyHints?
     public var aiModelActive: Bool
     public var aiPromotedText: String?
@@ -413,13 +376,7 @@ public struct KeyboardUiState: Equatable, Sendable {
         allowChinese: Bool = true,
         privateInput: Bool = false,
         needsInputModeSwitchKey: Bool = false,
-        voiceStatus: String = "",
-        voiceSubtitle: String = "",
-        voiceEngineBadge: String = "本地识别 · 不落盘",
-        voiceLevel: Int = 0,
-        voiceRecording: Bool = false,
-        voiceError: Bool = false,
-        voiceNeedsBootstrap: Bool = false,
+        dictationPanel: KeyboardDictationPanel? = nil,
         schemeHints: SchemeKeyHints? = nil,
         aiModelActive: Bool = false,
         aiPromotedText: String? = nil,
@@ -432,13 +389,7 @@ public struct KeyboardUiState: Equatable, Sendable {
         self.allowChinese = allowChinese
         self.privateInput = privateInput
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
-        self.voiceStatus = voiceStatus
-        self.voiceSubtitle = voiceSubtitle
-        self.voiceEngineBadge = voiceEngineBadge
-        self.voiceLevel = voiceLevel
-        self.voiceRecording = voiceRecording
-        self.voiceError = voiceError
-        self.voiceNeedsBootstrap = voiceNeedsBootstrap
+        self.dictationPanel = dictationPanel
         self.schemeHints = schemeHints
         self.aiModelActive = aiModelActive
         self.aiPromotedText = aiPromotedText
@@ -451,7 +402,6 @@ public enum KeyboardAction: Equatable, Sendable {
     case togglePinyin
     case setMode(MigalaInputMode)
     case setOneHanded(OneHandedMode)
-    case openSettings
     case nextInputMode
     case dismissKeyboard
     case digit(Int)
@@ -471,12 +421,11 @@ public enum KeyboardAction: Equatable, Sendable {
     case backspace
     case clear
     case enter
-    case voice
-    case voiceDown
-    case voiceHold
-    case voiceRelease
-    case voiceCancel
-    case voiceBootstrap
+    case showDictation
+    case holdDictation
+    case finishDictation
+    case cancelDictation
+    case stopDictationWindow
 }
 
 public struct EditorRoute: Equatable, Sendable {

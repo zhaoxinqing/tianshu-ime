@@ -60,9 +60,10 @@ FORBIDDEN_MACHO_SYMBOLS = (
     "nw_connection_",
     "CFSocketCreate",
     "CFHTTPMessage",
+    "WKWebView",
 )
 
-SCOPED_AUDIO_WEBVIEW_REL = Path("Sources/MigalaUI/KeyboardWebAudioCapture.swift")
+RECORDING_PLIST_KEYS = {"NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"}
 
 
 def strip_comments(source: str) -> str:
@@ -75,23 +76,13 @@ def strip_comments(source: str) -> str:
     return "\n".join(lines)
 
 
-def audit_source_file(path: Path, is_scoped_audio_webview: bool = False) -> list[str]:
+def audit_source_file(path: Path) -> list[str]:
     errors: list[str] = []
     raw = path.read_text(encoding="utf-8")
     code = strip_comments(raw)
     for pattern, description in FORBIDDEN_SOURCE_PATTERNS:
-        if is_scoped_audio_webview and description in {"import WebKit", "WKWebView"}:
-            continue
         if pattern.search(code):
             errors.append(f"{path}: forbidden network/web API `{description}`")
-
-    if is_scoped_audio_webview:
-        if ".nonPersistent()" not in code:
-            errors.append(f"{path}: KeyboardWebAudioCapture must enforce `.nonPersistent()` data store")
-        if '"url-filter":".*"' not in code.replace(" ", "") or '"type":"block"' not in code.replace(" ", ""):
-            errors.append(f"{path}: KeyboardWebAudioCapture must enforce WKContentRuleList block-all rule")
-        if "decisionHandler(.cancel)" not in code:
-            errors.append(f"{path}: KeyboardWebAudioCapture must enforce `decisionHandler(.cancel)` navigation guard")
 
     if "SFSpeechAudioBufferRecognitionRequest" in code:
         if not re.search(r"\.requiresOnDeviceRecognition\s*=\s*true\b", code):
@@ -109,17 +100,22 @@ def audit_plist_file(path: Path) -> list[str]:
         return errors
 
     is_entitlements = path.suffix == ".entitlements"
+    is_extension = "NSExtension" in data
     for key in data.keys():
         if key in FORBIDDEN_PLIST_KEYS:
             errors.append(f"{path}: forbidden plist network key `{key}`")
         if is_entitlements and key in FORBIDDEN_ENTITLEMENT_KEYS and data[key]:
             errors.append(f"{path}: forbidden network/push entitlement `{key}`")
+        if is_extension and key in RECORDING_PLIST_KEYS:
+            errors.append(f"{path}: extension must not declare recording permission `{key}`")
 
     if key_bg := data.get("UIBackgroundModes"):
         if isinstance(key_bg, list):
             for mode in key_bg:
                 if mode in {"fetch", "remote-notification", "voip"}:
                     errors.append(f"{path}: forbidden network background mode `{mode}`")
+                if mode == "audio" and (is_extension or not RECORDING_PLIST_KEYS.issubset(data)):
+                    errors.append(f"{path}: background audio is only allowed in the host app with both recording usage descriptions")
     return errors
 
 
@@ -133,13 +129,13 @@ def audit_macho_binary(path: Path) -> list[str]:
     if proc.returncode != 0:
         return [f"{path}: nm failed: {proc.stderr.strip()}"]
     errors: list[str] = []
-    is_widget = "VoiceWidgetExtension" in path.name
+    is_extension = path.name in {"MigalaKeyboardExtension", "MigalaVoiceWidgetExtension"}
     for line in proc.stdout.splitlines():
         for token in FORBIDDEN_MACHO_SYMBOLS:
             if token in line:
                 errors.append(f"{path}: binary imports forbidden symbol `{line.strip()}`")
-        if is_widget and "WKWebView" in line:
-            errors.append(f"{path}: widget binary must not import WKWebView (`{line.strip()}`)")
+        if is_extension and any(token in line for token in ("SFSpeech", "AVAudio", "AVCapture")):
+            errors.append(f"{path}: extension binary must not import recording or recognition APIs (`{line.strip()}`)")
     return errors
 
 
@@ -158,7 +154,7 @@ def verify_tree(root: Path, binaries: list[Path] | None = None) -> tuple[int, in
             if not p.is_file():
                 continue
             rel_parts = p.relative_to(root).parts
-            if any(part.startswith(".") or part in {"third-party", "Tests", "CSherpaOnnx"} for part in rel_parts):
+            if any(part.startswith(".") or part in {"build", "third-party", "Tests"} for part in rel_parts):
                 continue
             if p.suffix in {".swift", ".m", ".mm", ".c", ".cpp"}:
                 source_files.append(p)
@@ -166,8 +162,7 @@ def verify_tree(root: Path, binaries: list[Path] | None = None) -> tuple[int, in
                 plist_files.append(p)
 
     for src in source_files:
-        is_scoped = src.as_posix().endswith(SCOPED_AUDIO_WEBVIEW_REL.as_posix())
-        errors.extend(audit_source_file(src, is_scoped_audio_webview=is_scoped))
+        errors.extend(audit_source_file(src))
     for pl in plist_files:
         errors.extend(audit_plist_file(pl))
     for binary in binaries or []:

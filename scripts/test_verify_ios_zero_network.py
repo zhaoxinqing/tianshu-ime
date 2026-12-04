@@ -2,6 +2,7 @@
 """Unit tests for `scripts/verify_ios_zero_network.py`."""
 
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 
@@ -77,6 +78,25 @@ class VerifyIosZeroNetworkTest(unittest.TestCase):
             )
             _, _, errors = audit.verify_tree(root)
             self.assertEqual(len(errors), 3)
+
+    def test_recording_permission_belongs_to_host_app_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            info = Path(tmp) / "Info.plist"
+            app = {"NSMicrophoneUsageDescription": "Record when requested"}
+            info.write_bytes(plistlib.dumps(app))
+            self.assertEqual(audit.audit_plist_file(info), [])
+            app["UIBackgroundModes"] = ["audio"]
+            info.write_bytes(plistlib.dumps(app))
+            self.assertEqual(len(audit.audit_plist_file(info)), 1)
+            app["NSSpeechRecognitionUsageDescription"] = "Recognize on device"
+            info.write_bytes(plistlib.dumps(app))
+            self.assertEqual(audit.audit_plist_file(info), [])
+            app["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.keyboard-service"}
+            info.write_bytes(plistlib.dumps(app))
+            errors = audit.audit_plist_file(info)
+            self.assertEqual(len(errors), 3)
+            self.assertTrue(any("recording permission" in error for error in errors))
+            self.assertTrue(any("background audio" in error for error in errors))
 
 
 if __name__ == "__main__":

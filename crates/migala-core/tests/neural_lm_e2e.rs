@@ -105,6 +105,70 @@ fn write_synthetic_mglm(dir: &Path, corrupt_crc: bool) {
     std::fs::write(dir.join("model.int8.mglm"), file_bytes).unwrap();
 }
 
+fn check_context_reuse(dir: &Path) {
+    let open = || unsafe { NeuralLm::open(dir) }.expect("valid model");
+    let warm = open();
+    let candidates = ["挂", "挂号", "挂豪", "刮豪", "🧪", ""];
+    let seeds = ["的", "挂号", "刮豪"];
+    let rolling = "今天去医院报告正在整理请确认是否到了预约时间再通知其他同事";
+    let rolled = format!("{rolling}号");
+    let scenarios = [
+        ("报告正在整理", "报告"),
+        ("报告正在整理", ""),
+        ("今天挂号", "今"),
+        ("今天挂号", "今天刮豪"),
+        ("今天🧪挂号", "今天🧪"),
+        (rolling, rolled.as_str()),
+        (&rolled, rolling),
+        ("今天挂号", "今天挂号"),
+    ];
+    let assert_scores = |actual: Vec<f32>, expected: &[f32]| {
+        assert_eq!(actual.len(), expected.len());
+        for (a, b) in actual.iter().zip(expected) {
+            assert!((a - b).abs() <= 1e-5, "warm {a}, fresh {b}");
+        }
+        let ranking = |scores: &[f32]| {
+            let mut order: Vec<_> = (0..scores.len()).collect();
+            order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+            order
+        };
+        assert_eq!(ranking(&actual), ranking(expected));
+    };
+    for (previous, target) in scenarios {
+        let expected = open().score_candidates(target, &candidates);
+        warm.score_candidates(previous, &candidates);
+        assert_scores(warm.score_candidates(target, &candidates), &expected);
+
+        let expected = open().predict_next(target, &seeds, 6);
+        warm.predict_next(previous, &seeds, 6);
+        assert_eq!(warm.predict_next(target, &seeds, 6), expected, "{target:?}");
+    }
+
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let warm = &warm;
+        let barrier = &barrier;
+        for target in ["今天挂号", "今天", "报告", "这碗牛肉"] {
+            let expected_scores = open().score_candidates(target, &candidates);
+            let expected_predictions = open().predict_next(target, &seeds, 6);
+            scope.spawn(move || {
+                barrier.wait();
+                for _ in 0..8 {
+                    assert_scores(warm.score_candidates(target, &candidates), &expected_scores);
+                    assert_eq!(warm.predict_next(target, &seeds, 6), expected_predictions);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn synthetic_context_reuse_matches_fresh_model() {
+    let dir = tempfile::tempdir().unwrap();
+    write_synthetic_mglm(dir.path(), false);
+    check_context_reuse(dir.path());
+}
+
 #[test]
 fn synthetic_mglm_loads_scores_and_rejects_corrupt_crc() {
     let dir = std::env::temp_dir().join(format!("migala-mglm-synth-{}", std::process::id()));
@@ -252,5 +316,6 @@ fn real_chinese_int8_reranker_semantic_disambiguation_and_latency() {
         "cached-context 6-candidate rerank took {cached_ms:.2} ms (target < 25 ms)"
     );
 
+    check_context_reuse(&extract_dir);
     let _ = std::fs::remove_dir_all(&extract_dir);
 }
