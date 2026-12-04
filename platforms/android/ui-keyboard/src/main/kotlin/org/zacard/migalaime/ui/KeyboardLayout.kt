@@ -34,6 +34,7 @@ private const val PREEDIT_DP = 14
 
 internal class KeyboardLayout(
     private val dp: Float,
+    private val expandedCandidateWidth: (String, Boolean) -> Float,
     private val expandedCandidateHeight: (String, Boolean, Float) -> Float,
 ) {
     private val keys = mutableListOf<Key>()
@@ -428,13 +429,13 @@ internal class KeyboardLayout(
             candidates.forEachIndexed { index, candidate ->
                 val promoted = index == 0 && state.aiPromotedText == candidate.text
                 val label = if (promoted) "✦ ${candidate.text}" else candidate.text
-                val desiredWidth = candidateWidth(label)
+                val bold = index == 0 || candidate.pinned || promoted
+                val desiredWidth = expandedCandidateWidth(label, bold)
                 val span = if ('\n' in label) columns else
                     kotlin.math.ceil(desiredWidth / cellWidth).toInt().coerceIn(1, columns)
                 if (occupiedColumns + span > columns) finishRow()
                 val left = gridLeft + occupiedColumns * cellWidth
                 val right = (left + span * cellWidth).coerceAtMost(width)
-                val bold = index == 0 || candidate.pinned || promoted
                 if (span == columns) {
                     rowHeight = maxOf(rowHeight, expandedCandidateHeight(label, bold, right - left))
                 }

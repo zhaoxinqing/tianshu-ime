@@ -93,9 +93,18 @@ internal class KeyboardView(
     private val dp = resources.displayMetrics.density
     private data class CandidateLayoutKey(val label: String, val width: Int, val bold: Boolean)
     private val candidateLayouts = LruCache<CandidateLayoutKey, StaticLayout>(128)
-    private val layout = KeyboardLayout(dp) { label, bold, width ->
-        expandedCandidateLayout(label, bold, width).height + 12 * dp
-    }
+    private val candidateRegular = expandedCandidatePaint(false)
+    private val candidateBold = expandedCandidatePaint(true)
+    private val layout = KeyboardLayout(
+        dp,
+        expandedCandidateWidth = { label, bold ->
+            val paint = if (bold) candidateBold else candidateRegular
+            kotlin.math.ceil(Layout.getDesiredWidth(label, paint)) + 12 * dp + 1
+        },
+        expandedCandidateHeight = { label, bold, width ->
+            expandedCandidateLayout(label, bold, width).height + 12 * dp
+        },
+    )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1007,14 +1016,16 @@ internal class KeyboardView(
         canvas.drawLine(xCenter + xHalf, cy - xHalf, xCenter - xHalf, cy + xHalf, iconPaint)
     }
 
+    private fun expandedCandidatePaint(bold: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 18 * dp * theme.fontScale
+        typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
     private fun expandedCandidateLayout(label: String, bold: Boolean, width: Float): StaticLayout {
         val key = CandidateLayoutKey(label, (width - 12 * dp).toInt().coerceAtLeast(1), bold)
         return candidateLayouts.get(key) ?: StaticLayout.Builder.obtain(
             label, 0, label.length,
-            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 18 * dp * theme.fontScale
-                typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            },
+            expandedCandidatePaint(bold),
             key.width,
         ).setAlignment(Layout.Alignment.ALIGN_CENTER).apply {
             if (Build.VERSION.SDK_INT >= 28) setUseLineSpacingFromFallbacks(true)
