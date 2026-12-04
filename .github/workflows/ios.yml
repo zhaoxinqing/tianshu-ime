@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.6-build130-onnx-sidestore
+  IPA_BASENAME: TianshuIME-iOS-v1.2.6-build131
 
 jobs:
   build-ios:
@@ -161,7 +161,7 @@ jobs:
             test "$COUNT" -ge 18
           fi
 
-      - name: Ad-hoc sign and package iOS IPA for sideloading
+      - name: Ad-hoc sign and package iOS IPA
         run: |
           APP_DIR="platforms/ios/build/DerivedData/Build/Products/Release-iphoneos/MigalaHostApp.app"
           OUT_DIR="platforms/ios/build/ipa-out"
@@ -170,7 +170,7 @@ jobs:
           cp -R "$APP_DIR" "$OUT_DIR/Payload/"
           STAGED_APP="$OUT_DIR/Payload/MigalaHostApp.app"
           ENTITLEMENTS_DIR="platforms/ios/Apps"
-          # SideStore reads App Groups from each Mach-O before re-signing with the user's team.
+          # Keep the App Group entitlement in all three targets.
           for target in MigalaKeyboardExtension MigalaVoiceWidgetExtension; do
             codesign --force --sign - --timestamp=none \
               --entitlements "$ENTITLEMENTS_DIR/$target/$target.entitlements" \
@@ -206,8 +206,8 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleVersion") != "130":
-                  sys.exit(f"{bundle.name}: expected build 130, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "131":
+                  sys.exit(f"{bundle.name}: expected build 131, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")
@@ -217,7 +217,7 @@ jobs:
           PY
           shasum -a 256 "platforms/ios/build/ipa-out/$IPA_BASENAME.ipa"
 
-      - name: Upload SideStore test IPA
+      - name: Upload iOS IPA
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.IPA_BASENAME }}-ipa

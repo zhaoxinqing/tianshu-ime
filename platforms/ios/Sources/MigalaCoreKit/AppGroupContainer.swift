@@ -83,7 +83,7 @@ public final class DarwinNotifier {
 }
 
 /// Manages local-only storage inside the shared App Group container.
-/// Automatically adapts to Sideloadly / AltStore / SideStore / Xcode resigned App Group IDs
+/// Adapts to team-prefixed and team-suffixed App Group identifiers after re-signing.
 /// (e.g. `group.org.zacard.migalaime.<TEAM_HASH>`).
 public final class AppGroupContainer: @unchecked Sendable {
     public static var appGroupId: String {
@@ -117,12 +117,12 @@ public final class AppGroupContainer: @unchecked Sendable {
             guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, !list.contains(s) else { return }
             list.append(s)
         }
-        // 1. Exact App Group IDs extracted directly from Sideloadly / AltStore / SideStore / Xcode `embedded.mobileprovision`!
+        // 1. Exact App Group identifiers from the embedded provisioning profile.
         let provisioned = extractProvisionedGroupInfo()
         for gid in provisioned.groups {
             add(gid)
         }
-        // 2. Synthesize team-prefixed & team-suffixed variants if Sideloadly rewrote the group identifier
+        // 2. Synthesize team-prefixed and team-suffixed variants after the identifier is rewritten.
         if let team = provisioned.teamId, !team.isEmpty {
             add("group.\(team).org.zacard.migalaime")
             add("group.org.zacard.migalaime.\(team)")
