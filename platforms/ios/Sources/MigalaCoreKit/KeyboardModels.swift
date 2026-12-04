@@ -155,10 +155,10 @@ public enum VoiceStandbyPolicy: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .onDemandOnly: return "键盘内按需直录（推荐 · 平时零占用不亮小黄点）"
-        case .smart3Min: return "后台待命 3 分钟（仅外部 SenseVoice 模型使用）"
-        case .chat15Min: return "后台待命 15 分钟（仅外部 SenseVoice 模型使用）"
-        case .persistent: return "后台常驻待命（会持续显示系统麦克风黄点）"
+        case .onDemandOnly: return "键盘内按需直录（推荐）"
+        case .smart3Min: return "后台待命 3 分钟"
+        case .chat15Min: return "后台待命 15 分钟"
+        case .persistent: return "后台常驻待命（会持续显示系统麦克风指示）"
         }
     }
 
@@ -179,9 +179,9 @@ public enum VoiceEnginePreference: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .autoPreferSenseVoice: return "自动（默认系统内置离线语音 / 后台待命时优先 SenseVoice）"
+        case .autoPreferSenseVoice: return "自动（默认使用系统离线语音，后台待命时优先使用已导入模型）"
         case .appleOnDeviceOnly: return "iOS 系统内置离线语音（推荐 · 键盘内按需直录）"
-        case .sherpaOnly: return "仅本地导入模型（SenseVoice / Whisper · 需开启后台待命）"
+        case .sherpaOnly: return "仅使用已导入模型（需开启后台待命）"
         }
     }
 }
