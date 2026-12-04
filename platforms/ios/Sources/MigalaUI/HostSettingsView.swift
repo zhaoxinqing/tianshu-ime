@@ -750,6 +750,9 @@ public struct MigalaHostRootView: View {
             }
             .onChange(of: vm.settings.oneHanded) { _ in vm.saveSettings() }
 
+            Toggle("自动联想词", isOn: $vm.settings.nextWordPredictionEnabled)
+                .onChange(of: vm.settings.nextWordPredictionEnabled) { _ in vm.saveSettings() }
+
             Toggle("显示按键双拼声韵母与符号助记", isOn: $vm.settings.showKeyHints)
                 .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }
 

@@ -285,6 +285,26 @@ func runAllChecks() throws {
     let topQwertyCand = fullPinyinKeys.first(where: { if case .select = $0.action { return true }; return false })
     verify(topQwertyCand?.bounds.minY == 0 && topQwertyCand?.bounds.height == 50, "26-key FullPinyin candidate exposes full 0..50pt vertical touch hit-box")
 
+    let longCandidate = Candidate(text: String(repeating: "完整候选文字", count: 12), pinyin: "shi", kind: .word, consumedSyllables: 1)
+    let denseCandidates = [longCandidate] + (1...319).map {
+        Candidate(text: "字\($0)", pinyin: "shi", kind: .character, consumedSyllables: 1)
+    }
+    let denseState = KeyboardUiState(composition: Composition(preedit: "shi", candidates: denseCandidates))
+    let denseLayout = KeyboardLayoutEngine(expandedCandidateHeight: { label, _, width in
+        ceil(CGFloat(label.count * 18) / max(1, width - 12)) * 22 + 12
+    })
+    let measure: (String) -> CGFloat = { CGFloat($0.count * 18 + 24) }
+    let compactKeys = denseLayout.build(panel: MigalaPanels.fullPinyin, width: 280, height: 240,
+        state: denseState, candidateWidth: measure)
+    let expandedKeys = denseLayout.build(panel: MigalaPanels.fullPinyin, width: 280, height: 240,
+        state: denseState, expanded: true, candidateWidth: measure)
+    let longKey = expandedKeys.first { $0.gesture == .gridScroll && $0.action == .select(index: 0, candidate: longCandidate) }
+    verify(longKey?.bounds.width == 280 && (longKey?.bounds.height ?? 0) > 42, "Long candidate gets full width and a taller row on a small keyboard")
+    verify(compactKeys.filter { $0.gesture == .stripScroll } == expandedKeys.filter { $0.gesture == .stripScroll }, "Expansion preserves the compact candidate strip")
+    let endKeys = denseLayout.build(panel: MigalaPanels.fullPinyin, width: 280, height: 240,
+        state: denseState, expanded: true, gridOffset: denseLayout.gridLimit, candidateWidth: measure)
+    verify(endKeys.contains { $0.action == .select(index: 319, candidate: denseCandidates[319]) }, "Scrolling reaches the last untruncated candidate at its original index")
+
     // Verify strict bottom-row horizontal alignment across T9 Chinese, 26-key Chinese, English, Number & Symbols
     let idleUi = KeyboardUiState()
     let bT9 = layout.build(panel: MigalaPanels.chinese, width: 390, height: 266, state: idleUi, candidateWidth: { _ in 60 })
@@ -328,6 +348,37 @@ func runAllChecks() throws {
     let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
     verify(firstPred?.bounds.minX == 4 && firstPred?.bounds.height == 50, "Predictions start cleanly at left edge (4pt) with full 50pt height")
 
+    let prefsDomain = "org.zacard.migalaime.verify.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: prefsDomain)!
+    defer { defaults.removePersistentDomain(forName: prefsDomain) }
+    let prefs = ImePreferences(defaults: defaults, notifyDarwin: false)
+    defaults.set(false, forKey: "neuralRerankEnabled")
+    verify(prefs.settings().nextWordPredictionEnabled, "Old preferences default next-word prediction on")
+    prefs.update { $0.nextWordPredictionEnabled = false }
+    verify(!prefs.settings().nextWordPredictionEnabled && !prefs.settings().neuralRerankEnabled, "Switches persist independently")
+    let stalePrediction = latestState.predictions[0]
+    coord.applySettings(prefs.settings())
+    verify(latestState.predictions.isEmpty, "Turning off next-word prediction immediately clears the strip")
+    coord.accept(.selectPrediction(stalePrediction))
+    verify(editor.before == "中国", "Cleared prediction cannot commit through a stale tap")
+    coord.commitDictation("今天去医院")
+    verify(editor.before == "中国今天去医院" && latestState.predictions.isEmpty, "Direct commits still work while next-word prediction is disabled")
+    coord.applySettings(KeyboardSettings(chineseMode: .qwertyQuanpin, neuralRerankEnabled: false, nextWordPredictionEnabled: false))
+    for letter in "shi" { coord.accept(.pinyin(letter)) }
+    waitUntil { latestState.composition.preedit == "shi" && latestState.composition.candidates.count > 100 }
+    let realCandidates = latestState.composition.candidates
+    verify(realCandidates.count > 100, "Full pinyin still returns deep candidates with next-word prediction disabled")
+    let endOfRealGrid = denseLayout.build(panel: latestPanel, width: 280, height: 240,
+        state: latestState, expanded: true, gridOffset: .greatestFiniteMagnitude, candidateWidth: measure)
+    let lastIndex = realCandidates.count - 1
+    let lastSelection = KeyboardAction.select(index: lastIndex, candidate: realCandidates[lastIndex])
+    verify(endOfRealGrid.contains { $0.action == lastSelection }, "Full pinyin grid exposes the actual decoder tail")
+    let beforeLastSelection = editor.before
+    coord.accept(lastSelection)
+    waitUntil { !latestState.composition.active }
+    verify(editor.before == beforeLastSelection + realCandidates[lastIndex].text, "Selecting the last candidate commits the exact original text")
+    verify(latestState.predictions.isEmpty, "Chinese selection keeps predictions cleared while disabled")
+
     // Verify offline English word prediction, contractions (`dont -> don't`), typo rescue (`Teh -> The`), Space non-corruption & learning
     editor.before = ""
     coord.accept(.switchPanel(MigalaPanels.english))
@@ -370,6 +421,11 @@ func runAllChecks() throws {
     var voiceState = latestState
     voiceState.voiceStatus = "正在录音…"
     voiceState.voiceRecording = true
+    coord.applySettings(KeyboardSettings(neuralRerankEnabled: false))
+    coord.accept(.switchPanel(MigalaPanels.chinese))
+    coord.commitDictation("今天去医院")
+    waitUntil { !latestState.predictions.isEmpty }
+    verify(!latestState.predictions.isEmpty, "Re-enabling restores predictions on a subsequent commit")
     let voiceKeys = layout.build(panel: latestPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
     verify(!voiceKeys.contains(where: { $0.control == "tool_settings" || $0.control == "mode_icon" }), "v1.2.2 voice mode hides top toolbar")
     verify(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height == 66, "v1.2.2 voice primary button enlarged to 66pt")

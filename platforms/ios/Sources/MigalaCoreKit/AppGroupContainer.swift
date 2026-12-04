@@ -344,7 +344,8 @@ public final class ImePreferences: @unchecked Sendable {
             fuzzyFlags: fuzzy,
             quickPhrases: phrases,
             voiceStandbyPolicy: standby,
-            voiceEnginePreference: voicePref
+            voiceEnginePreference: voicePref,
+            nextWordPredictionEnabled: defaults.object(forKey: Keys.nextWordPrediction) as? Bool ?? true
         )
     }
 
@@ -362,6 +363,7 @@ public final class ImePreferences: @unchecked Sendable {
         defaults.set(min(max(s.hapticStrength, 1), 3), forKey: Keys.hapticStrength)
         defaults.set(min(max(s.heightPercent, 75), 130), forKey: Keys.heightPercent)
         defaults.set(s.neuralRerankEnabled, forKey: Keys.neuralRerank)
+        defaults.set(s.nextWordPredictionEnabled, forKey: Keys.nextWordPrediction)
         defaults.set(s.themePreset.rawValue, forKey: Keys.themePreset)
         defaults.set(s.oneHanded.rawValue, forKey: Keys.oneHanded)
         defaults.set(Int(Int32(bitPattern: s.fuzzyFlags)), forKey: Keys.fuzzyFlags)
@@ -397,6 +399,7 @@ public final class ImePreferences: @unchecked Sendable {
         static let chineseMode = "chineseMode"
         static let fullPinyin = "fullPinyin"
         static let neuralRerank = "neuralRerankEnabled"
+        static let nextWordPrediction = "nextWordPredictionEnabled"
         static let themePreset = "themePreset"
         static let oneHanded = "oneHandedMode"
         static let fuzzyFlags = "fuzzyFlags"

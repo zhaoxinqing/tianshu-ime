@@ -347,6 +347,12 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
     public var heightPercent: Int
     public var chineseMode: MigalaInputMode
     public var neuralRerankEnabled: Bool
+    // Missing from older encoded settings, so store only the explicit opt-out.
+    private var nextWordPredictionOptOut: Bool?
+    public var nextWordPredictionEnabled: Bool {
+        get { nextWordPredictionOptOut != true }
+        set { nextWordPredictionOptOut = newValue ? nil : true }
+    }
     public var themePreset: ImeThemePreset
     public var oneHanded: OneHandedMode
     public var fuzzyFlags: UInt32
@@ -368,7 +374,8 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         fuzzyFlags: UInt32 = 0,
         quickPhrases: [String] = DefaultQuickPhrases,
         voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
-        voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice
+        voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice,
+        nextWordPredictionEnabled: Bool = true
     ) {
         self.showKeyHints = showKeyHints
         self.haptics = haptics
@@ -376,6 +383,7 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         self.heightPercent = min(max(heightPercent, 75), 130)
         self.chineseMode = chineseMode
         self.neuralRerankEnabled = neuralRerankEnabled
+        self.nextWordPredictionOptOut = nextWordPredictionEnabled ? nil : true
         self.themePreset = themePreset
         self.oneHanded = oneHanded
         self.fuzzyFlags = fuzzyFlags
