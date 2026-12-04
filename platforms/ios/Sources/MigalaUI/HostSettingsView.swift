@@ -475,26 +475,46 @@ public struct MigalaHostRootView: View {
 
     private var headerSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("v1.2.6 · 零联网")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.blue.opacity(0.14))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 14) {
+                    Image(systemName: "keyboard.fill")
+                        .font(.system(size: 29, weight: .semibold))
                         .foregroundStyle(.blue)
-                        .clipShape(Capsule())
-                    Text(vm.container.isSharedContainer ? "App Group 已连通" : "签名缺 App Group")
+                        .frame(width: 56, height: 56)
+                        .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("天枢输入法")
+                            .font(.title2.bold())
+                        Text("离线输入，专注表达")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Text("v1.2.6")
                         .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background((vm.container.isSharedContainer ? Color.teal : Color.orange).opacity(0.16))
-                        .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
-                        .clipShape(Capsule())
+                        .foregroundStyle(.secondary)
                 }
-                Text("纯本地九宫格天枢双拼 / 26键全拼 / 离线英文词联想 / 本地文字重排 / 键盘内离线语音。开启「允许完全访问」后，键盘可使用 App Group 中的本机词库、模型和语音设置。")
-                    .font(.footnote)
+
+                Text("九宫格双拼、26 键全拼、中英混输、端侧文字重排和语音输入。输入内容只保存在本机。")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
+
+                HStack(spacing: 14) {
+                    Label("离线运行", systemImage: "lock.shield.fill")
+                    Label("按需麦克风", systemImage: "waveform")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.teal)
+
+                if !vm.container.isSharedContainer {
+                    Label("键盘服务未就绪，请重新安装后再试。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
+
                 if let banner = vm.bannerMessage, !banner.isEmpty {
                     Text(banner)
                         .font(.caption.weight(.semibold))
@@ -510,32 +530,62 @@ public struct MigalaHostRootView: View {
     }
 
     private var setupWizardSection: some View {
-        Section("1. 快速启用向导") {
-            HStack {
-                Image(systemName: vm.isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(vm.isKeyboardEnabled ? .green : .orange)
-                Text(vm.isKeyboardEnabled ? "已在系统键盘列表中启用天枢输入法" : "请前往「系统设置 → 通用 → 键盘 → 键盘」添加 Tianshu Keyboard 并开启「允许完全访问」")
-                    .font(.subheadline)
+        Section("开始使用") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text("1")
+                        .font(.caption.bold())
+                        .foregroundStyle(.blue)
+                        .frame(width: 22, height: 22)
+                        .background(Color.blue.opacity(0.12), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("添加键盘")
+                            .font(.subheadline.weight(.semibold))
+                        Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    Text("2")
+                        .font(.caption.bold())
+                        .foregroundStyle(.blue)
+                        .frame(width: 22, height: 22)
+                        .background(Color.blue.opacity(0.12), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("允许完全访问")
+                            .font(.subheadline.weight(.semibold))
+                        Text("选择天枢输入法并开启“允许完全访问”，以共享词库、模型和设置。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: vm.isKeyboardEnabled ? "checkmark.circle.fill" : "circle.dashed")
+                        .foregroundStyle(vm.isKeyboardEnabled ? .green : .secondary)
+                    Text(vm.isKeyboardEnabled ? "键盘已经添加" : "完成系统设置后返回此页检查")
+                        .font(.caption.weight(.semibold))
+                }
             }
+
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
                 }
             } label: {
-                Label("打开天枢的系统设置", systemImage: "gearshape.fill")
+                Label("打开键盘设置", systemImage: "gearshape.fill")
             }
         }
     }
 
     private var jumpFreeVoiceSection: some View {
-        Section("2. 键盘内离线语音") {
+        Section("语音输入") {
             let allReady = vm.isMicAuthorized && vm.isSpeechAuthorized && vm.isOnDevicePackReady
 
-            Text("首次使用请开启键盘「允许完全访问」，再授权麦克风与本地语音识别。如果系统中文离线包未就绪，请切换到系统键盘使用一次听写，再返回检查。")
-                .font(.caption)
+            Text("在输入框里长按空格开始说话，松手后文字直接上屏。普通打字和两次听写之间不会占用麦克风。")
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 4)
 
             VStack(alignment: .leading, spacing: 6) {
                 voiceCheckRow(
@@ -545,13 +595,13 @@ public struct MigalaHostRootView: View {
                 )
                 voiceCheckRow(
                     ok: vm.isSpeechAuthorized,
-                    title: "本地语音识别权限",
-                    detail: vm.isSpeechAuthorized ? "已授权（强制端侧离线）" : "待授权"
+                    title: "语音识别权限",
+                    detail: vm.isSpeechAuthorized ? "已授权" : "待授权"
                 )
                 voiceCheckRow(
                     ok: vm.isOnDevicePackReady,
-                    title: "iOS 系统内置离线中文包",
-                    detail: vm.isOnDevicePackReady ? "已就绪（支持飞行模式离线转写）" : "需在系统自带键盘听写一次触发苹果下载"
+                    title: "系统离线语音包",
+                    detail: vm.isOnDevicePackReady ? "已就绪" : "需在系统键盘听写一次完成下载"
                 )
             }
             .padding(.vertical, 2)
@@ -560,7 +610,7 @@ public struct MigalaHostRootView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
-                    Text("离线语音已就绪。可在普通输入框点击麦克风或长按空格听写。")
+                    Text("语音输入已就绪")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.green)
                 }
@@ -571,14 +621,14 @@ public struct MigalaHostRootView: View {
                         openURL(url)
                     }
                 } label: {
-                    Label("前往系统设置开启麦克风与语音识别权限", systemImage: "gear.badge.checkmark")
+                    Label("去系统设置开启权限", systemImage: "gear.badge.checkmark")
                         .font(.subheadline.weight(.semibold))
                 }
             } else {
                 Button {
                     vm.authorizeInKeyboardOfflineVoice()
                 } label: {
-                    Label("授权麦克风与本地语音识别", systemImage: "mic.badge.plus")
+                    Label("授权语音输入", systemImage: "mic.badge.plus")
                         .font(.subheadline.weight(.semibold))
                 }
             }
@@ -601,19 +651,22 @@ public struct MigalaHostRootView: View {
     }
 
     private var sandboxSection: some View {
-        Section("3. 输入测试沙盒") {
-            TextField("普通文本（实测九宫格天枢双拼、AI 重排与免跳转语音）", text: $sandboxNormal)
+        Section("试一试") {
+            TextField("在这里输入文字", text: $sandboxNormal)
                 .submitLabel(.search)
-            TextField("纯数字输入测试", text: $sandboxNumber)
+            TextField("数字输入", text: $sandboxNumber)
                 .keyboardType(.decimalPad)
-            SecureField("密码安全框（自动禁用中文、AI、语音与词库学习）", text: $sandboxPassword)
+            SecureField("密码输入（自动关闭学习与语音）", text: $sandboxPassword)
         }
     }
 
     private var neuralRerankerSection: some View {
-        Section("本地文字重排模型") {
-            Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
+        Section("文字智能") {
+            Toggle("启用端侧文字重排", isOn: $vm.settings.neuralRerankEnabled)
                 .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
+            Text("根据上下文调整候选顺序，全部在本机完成。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             if let model = vm.activeReranker {
                 VStack(alignment: .leading, spacing: 4) {
@@ -626,11 +679,11 @@ public struct MigalaHostRootView: View {
                             .font(.caption.bold())
                             .foregroundStyle(.secondary)
                     }
-                    Text("架构：\(model.architecture) · 10ms 防闪烁同步窗口")
+                    Text("模型：\(model.architecture)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("运行语义消歧诊断自检（医院挂号 / 下午会议）") {
+                Button("运行模型自检") {
                     vm.runRerankerDiagnostic()
                 }
                 .disabled(vm.isBusy)
@@ -640,7 +693,7 @@ public struct MigalaHostRootView: View {
                         .font(.caption)
                         .foregroundStyle(.purple)
                 }
-                Button("移除文字重排模型释放空间", role: .destructive) {
+                Button("移除文字重排模型", role: .destructive) {
                     vm.rerankerStore.removeActive()
                     vm.rerankerDiagnosticText = nil
                     vm.rerankerImportStatus = nil
@@ -650,7 +703,7 @@ public struct MigalaHostRootView: View {
                 HStack {
                     Image(systemName: "info.circle")
                         .foregroundStyle(.secondary)
-                    Text("尚未导入文字重排模型（当前使用内置二元语法与词频引擎）")
+                    Text("尚未导入模型，当前使用内置词频与上下文排序。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -665,17 +718,17 @@ public struct MigalaHostRootView: View {
             Button {
                 vm.beginImport(.rerankerModelZip)
             } label: {
-                Label("导入文字重排模型 ZIP", systemImage: "cpu")
+                Label("导入文字重排模型", systemImage: "cpu")
             }
             .disabled(vm.isBusy)
-            Text("请使用兼容的 Q4_0 或 INT8 文字重排模型 ZIP。导入时会校验模型格式并运行自检。")
+            Text("支持 Q4_0 或 INT8 格式的 ZIP。导入时会检查文件并运行模型自检。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
     private var keyboardPreferencesSection: some View {
-        Section("5. 输入模式、主题与手感微调") {
+        Section("输入与外观") {
             Picker("中文输入模式", selection: $vm.settings.chineseMode) {
                 ForEach(MigalaInputMode.allCases, id: \.self) { mode in
                     Text(mode.displayName).tag(mode)
@@ -739,9 +792,12 @@ public struct MigalaHostRootView: View {
     }
 
     private var crossPlatformAssetsSection: some View {
-        Section("6. 跨端词库备份与自定义键位（与 Android 100% 互通）") {
+        Section("词库与备份") {
             Text("当前键位方案：\(vm.currentSchemeName)")
                 .font(.subheadline)
+            Text("键位、常用短语和个人词库可与 Android 互通。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Button("导入自定义双拼键位 JSON") { vm.beginImport(.customSchemeJson) }
             Button("导出当前双拼键位 JSON") { vm.prepareSchemeExport() }
             Button("恢复内置默认米旮旯3键位") {

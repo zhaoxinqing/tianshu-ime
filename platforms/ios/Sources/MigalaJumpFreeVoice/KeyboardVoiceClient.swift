@@ -115,7 +115,7 @@ public final class KeyboardVoiceClient {
 
     /// Binds to an active session started via iOS 18 `StartVoiceDictationIntent` (`openAppWhenRun = false`)
     /// so `KeyboardExtension` immediately displays the minimal voice panel and receives segments,
-    /// with a 1.2s watchdog fallback to one-tap bootstrap if iOS/Sideloadly blocked background wakeup!
+    /// with a 1.2s watchdog fallback to one-tap bootstrap if background wakeup is unavailable.
     public func attachIntentSession(sessionId: String, mode: VoiceIpcMode = .dictation) {
         guard checkFullAccessOrWarn() else { return }
         cancelDismissTimer()
@@ -382,9 +382,9 @@ public final class KeyboardVoiceClient {
         }
         if !isSharedContainerAvailable() {
             onUiUpdate(UiSnapshot(
-                status: "签名缺少 App Group 共享容器",
-                subtitle: "请在 Sideloadly 中保持 App Groups 开启后重装",
-                engineBadge: "签名检测",
+                status: "键盘服务未就绪",
+                subtitle: "请保留键盘扩展后重新安装天枢输入法",
+                engineBadge: "服务状态",
                 level: 0,
                 recording: false,
                 isError: true,
