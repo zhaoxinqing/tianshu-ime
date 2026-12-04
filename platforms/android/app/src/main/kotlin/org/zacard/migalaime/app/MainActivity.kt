@@ -168,6 +168,18 @@ class MainActivity : Activity() {
                 }
             }
             card.addView(textRerankerToggle)
+            if (BuildConfig.DEBUG) {
+                card.addView(Switch(this).apply {
+                    text = "同跨度重排（A/B 测试）"
+                    textSize = 15f
+                    setTextColor(primaryText)
+                    minHeight = dp(46)
+                    isChecked = keyboardPreferences.preferences.getBoolean(ImePreferences.SameSpanRerankExperiment, false)
+                    setOnCheckedChangeListener { _, checked ->
+                        keyboardPreferences.preferences.edit().putBoolean(ImePreferences.SameSpanRerankExperiment, checked).apply()
+                    }
+                })
+            }
             textRerankerImportButton = styledButton("从本地导入文字模型 (.zip)", primary = true) {
                 if (textRerankerOps.busy) return@styledButton
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {

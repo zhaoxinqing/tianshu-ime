@@ -135,7 +135,7 @@ internal class NativeSessionEngine(
                             put(lock.getInt(0), lock.getString(1))
                         }
                     },
-                    candidates = parseCandidates(candidates),
+                    candidates = parseCandidates(candidates, indexForSelection = true),
                     pinyinChoices = List(pinyin.length()) {
                         val item = pinyin.getJSONObject(it)
                         PinyinChoice(item.getInt("slot"), item.getString("spelling"))
@@ -144,6 +144,7 @@ internal class NativeSessionEngine(
                     focusSlot = if (snapshot.has("focus_slot") && !snapshot.isNull("focus_slot")) {
                         snapshot.getInt("focus_slot")
                     } else null,
+                    hasExplicitSyllableEdit = snapshot.optBoolean("has_explicit_syllable_edit"),
                 ),
                 committed = if (snapshot.isNull("committed_text")) null else snapshot.getString("committed_text"),
                 action = snapshot.getString("action"),
@@ -152,7 +153,7 @@ internal class NativeSessionEngine(
             )
         }
 
-        internal fun parseCandidates(candidates: JSONArray): List<Candidate> = List(candidates.length()) {
+        internal fun parseCandidates(candidates: JSONArray, indexForSelection: Boolean = false): List<Candidate> = List(candidates.length()) {
             val item = candidates.getJSONObject(it)
             Candidate(
                 item.getString("text"),
@@ -163,6 +164,8 @@ internal class NativeSessionEngine(
                 item.optDouble("score", 0.0).toFloat(),
                 item.optBoolean("corrected", false),
                 item.optBoolean("user_boosted", false),
+                item.optInt("consumed_units", 0),
+                it.takeIf { indexForSelection },
             )
         }
     }

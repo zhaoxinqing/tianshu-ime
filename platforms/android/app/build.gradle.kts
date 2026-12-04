@@ -31,6 +31,7 @@ android {
     buildToolsVersion = "35.0.0"
     ndkVersion = "27.2.12479018"
     androidResources { noCompress += "bin" }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -156,6 +156,30 @@ class TextRerankerTest {
         assertEquals("挂", reranked[4].text)
     }
 
+    @Test fun sameSpanExperimentPreservesNativeIndicesAndInteractiveSlots() {
+        val first = Candidate("上限", "shang xian", CandidateKind.Word, 2, score = 12f, consumedUnits = 9, nativeIndex = 1)
+        val second = first.copy(text = "上线", score = 10f, nativeIndex = 4)
+        val pinned = first.copy(text = "置顶", pinned = true, nativeIndex = 0)
+        val shorter = first.copy(text = "上先", consumedUnits = 8, nativeIndex = 2)
+        val prefix = first.copy(text = "上", kind = CandidateKind.Prefix, nativeIndex = 3)
+        val composition = Composition(candidates = listOf(pinned, first, shorter, prefix, second))
+        val experiment = NeuralRerankerSession.Experiment()
+        val indices = NeuralRerankerSession.competingIndices(composition, experiment)
+        assertEquals(listOf(1, 4), indices)
+        val scores = floatArrayOf(-5f, -2f)
+        val ranked = NeuralRerankerSession.applyScores(composition.candidates, indices, scores, policy = experiment)
+        assertEquals(listOf(0, 4, 2, 3, 1), ranked.map { it.nativeIndex })
+        assertEquals(listOf(pinned, shorter, prefix), listOf(ranked[0], ranked[2], ranked[3]))
+        val guarded = NeuralRerankerSession.applyScores(
+            composition.candidates, indices, scores, policy = experiment.copy(protectedStatisticalLead = 2f),
+        )
+        assertEquals(first.nativeIndex, guarded[1].nativeIndex)
+        assertEquals(emptyList<Int>(), NeuralRerankerSession.competingIndices(composition.copy(locks = mapOf(0 to "shang")), experiment))
+        assertEquals(emptyList<Int>(), NeuralRerankerSession.competingIndices(composition.copy(hasExplicitSyllableEdit = true), experiment))
+        val single = first.copy(text = "上", kind = CandidateKind.Character)
+        assertEquals(emptyList<Int>(), NeuralRerankerSession.competingIndices(Composition(candidates = listOf(single, second)), experiment))
+    }
+
     @Test fun coordinatorReranksCandidateBarAndSpaceCommitsRerankedTop() {
         val modelDir = temporary.newFolder()
         val fakeModel = TextRerankerModels.Model("id-1", "fake", "Fake", "gpt2-causal-int8", 1024, modelDir)

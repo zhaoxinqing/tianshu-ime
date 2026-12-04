@@ -53,7 +53,14 @@ class MigalaInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         preferences = ImePreferences(this)
-        neuralReranker = NeuralRerankerSession(activeModel = { textRerankerOps.models.active() })
+        neuralReranker = NeuralRerankerSession(
+            activeModel = { textRerankerOps.models.active() },
+            experiment = {
+                if (BuildConfig.DEBUG && preferences.preferences.getBoolean(ImePreferences.SameSpanRerankExperiment, false)) {
+                    NeuralRerankerSession.Experiment()
+                } else null
+            },
+        )
         coordinator = InputSessionCoordinator(
             engineFactory = { NativeSessionEngine.open(applicationContext) },
             worker = Executors.newSingleThreadExecutor { Thread(it, "Migala decoder") },
