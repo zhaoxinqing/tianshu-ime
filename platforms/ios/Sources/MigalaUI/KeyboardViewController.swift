@@ -333,7 +333,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
         }
         do {
             let state = try voiceIpc.current()
-            guard let window = state.window, window.id == session.windowID, window.isAlive(at: now), !state.stopRequested else {
+            guard let window = state.window, window.id == session.windowID,
+                  window.isAlive(at: ProcessInfo.processInfo.systemUptime), !state.stopRequested else {
                 cancelDictation(message: state.error ?? "听写会话已关闭，请到天枢主 App 重新开启。")
                 return
             }

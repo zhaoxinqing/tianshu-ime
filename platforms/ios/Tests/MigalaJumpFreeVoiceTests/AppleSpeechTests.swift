@@ -134,7 +134,19 @@ final class AppleSpeechTests: XCTestCase {
         XCTAssertFalse(try host.heartbeat(window: window))
         try host.closeWindow(id: window)
         XCTAssertNil(try host.current().window)
-        try host.openWindow(id: UUID())
+        try host.openWindow(id: window)
+        let tooLong = UUID()
+        try keyboard.begin(window: window, request: tooLong)
+        for _ in 0..<59 {
+            now += 0.5
+            XCTAssertTrue(try host.heartbeat(window: window))
+            XCTAssertTrue(try keyboard.renew(request: tooLong))
+        }
+        now += 0.5
+        XCTAssertFalse(try keyboard.renew(request: tooLong))
+        XCTAssertFalse(try keyboard.release(request: tooLong))
+        try host.publish(window: window, request: tooLong, text: nil, error: "已超时")
+        XCTAssertEqual(try keyboard.take(request: tooLong)?.phase, .failed)
         now += VoiceIpcBus.windowSeconds
         XCTAssertNil(try host.current().window)
     }

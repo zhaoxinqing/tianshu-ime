@@ -85,6 +85,7 @@ final class HostDictation: ObservableObject {
     private var lastHeartbeat: TimeInterval = 0
     private var requestID: UUID?
     private var processingID: UUID?
+    private var pendingAudioSink: ((AVAudioPCMBuffer) -> Void)?
     private var recognitionOutput: (text: String?, error: String?)?
     private var audioConfigurationObserver: NSObjectProtocol?
     private var audioObservers: [NSObjectProtocol] = []
@@ -254,12 +255,18 @@ final class HostDictation: ObservableObject {
                 }
                 let captureDeadline = min(request.deadline, request.recordingDeadline)
                 if requestID == nil {
-                    beginRecognition(request: request.id, until: captureDeadline)
-                } else {
+                    beginRecognition(request: request.id)
+                }
+                if requestID == request.id, let sink = pendingAudioSink {
+                    if try ipc.acknowledge(window: windowID, request: request.id) {
+                        gate.setSink(sink, until: captureDeadline)
+                        pendingAudioSink = nil
+                    } else {
+                        cancelRecognition()
+                    }
+                } else if requestID == request.id {
                     gate.renew(until: captureDeadline)
                 }
-                if requestID == request.id, recognitionOutput == nil, !request.capturing,
-                   try !ipc.acknowledge(window: windowID, request: request.id) { cancelRecognition() }
             case .released:
                 if requestID == request.id { finishRecognition(window: windowID, request: request.id) }
                 else { try ipc.publish(window: windowID, request: request.id, text: nil, error: "按住空格，等键盘显示正在听写后再说话。") }
@@ -278,17 +285,16 @@ final class HostDictation: ObservableObject {
         if status != waiting { status = waiting }
     }
 
-    private func beginRecognition(request id: UUID, until deadline: TimeInterval) {
+    private func beginRecognition(request id: UUID) {
         requestID = id
         status = "键盘正在听写。"
         do {
-            let append = try speech.start { [weak self] _, isFinal in
+            pendingAudioSink = try speech.start { [weak self] _, isFinal in
                 guard isFinal, self?.requestID == id else { return }
                 self?.gate.setSink(nil)
             } onFailure: { [weak self] error in
                 self?.failRecognition(request: id, message: Self.withError("系统端侧识别失败", error))
             }
-            gate.setSink(append, until: deadline)
         } catch {
             failRecognition(request: id, message: error.localizedDescription)
         }
@@ -318,6 +324,7 @@ final class HostDictation: ObservableObject {
     private func failRecognition(request id: UUID, message: String) {
         guard requestID == id else { return }
         gate.setSink(nil)
+        pendingAudioSink = nil
         speech.cancel()
         recognitionOutput = (nil, message)
     }
@@ -325,6 +332,7 @@ final class HostDictation: ObservableObject {
     private func cancelRecognition() {
         gate.setSink(nil)
         speech.cancel()
+        pendingAudioSink = nil
         requestID = nil
         processingID = nil
         recognitionOutput = nil
