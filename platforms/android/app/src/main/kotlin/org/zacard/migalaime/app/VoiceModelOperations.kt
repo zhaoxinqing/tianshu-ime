@@ -59,7 +59,8 @@ internal class VoiceModelOperations(
         ).also { instance = it }
 
         fun importFrom(context: Context, uri: Uri) = get(context).submit(
-            "语音模型已导入", "导入或静音自检失败，请检查模型包",
+            context.getString(R.string.voice_model_import_success),
+            context.getString(R.string.voice_model_import_failed),
         ) { models ->
             checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
                 models.importArchive(input) { VoiceValidationService.validate(context, it) }
