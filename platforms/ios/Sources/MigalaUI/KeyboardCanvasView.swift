@@ -155,10 +155,6 @@ public final class KeyboardCanvasView: UIView {
         keys.first(where: { $0.control == "toolbar_mic" })?.bounds
     }
 
-    public var settingsButtonFrame: CGRect? {
-        keys.first(where: { $0.control == "tool_settings" })?.bounds
-    }
-
     public var bootstrapButtonFrame: CGRect? {
         keys.first(where: { $0.control == "voice_panel_bootstrap" })?.bounds
     }
@@ -733,8 +729,6 @@ public final class KeyboardCanvasView: UIView {
                     mode: uiState.settings.oneHanded,
                     color: (key.accent || down) ? p.accent : p.muted
                 )
-            } else if key.plain && key.action == .openSettings && key.control != "ai_badge" {
-                drawSettingsIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.plain && key.action == .dismissKeyboard {
                 drawDismissKeyboardIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.control == "globe_switch" {
@@ -987,26 +981,6 @@ public final class KeyboardCanvasView: UIView {
         ctx.strokePath()
     }
 
-    private func drawSettingsIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
-        let cx = bounds.midX
-        let cy = bounds.midY
-        configureStroke(ctx, color: color, width: 1.55)
-        let halfW: CGFloat = 7
-        let ys: [CGFloat] = [cy - 4.6, cy, cy + 4.6]
-        let knobXs: [CGFloat] = [cx - 2.2, cx + 2.6, cx - 0.8]
-        let r: CGFloat = 1.85
-        for i in 0..<3 {
-            let y = ys[i]
-            let kx = knobXs[i]
-            ctx.move(to: CGPoint(x: cx - halfW, y: y))
-            ctx.addLine(to: CGPoint(x: kx - r, y: y))
-            ctx.move(to: CGPoint(x: kx + r, y: y))
-            ctx.addLine(to: CGPoint(x: cx + halfW, y: y))
-            ctx.strokePath()
-            ctx.strokeEllipse(in: CGRect(x: kx - r, y: y - r, width: r * 2, height: r * 2))
-        }
-    }
-
     private func drawDismissKeyboardIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
         let cx = bounds.midX
         let cy = bounds.midY
@@ -1155,6 +1129,7 @@ public final class KeyboardCanvasView: UIView {
         for touch in touches {
             let pt = touch.location(in: self)
             let hit = hitTestKey(at: pt)
+            if hit?.control == "ai_badge" { continue }
 
             if let existing = activePress {
                 if isHoldableVoiceKey(existing.key) || existing.heldSpaceVoice {

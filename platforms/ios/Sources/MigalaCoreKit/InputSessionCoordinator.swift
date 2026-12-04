@@ -251,26 +251,31 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         publish()
     }
 
-    public func commitDictation(_ rawText: String, autoPunctuate: Bool = true) {
+    public func commitDictation(_ rawText: String) {
         guard let editor, !editor.route.privateInput else { return }
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let text = Self.dictationTextForCommit(rawText)
+        guard !text.isEmpty else { return }
         if !englishPrefix.isEmpty {
             clearEnglishComposition(publishNow: false)
         }
-        let finalString = autoPunctuate ? Self.punctuateDictation(trimmed) : trimmed
-        commitTextDirectly(finalString, editor: editor, triggerPrediction: true)
+        commitTextDirectly(text, editor: editor, triggerPrediction: true)
     }
 
-    public static func punctuateDictation(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let last = trimmed.last else { return text }
-        let terminalSet = Set("。？！.!?…，”’）】》:;：；")
-        if terminalSet.contains(last) {
-            return trimmed
+    private static let sentencePeriods = Set("。．.｡")
+    private static let dottedInitialism = #"(?:^|[^\p{L}\p{N}])(?:[A-Za-z]\.){2,}$"#
+    private static let commonDottedAbbreviation = #"(?i)(?:^|[^\p{L}\p{N}])(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Ph\.D)\.$"#
+
+    public static func dictationTextForCommit(_ rawText: String) -> String {
+        var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = text.last, sentencePeriods.contains(last),
+           text.dropLast().last.map({ !sentencePeriods.contains($0) }) ?? true {
+            // Keep common abbreviations and runs of periods such as an ellipsis.
+            if last != "." || (text.range(of: dottedInitialism, options: .regularExpression) == nil
+                && text.range(of: commonDottedAbbreviation, options: .regularExpression) == nil) {
+                text.removeLast()
+            }
         }
-        let hasCJK = trimmed.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
-        return trimmed + (hasCJK ? "。" : ". ")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Keyboard Action Dispatch

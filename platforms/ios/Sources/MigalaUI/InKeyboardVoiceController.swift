@@ -8,7 +8,7 @@ import os
 import Speech
 import UIKit
 
-/// Default in-keyboard on-demand offline voice controller for iOS (`v1.2.5`).
+/// Default in-keyboard on-demand offline voice controller for iOS (`v1.2.6`).
 ///
 /// Architecture (Hex-inspired zero-yellow-dot design):
 /// - Captures audio ONLY while the user is actively dictating via `KeyboardWebAudioCapture` (`WebKit.GPU`)
@@ -201,7 +201,7 @@ final class InKeyboardVoiceController {
                 status: denied ? "请开启麦克风与本地语音识别权限" : "首次使用请点「一键激活」完成语音授权",
                 subtitle: denied
                     ? "点击下方按钮打开天枢输入法，前往系统设置开启权限（100% 端侧离线）"
-                    : "授权后仅说话时按需开启麦克风，松手即灭，灵动岛绝不常亮黄点",
+                    : "请在天枢输入法中授权麦克风与本地语音识别",
                 engineBadge: "iOS 内置离线语音",
                 level: 0,
                 recording: false,
