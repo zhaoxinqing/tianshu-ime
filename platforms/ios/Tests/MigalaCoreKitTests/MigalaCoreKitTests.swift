@@ -71,6 +71,39 @@ final class MigalaCoreKitTests: XCTestCase {
         repoRoot.appendingPathComponent("shared-assets/schemes/migala3.json")
     }
 
+    func testToolbarKeepsWorkingControlsWithoutSettingsButton() throws {
+        let layout = KeyboardLayoutEngine()
+        var state = KeyboardUiState()
+        state.needsInputModeSwitchKey = true
+        state.aiModelActive = true
+
+        for panel in [MigalaPanels.chinese, MigalaPanels.fullPinyin, MigalaPanels.english] {
+            let keys = layout.build(panel: panel, width: 390, height: 266, state: state, candidateWidth: { _ in 60 })
+            let toolbar = keys.filter { $0.bounds.maxY <= KeyboardLayoutEngine.defaultHeaderPt }
+            XCTAssertFalse(toolbar.contains { $0.control == "tool_settings" || $0.action == .openSettings })
+            let badge = try XCTUnwrap(toolbar.first { $0.control == "ai_badge" })
+            XCTAssertNil(badge.action)
+            for (control, action): (String, KeyboardAction) in [
+                ("globe_switch", .nextInputMode),
+                ("mode_icon", .togglePinyin),
+                ("toolbar_mic", .voice),
+                ("tool_one_handed", .setOneHanded(state.settings.oneHanded.next())),
+                ("tool_edit", .switchPanel(MigalaPanels.edit)),
+                ("tool_phrases", .switchPanel(MigalaPanels.phrases)),
+                ("tool_dismiss", .dismissKeyboard),
+            ] {
+                let key = try XCTUnwrap(toolbar.first { $0.control == control })
+                XCTAssertEqual(key.action, action)
+                XCTAssertFalse(key.bounds.intersects(badge.bounds))
+            }
+            let spacebar = try XCTUnwrap(keys.first { $0.control == "space_key" })
+            XCTAssertEqual(spacebar.gesture, .cursorAndSpaceVoice)
+        }
+
+        let phraseKeys = layout.build(panel: MigalaPanels.phrases, width: 390, height: 266, state: state, candidateWidth: { _ in 60 })
+        XCTAssertTrue(phraseKeys.contains { $0.label == "管理短语…" && $0.action == .openSettings })
+    }
+
     func testThreeModesSuperJianpinMixedEnglishAndSyllableLocking() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("migala-ios-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

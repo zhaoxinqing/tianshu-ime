@@ -146,7 +146,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     #if canImport(AppIntents)
     private var coldIntentMicHost: UIViewController?
-    private var settingsIntentHost: UIViewController?
     private var bootstrapIntentHost: UIViewController?
     private var pendingColdSessionId: String = UUID().uuidString.lowercased()
     #endif
@@ -354,7 +353,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
     /// Synchronizes official `AppIntents` button overlays for:
     /// 1) iOS 18+ cold zero-jump `StartVoiceDictationIntent` (`openAppWhenRun = false`) once initial Mic auth is ready
     /// 2) `OpenVoiceBootstrapIntent` (`openAppWhenRun = true`) on `一键激活` (works 100% on iOS 16–18 where `openURL:` is blocked)
-    /// 3) `OpenHostSettingsIntent` (`openAppWhenRun = true`) on toolbar `⚙` Settings icon
     private func syncIntentOverlays(state: KeyboardUiState) {
         #if canImport(AppIntents)
         // 1. Cold zero-jump mic overlay ONLY when user explicitly forced `.sherpaOnly` external model mode;
@@ -392,19 +390,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
             mountOverlay(overlay, into: &bootstrapIntentHost, frame: bootRect)
         } else {
             bootstrapIntentHost?.view.isHidden = true
-        }
-
-        // 3. Toolbar `⚙` settings button overlay (`OpenHostSettingsIntent`, iOS 17+; iOS 16 uses responder-chain `openURL:`)
-        if #available(iOS 17.0, *),
-           state.voiceStatus.isEmpty,
-           let settingsRect = canvasView.settingsButtonFrame,
-           settingsRect.width > 10 {
-            let overlay = SettingsAppIntentOverlayView { [weak self] in
-                self?.cancelAllVoiceSessions()
-            }
-            mountOverlay(overlay, into: &settingsIntentHost, frame: settingsRect)
-        } else {
-            settingsIntentHost?.view.isHidden = true
         }
         #endif
     }
@@ -538,25 +523,5 @@ private struct BootstrapAppIntentOverlayView: View {
     }
 }
 
-@available(iOS 17.0, *)
-private struct SettingsAppIntentOverlayView: View {
-    let onTapped: () -> Void
-
-    var body: some View {
-        Button(intent: OpenHostSettingsIntent()) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                    onTapped()
-                }
-            }
-        )
-    }
-}
 #endif
 #endif
