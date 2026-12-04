@@ -8,7 +8,7 @@ import os
 import Speech
 import UIKit
 
-/// Default in-keyboard on-demand offline voice controller for iOS (`v1.2.5`).
+/// Default in-keyboard on-demand offline voice controller for iOS (`v1.2.6`).
 ///
 /// Architecture (Hex-inspired zero-yellow-dot design):
 /// - Captures audio ONLY while the user is actively dictating via `KeyboardWebAudioCapture` (`WebKit.GPU`)

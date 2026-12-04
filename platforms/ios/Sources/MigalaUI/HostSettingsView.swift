@@ -130,7 +130,7 @@ public final class HostSettingsViewModel: ObservableObject {
         voiceStore.recover()
         refreshAll()
         // NOTE: Do NOT auto-start background microphone standby on launch!
-        // v1.2.5 defaults to in-keyboard on-demand offline voice so Dynamic Island NEVER shows a persistent yellow dot.
+        // v1.2.6 defaults to in-keyboard on-demand offline voice so Dynamic Island never shows a persistent yellow dot.
 
         self.stateToken = DarwinNotifier.shared.observe(DarwinNotifier.voiceStateChanged) { [weak self] in
             Task { @MainActor in
@@ -638,7 +638,7 @@ public struct MigalaHostRootView: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text("v1.2.5 · 零联网")
+                    Text("v1.2.6 · 零联网")
                         .font(.caption.bold())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
