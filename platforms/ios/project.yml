@@ -14,6 +14,8 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Apps/MigalaHostApp/MigalaHostApp.swift
+      - path: Apps/MigalaHostApp/HostSettingsView.swift
+      - path: Apps/MigalaHostApp/HostDictationSection.swift
       - path: Apps/MigalaHostApp/Assets.xcassets
       - path: Apps/MigalaHostApp/PrivacyInfo.xcprivacy
       - path: Resources/sys_dict.bin
@@ -30,7 +32,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime
         PRODUCT_NAME: MigalaHostApp
         MARKETING_VERSION: 1.2.5
-        CURRENT_PROJECT_VERSION: 127
+        CURRENT_PROJECT_VERSION: 128
         SWIFT_VERSION: "5.10"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3 -lc++"
     dependencies:
@@ -67,15 +69,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.keyboard
         PRODUCT_NAME: MigalaKeyboardExtension
         MARKETING_VERSION: 1.2.5
-        CURRENT_PROJECT_VERSION: 127
+        CURRENT_PROJECT_VERSION: 128
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
     dependencies:
       - package: MigalaIOS
         product: MigalaUI
-      - package: MigalaIOS
-        product: MigalaJumpFreeVoice
       - package: MigalaIOS
         product: MigalaCoreKit
       - framework: MigalaFFI.xcframework
@@ -97,6 +97,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.voicewidget
         PRODUCT_NAME: MigalaVoiceWidgetExtension
         MARKETING_VERSION: 1.2.5
-        CURRENT_PROJECT_VERSION: 127
+        CURRENT_PROJECT_VERSION: 128
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES

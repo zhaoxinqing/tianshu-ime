@@ -1,10 +1,7 @@
 import Foundation
 import MigalaCoreKit
-import MigalaJumpFreeVoice
 
 #if canImport(SwiftUI) && os(iOS)
-import AVFoundation
-import Speech
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -28,7 +25,7 @@ public struct ExportDocumentFile: FileDocument {
 
 @MainActor
 public final class HostSettingsViewModel: ObservableObject {
-    public enum ImportKind: Identifiable {
+    public enum ImportKind: Identifiable, Sendable {
         case rerankerModelZip
         case customSchemeJson
         case userDictTsv
@@ -62,11 +59,6 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     @Published public var settings: KeyboardSettings
-    @Published public var isKeyboardEnabled: Bool = false
-    @Published public var isMicAuthorized: Bool = false
-    @Published public var isSpeechAuthorized: Bool = false
-    @Published public var isOnDevicePackReady: Bool = false
-    @Published public var isPermissionDenied: Bool = false
     @Published public var activeReranker: TextRerankerModelStore.Model?
     @Published public var rerankerDiagnosticText: String?
     @Published public var currentSchemeName: String = "天枢双拼（默认）"
@@ -144,50 +136,11 @@ public final class HostSettingsViewModel: ObservableObject {
         if let scheme = try? assetStore.currentScheme() {
             currentSchemeName = scheme.usingFallback ? "\(scheme.name) · 自定义文件已损坏回退" : scheme.name
         }
-        let micPerm = AVAudioSession.sharedInstance().recordPermission
-        let speechPerm = SFSpeechRecognizer.authorizationStatus()
-        isMicAuthorized = (micPerm == .granted)
-        isSpeechAuthorized = (speechPerm == .authorized)
-        isPermissionDenied = (micPerm == .denied || speechPerm == .denied || speechPerm == .restricted)
-        isOnDevicePackReady = AppleOnDeviceSpeechEngine.isAvailableOnDevice
-        if isMicAuthorized && isSpeechAuthorized {
-            container.markVoicePermissionsAuthorized()
-        }
-        let bundlePrefix = Bundle.main.bundleIdentifier ?? "org.zacard.migalaime"
-        isKeyboardEnabled = UITextInputMode.activeInputModes.contains { mode in
-            guard let id = mode.value(forKey: "identifier") as? String else { return false }
-            return id.contains(bundlePrefix)
-        }
+
     }
 
     public func saveSettings() {
         preferences.save(settings)
-    }
-
-    public func authorizeInKeyboardOfflineVoice() {
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
-            guard micGranted else {
-                Task { @MainActor in self?.refreshAll() }
-                return
-            }
-            SFSpeechRecognizer.requestAuthorization { [weak self] status in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.refreshAll()
-                    if status == .authorized && !self.isOnDevicePackReady {
-                        self.presentAlert(
-                            title: "系统离线语音未就绪",
-                            message: AppleOnDeviceSpeechEngine.offlineUnavailableMessage
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    public func handleIncomingURL(_ url: URL) {
-        guard url.scheme == "migalaime" else { return }
-        refreshAll()
     }
 
     public func handleFileImporterCompletion(_ result: Result<[URL], Error>) {
@@ -357,8 +310,8 @@ public struct MigalaHostRootView: View {
             NavigationStack {
                 List {
                     headerSection
+                    HostDictationSection(container: vm.container)
                     setupWizardSection
-                    jumpFreeVoiceSection
                     sandboxSection
                     neuralRerankerSection
                     keyboardPreferencesSection
@@ -368,7 +321,6 @@ public struct MigalaHostRootView: View {
                 .onAppear {
                     vm.refreshAll()
                 }
-                .onOpenURL { url in vm.handleIncomingURL(url) }
                 .fileImporter(
                     isPresented: $vm.isShowingImporter,
                     allowedContentTypes: vm.activeAllowedTypes,
@@ -456,7 +408,7 @@ public struct MigalaHostRootView: View {
                         .foregroundStyle(vm.container.isSharedContainer ? .teal : .orange)
                         .clipShape(Capsule())
                 }
-                Text("纯本地九宫格天枢双拼 / 26键全拼 / 离线英文词联想 / Qwen3-0.6B 蒸馏语义重排 / 键盘内按需离线语音。开启「允许完全访问」仅用于本机词库、模型容器与键盘内离线语音权限，100% 零网络请求、零数据上传。")
+                Text("九宫格天枢双拼、26 键全拼、英文建议、Qwen3-0.6B 蒸馏文字重排与离线听写，均在本机运行。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if let banner = vm.bannerMessage, !banner.isEmpty {
@@ -474,13 +426,9 @@ public struct MigalaHostRootView: View {
     }
 
     private var setupWizardSection: some View {
-        Section("1. 快速启用向导") {
-            HStack {
-                Image(systemName: vm.isKeyboardEnabled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(vm.isKeyboardEnabled ? .green : .orange)
-                Text(vm.isKeyboardEnabled ? "已在系统键盘列表中启用天枢输入法" : "请前往「系统设置 → 通用 → 键盘 → 键盘」添加 Tianshu Keyboard 并开启「允许完全访问」")
-                    .font(.subheadline)
-            }
+        Section("快速启用向导") {
+            Text("在「系统设置 → 通用 → 键盘 → 键盘」添加 Tianshu Keyboard。要共享听写结果和文字模型，请开启「允许完全访问」。")
+                .font(.subheadline)
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     openURL(url)
@@ -491,55 +439,9 @@ public struct MigalaHostRootView: View {
         }
     }
 
-    private var jumpFreeVoiceSection: some View {
-        Section("2. 离线语音") {
-            Text("天枢使用 iOS 系统端侧语音。开启键盘的「允许完全访问」后，点麦克风开始和结束，或长按空格说话、松手上屏。试用时请在下方输入测试框切换到天枢键盘。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            voiceCheckRow(ok: vm.isMicAuthorized, title: "麦克风权限", detail: vm.isMicAuthorized ? "已开启" : "待开启")
-            voiceCheckRow(ok: vm.isSpeechAuthorized, title: "语音识别权限", detail: vm.isSpeechAuthorized ? "已开启" : "待开启")
-
-            if vm.isPermissionDenied {
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                } label: {
-                    Label("在系统设置开启权限", systemImage: "gearshape")
-                }
-            } else if !vm.isMicAuthorized || !vm.isSpeechAuthorized {
-                Button {
-                    vm.authorizeInKeyboardOfflineVoice()
-                } label: {
-                    Label("授权麦克风与语音识别", systemImage: "mic.badge.plus")
-                }
-            } else {
-                voiceCheckRow(ok: vm.isOnDevicePackReady, title: "系统端侧识别", detail: vm.isOnDevicePackReady ? "可用" : "暂不可用")
-                if !vm.isOnDevicePackReady {
-                    Text(AppleOnDeviceSpeechEngine.offlineUnavailableMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    private func voiceCheckRow(ok: Bool, title: String, detail: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "clock.badge.exclamationmark")
-                .foregroundStyle(ok ? .green : .orange)
-                .font(.subheadline)
-            Text(title)
-                .font(.caption.weight(.semibold))
-            Spacer()
-            Text(detail)
-                .font(.caption2)
-                .foregroundStyle(ok ? Color.secondary : Color.orange)
-        }
-    }
-
     private var sandboxSection: some View {
-        Section("3. 输入测试沙盒") {
-            TextField("普通文本（实测九宫格天枢双拼、AI 重排与免跳转语音）", text: $sandboxNormal)
+        Section("输入测试沙盒") {
+            TextField("普通文本（双拼、AI 重排、插入听写结果）", text: $sandboxNormal)
                 .submitLabel(.search)
             TextField("纯数字输入测试", text: $sandboxNumber)
                 .keyboardType(.decimalPad)
@@ -548,7 +450,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var neuralRerankerSection: some View {
-        Section("4. 本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
+        Section("本地文字重排模型（Qwen3-0.6B 蒸馏离线 AI）") {
             Toggle("启用端侧神经语义重排与 AI 联想词", isOn: $vm.settings.neuralRerankEnabled)
                 .onChange(of: vm.settings.neuralRerankEnabled) { _ in vm.saveSettings() }
 
@@ -609,7 +511,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var keyboardPreferencesSection: some View {
-        Section("5. 输入模式、主题与手感微调") {
+        Section("输入模式、主题与手感微调") {
             Picker("中文输入模式", selection: $vm.settings.chineseMode) {
                 ForEach(MigalaInputMode.allCases, id: \.self) { mode in
                     Text(mode.displayName).tag(mode)
@@ -673,7 +575,7 @@ public struct MigalaHostRootView: View {
     }
 
     private var crossPlatformAssetsSection: some View {
-        Section("6. 跨端词库备份与自定义键位（与 Android 100% 互通）") {
+        Section("跨端词库备份与自定义键位（与 Android 100% 互通）") {
             Text("当前键位方案：\(vm.currentSchemeName)")
                 .font(.subheadline)
             Button("导入自定义双拼键位 JSON") { vm.beginImport(.customSchemeJson) }

@@ -4,7 +4,7 @@ import Foundation
 public enum KeyGestureKind: String, Equatable, Sendable {
     case tap
     case backspace
-    case cursorAndSpaceVoice
+    case cursorSlide
     case sideScroll
     case stripScroll
     case gridScroll
@@ -68,7 +68,7 @@ public struct LayoutKey: Equatable, Sendable {
 /// Cross-platform pure CoreGraphics layout engine matching v1.2.2 `IosMinimal` geometry:
 /// - T9 Chinese (`t9_cn` — Shuangpin & Quanpin), 26-key Chinese (`qwerty_cn`), 26-key English (`qwerty_en`),
 ///   9-key Number (`num_pad`), 4-tab Symbols (`symbol_basic`), Edit Pad (`edit_pad`), Quick Phrases (`quick_phrases`),
-///   One-Handed 82% frame transformer, iOS `needsInputModeSwitchKey` (`🌐`), and Minimal Voice Panel!
+///   One-Handed 82% frame transformer, iOS `needsInputModeSwitchKey` (`🌐`), and dictation handoff panel.
 public final class KeyboardLayoutEngine {
     public static let defaultHeaderPt: CGFloat = 50
     public static let defaultBodyPt: CGFloat = 216
@@ -172,8 +172,8 @@ public final class KeyboardLayoutEngine {
         let activeWidth = useOneHanded ? width * 0.82 : width
         let offsetX = (useOneHanded && oneHanded == .right) ? (width - activeWidth) : 0
 
-        if !state.voiceStatus.isEmpty {
-            buildVoicePanel(width: activeWidth, height: height, state: state)
+        if let dictation = state.dictationPanel, !state.privateInput {
+            buildDictationPanel(width: activeWidth, height: height, panel: dictation)
         } else {
             switch panel {
             case MigalaPanels.chinese:
@@ -233,7 +233,7 @@ public final class KeyboardLayoutEngine {
             }
         }
 
-        if useOneHanded {
+        if useOneHanded && (state.dictationPanel == nil || state.privateInput) {
             let gutterLeft = oneHanded == .left ? activeWidth : 0
             let gutterRight = oneHanded == .left ? width : offsetX
             keys.append(LayoutKey(
@@ -247,51 +247,34 @@ public final class KeyboardLayoutEngine {
         return keys
     }
 
-    // MARK: - Minimal Floating Voice Panel (`v1.2.2`)
-
-    private func buildVoicePanel(width: CGFloat, height: CGFloat, state: KeyboardUiState) {
-        let btnH = min(66 * pt, height * 0.34)
-        let btnBottom = max(height - 14 * pt, btnH)
-        let btnTop = max(btnBottom - btnH, 8 * pt)
-        let pad = 10 * pt
-        let cancelRight = width * 0.285
-        let primaryLeft = width * 0.30
-        let primaryRight = width * 0.70
-        let backLeft = width * 0.715
-
-        keys.append(LayoutKey(
-            label: "取消",
-            bounds: CGRect(x: pad, y: btnTop, width: cancelRight - pad, height: btnBottom - btnTop),
-            action: .voiceCancel,
-            control: "voice_panel_cancel"
-        ))
-
-        if !state.privateInput {
-            if state.voiceNeedsBootstrap {
-                keys.append(LayoutKey(
-                    label: "打开天枢",
-                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnBottom - btnTop),
-                    action: .voiceBootstrap,
-                    control: "voice_panel_bootstrap",
-                    accent: true
-                ))
-            } else {
-                keys.append(LayoutKey(
-                    label: "🎤",
-                    bounds: CGRect(x: primaryLeft, y: btnTop, width: primaryRight - primaryLeft, height: btnBottom - btnTop),
-                    action: .voice,
-                    control: "voice_panel_primary",
-                    accent: true
-                ))
-            }
+    private func buildDictationPanel(width: CGFloat, height: CGFloat, panel: KeyboardDictationPanel) {
+        let pad = 8 * pt
+        let buttonHeight = 48 * pt
+        let buttonTop = height - pad - buttonHeight
+        let buttons: [(String, KeyboardAction)]
+        switch panel {
+        case .message:
+            buttons = [("返回键盘", .closeDictation)]
+        case .result:
+            buttons = [("返回", .closeDictation), ("丢弃", .discardDictation), ("插入结果", .insertDictation)]
         }
-
         keys.append(LayoutKey(
-            label: "返回键盘",
-            bounds: CGRect(x: backLeft, y: btnTop, width: width - pad - backLeft, height: btnBottom - btnTop),
-            action: state.voiceRecording ? .voice : .voiceCancel,
-            control: "voice_panel_back"
+            label: panel.text,
+            bounds: CGRect(x: pad, y: pad, width: width - pad * 2, height: buttonTop - pad * 2),
+            action: nil,
+            control: "dictation_message",
+            plain: true
         ))
+        let buttonWidth = (width - pad * 2) / CGFloat(buttons.count)
+        for (index, button) in buttons.enumerated() {
+            keys.append(LayoutKey(
+                label: button.0,
+                bounds: CGRect(x: pad + CGFloat(index) * buttonWidth, y: buttonTop, width: buttonWidth, height: buttonHeight),
+                action: button.1,
+                control: "dictation_button",
+                accent: button.1 == .insertDictation
+            ))
+        }
     }
 
     // MARK: - Top Toolbar & Chinese Header
@@ -303,15 +286,6 @@ public final class KeyboardLayoutEngine {
         let h = headerHeight - 8 * pt
 
         var leftCursor = padX
-        keys.append(LayoutKey(
-            label: "⚙",
-            bounds: CGRect(x: leftCursor, y: top, width: iconW, height: h),
-            action: .openSettings,
-            control: "tool_settings",
-            plain: true
-        ))
-        leftCursor += iconW + 2 * pt
-
         if state.needsInputModeSwitchKey {
             keys.append(LayoutKey(
                 label: "🌐",
@@ -339,7 +313,7 @@ public final class KeyboardLayoutEngine {
                 keys.append(LayoutKey(
                     label: "✦ AI",
                     bounds: CGRect(x: leftCursor, y: top, width: aiW, height: h),
-                    action: .openSettings,
+                    action: nil,
                     control: "ai_badge",
                     plain: true,
                     aiHighlight: true
@@ -362,7 +336,7 @@ public final class KeyboardLayoutEngine {
             keys.append(LayoutKey(
                 label: "🎤",
                 bounds: CGRect(x: rightCursor - iconW, y: top, width: iconW, height: h),
-                action: .voice,
+                action: .showDictation,
                 control: "toolbar_mic",
                 plain: true
             ))
@@ -737,7 +711,7 @@ public final class KeyboardLayoutEngine {
             bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
             secondaryAction: .text("0"),
-            gesture: .cursorAndSpaceVoice,
+            gesture: .cursorSlide,
             control: "space_key"
         ))
         keys.append(LayoutKey(
@@ -850,7 +824,7 @@ public final class KeyboardLayoutEngine {
             label: "空格",
             bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
-            gesture: .cursorAndSpaceVoice,
+            gesture: .cursorSlide,
             control: "space_key"
         ))
         keys.append(LayoutKey(
@@ -937,7 +911,7 @@ public final class KeyboardLayoutEngine {
             label: "space",
             bounds: CGRect(x: symR, y: bottomY, width: spaceR - symR, height: row),
             action: .text(" "),
-            gesture: .cursorAndSpaceVoice,
+            gesture: .cursorSlide,
             control: "space_key"
         ))
         if state.allowChinese {
@@ -992,7 +966,7 @@ public final class KeyboardLayoutEngine {
             keys.append(LayoutKey(label: ",", bounds: CGRect(x: x[3], y: bottomY, width: x[4] - x[3], height: row), action: .text(",")))
         }
         keys.append(LayoutKey(label: "⌫", bounds: CGRect(x: x[4], y: top, width: x[5] - x[4], height: row), action: .backspace, gesture: .backspace, control: "backspace_key"))
-        keys.append(LayoutKey(label: "空格", bounds: CGRect(x: x[4], y: top + row, width: x[5] - x[4], height: row), action: .text(" "), gesture: .cursorAndSpaceVoice, control: "space_key"))
+        keys.append(LayoutKey(label: "空格", bounds: CGRect(x: x[4], y: top + row, width: x[5] - x[4], height: row), action: .text(" "), gesture: .cursorSlide, control: "space_key"))
         keys.append(makeEnterKey(state: state, bounds: CGRect(x: x[4], y: top + 2 * row, width: x[5] - x[4], height: 2 * row)))
     }
 
@@ -1064,7 +1038,7 @@ public final class KeyboardLayoutEngine {
         keys.append(LayoutKey(label: "粘贴", bounds: cell(2, 2, cols: 2), action: .editCommand(.paste), accent: true))
 
         keys.append(LayoutKey(label: "返回键盘", bounds: cell(0, 3, cols: 2), action: .returnPanel, control: "fn_key"))
-        keys.append(LayoutKey(label: "空格", bounds: cell(2, 3, cols: 2), action: .text(" "), gesture: .cursorAndSpaceVoice, control: "space_key"))
+        keys.append(LayoutKey(label: "空格", bounds: cell(2, 3, cols: 2), action: .text(" "), gesture: .cursorSlide, control: "space_key"))
     }
 
     private func buildQuickPhrases(width: CGFloat, height: CGFloat, state: KeyboardUiState, gridOffset: CGFloat) {
@@ -1091,8 +1065,12 @@ public final class KeyboardLayoutEngine {
                 ))
             }
         }
-        keys.append(LayoutKey(label: "返回键盘", bounds: CGRect(x: 6 * pt, y: listBottom + 3 * pt, width: width * 0.48 - 6 * pt, height: height - listBottom - 6 * pt), action: .returnPanel, control: "fn_key"))
-        keys.append(LayoutKey(label: "管理短语…", bounds: CGRect(x: width * 0.52, y: listBottom + 3 * pt, width: width * 0.48 - 6 * pt, height: height - listBottom - 6 * pt), action: .openSettings, accent: true))
+        keys.append(LayoutKey(
+            label: "返回键盘",
+            bounds: CGRect(x: 6 * pt, y: listBottom + 3 * pt, width: width - 12 * pt, height: height - listBottom - 6 * pt),
+            action: .returnPanel,
+            control: "fn_key"
+        ))
     }
 
     private func makeEnterKey(state: KeyboardUiState, bounds: CGRect, composingConfirm: Bool = false) -> LayoutKey {

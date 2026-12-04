@@ -201,16 +201,6 @@ public final class AppGroupContainer: @unchecked Sendable {
     public var customSchemeURL: URL { rootURL.appendingPathComponent("custom-scheme.json") }
     public var bundledSchemeFallbackURL: URL { rootURL.appendingPathComponent("migala3.default.json") }
     public var textRerankerModelsRoot: URL { subdir("text-reranker-models") }
-    public var voiceIpcDir: URL { subdir("voice-ipc") }
-    public var voicePermissionsReadyURL: URL { voiceIpcDir.appendingPathComponent("permissions_ready.flag") }
-
-    public var isVoicePermissionsAuthorized: Bool {
-        FileManager.default.fileExists(atPath: voicePermissionsReadyURL.path)
-    }
-
-    public func markVoicePermissionsAuthorized() {
-        try? atomicWrite(Data("1".utf8), to: voicePermissionsReadyURL)
-    }
 
     /// Atomically installs `sys_dict.bin` from app/extension bundle if missing or size differs,
     /// preserving inode immutability for live `mmap` readers via atomic rename.

@@ -319,13 +319,6 @@ final class MigalaCoreKitTests: XCTestCase {
         XCTAssertEqual(editor.before, "don't")
         XCTAssertFalse(renderedState.composition.active)
 
-        var voiceState = renderedState
-        voiceState.voiceStatus = "正在录音…"
-        voiceState.voiceRecording = true
-        let voiceKeys = engine.build(panel: renderedPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
-        XCTAssertFalse(voiceKeys.contains(where: { $0.control == "tool_settings" }))
-        XCTAssertEqual(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height, 66)
-
         // Secure password editor disables Chinese, clipboard, voice, and English word suggestions!
         let passwordEditor = MockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))
         coord.start(editor: passwordEditor, clipboardSnippet: "secret")

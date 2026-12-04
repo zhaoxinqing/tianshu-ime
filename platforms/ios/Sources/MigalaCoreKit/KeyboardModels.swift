@@ -338,6 +338,18 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
     }
 }
 
+public enum KeyboardDictationPanel: Equatable, Sendable {
+    case message(String)
+    case result(PendingDictation)
+
+    public var text: String {
+        switch self {
+        case .message(let message): return message
+        case .result(let result): return result.text
+        }
+    }
+}
+
 public struct KeyboardUiState: Equatable, Sendable {
     public var composition: Composition
     public var predictions: [String]
@@ -346,13 +358,7 @@ public struct KeyboardUiState: Equatable, Sendable {
     public var allowChinese: Bool
     public var privateInput: Bool
     public var needsInputModeSwitchKey: Bool
-    public var voiceStatus: String
-    public var voiceSubtitle: String
-    public var voiceEngineBadge: String
-    public var voiceLevel: Int
-    public var voiceRecording: Bool
-    public var voiceError: Bool
-    public var voiceNeedsBootstrap: Bool
+    public var dictationPanel: KeyboardDictationPanel?
     public var schemeHints: SchemeKeyHints?
     public var aiModelActive: Bool
     public var aiPromotedText: String?
@@ -366,13 +372,7 @@ public struct KeyboardUiState: Equatable, Sendable {
         allowChinese: Bool = true,
         privateInput: Bool = false,
         needsInputModeSwitchKey: Bool = false,
-        voiceStatus: String = "",
-        voiceSubtitle: String = "",
-        voiceEngineBadge: String = "本地识别 · 不落盘",
-        voiceLevel: Int = 0,
-        voiceRecording: Bool = false,
-        voiceError: Bool = false,
-        voiceNeedsBootstrap: Bool = false,
+        dictationPanel: KeyboardDictationPanel? = nil,
         schemeHints: SchemeKeyHints? = nil,
         aiModelActive: Bool = false,
         aiPromotedText: String? = nil,
@@ -385,13 +385,7 @@ public struct KeyboardUiState: Equatable, Sendable {
         self.allowChinese = allowChinese
         self.privateInput = privateInput
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
-        self.voiceStatus = voiceStatus
-        self.voiceSubtitle = voiceSubtitle
-        self.voiceEngineBadge = voiceEngineBadge
-        self.voiceLevel = voiceLevel
-        self.voiceRecording = voiceRecording
-        self.voiceError = voiceError
-        self.voiceNeedsBootstrap = voiceNeedsBootstrap
+        self.dictationPanel = dictationPanel
         self.schemeHints = schemeHints
         self.aiModelActive = aiModelActive
         self.aiPromotedText = aiPromotedText
@@ -404,7 +398,6 @@ public enum KeyboardAction: Equatable, Sendable {
     case togglePinyin
     case setMode(MigalaInputMode)
     case setOneHanded(OneHandedMode)
-    case openSettings
     case nextInputMode
     case dismissKeyboard
     case digit(Int)
@@ -424,12 +417,10 @@ public enum KeyboardAction: Equatable, Sendable {
     case backspace
     case clear
     case enter
-    case voice
-    case voiceDown
-    case voiceHold
-    case voiceRelease
-    case voiceCancel
-    case voiceBootstrap
+    case showDictation
+    case insertDictation
+    case discardDictation
+    case closeDictation
 }
 
 public struct EditorRoute: Equatable, Sendable {

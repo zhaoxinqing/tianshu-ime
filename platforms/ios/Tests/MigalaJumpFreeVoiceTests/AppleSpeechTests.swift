@@ -82,4 +82,47 @@ final class AppleSpeechTests: XCTestCase {
         legacy.save(legacy.settings())
         XCTAssertEqual(try Data(contentsOf: imported), Data([1, 2, 3]))
     }
+
+    func testDictationHandoffOnlyConsumesThePreviewedResultOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var now = Date()
+        let host = PendingDictationStore(container: AppGroupContainer(customRootURL: root), now: { now })
+        let keyboard = PendingDictationStore(container: AppGroupContainer(customRootURL: root), now: { now })
+        XCTAssertNil(try keyboard.pending())
+        let old = try host.save("旧结果")
+        XCTAssertEqual(try keyboard.pending(), old)
+        let current = try host.save("新结果")
+        XCTAssertNil(try keyboard.take(id: old.id))
+        XCTAssertEqual(try keyboard.take(id: current.id), current)
+        XCTAssertNil(try keyboard.take(id: current.id))
+        _ = try host.save("超时结果")
+        now.addTimeInterval(600)
+        XCTAssertNil(try keyboard.pending())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("pending-dictation.json").path))
+    }
+
+    func testKeyboardDictationLayoutAndReadOnlyAiBadge() throws {
+        let layout = KeyboardLayoutEngine(pointScale: 1)
+        var state = KeyboardUiState(needsInputModeSwitchKey: true, aiModelActive: true)
+        func build() -> [LayoutKey] {
+            layout.build(panel: MigalaPanels.chinese, width: 390, height: 266, state: state, candidateWidth: { _ in 60 })
+        }
+        let keys = build()
+        XCTAssertFalse(keys.contains(where: { $0.control == "tool_settings" }))
+        XCTAssertNil(try XCTUnwrap(keys.first(where: { $0.control == "ai_badge" })).action)
+        XCTAssertEqual(keys.first(where: { $0.control == "toolbar_mic" })?.action, .showDictation)
+        XCTAssertTrue(keys.contains(where: { $0.control == "tool_dismiss" }))
+        XCTAssertTrue(keys.contains(where: { $0.control == "globe_switch" }))
+        XCTAssertEqual(keys.first(where: { $0.control == "space_key" })?.gesture, .cursorSlide)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PendingDictationStore(container: AppGroupContainer(customRootURL: root))
+        state.dictationPanel = .result(try store.save("预览文字"))
+        XCTAssertEqual(build().compactMap(\.action), [.closeDictation, .discardDictation, .insertDictation])
+        XCTAssertEqual(build().first(where: { $0.action == .insertDictation })?.bounds.height, 48)
+        state.privateInput = true
+        XCTAssertFalse(build().contains(where: { $0.action == .showDictation || $0.action == .insertDictation }))
+    }
 }

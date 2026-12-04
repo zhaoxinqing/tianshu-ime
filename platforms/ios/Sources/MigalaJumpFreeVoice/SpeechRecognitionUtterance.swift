@@ -35,5 +35,6 @@ final class SpeechRecognitionUtterance {
     func cancel() {
         consumed = true
         transcript = nil
+        if !ended { completed.signal() }
     }
 }

@@ -16,21 +16,21 @@
 
 一款 **100% 零网络请求、零信息收集** 的纯本地双端输入法（**Android 首发验证 → iOS 共享内核跟进**）：
 - **跨端共享 Rust 核心引擎（`crates/migala-core`）**：九宫格天枢双拼（兼容米旮旯3映射，搭载 33.3 万条现代白霜词库 + 4 万条离线英文高频联想词库，支持整句连打、超级简拼、中英混输、英文缩写/错拼容错补全、11 组模糊音、自动联想词），搭配 **Qwen3-0.6B 知识蒸馏超轻量 `Q4_0` 本地端侧模型（压缩包约 19 MB，零 GC `mmap` 推理 `< 4ms`）**，一套内核同时输出 Android JNI 与 iOS `XCFramework`。
-- **端侧离线语音输入**：Android 通过 `sherpa-onnx` 运行本地导入的 SenseVoice-Small 或 Whisper。iOS 使用苹果系统端侧语音，支持点按录音及长按空格松手提交。
+- **端侧离线语音输入**：Android 通过 `sherpa-onnx` 运行本地导入的 SenseVoice-Small 或 Whisper。iOS 在天枢主 App 使用 Apple 端侧听写，回到键盘后可手动插入结果。
 - **极简核心 + 扩展预留**：首版聚焦核心打字与离线语音，底层在 Rust 内核与平台 UI 层同步预留面板插件、候选过滤管线、语音后处理与单手/主题扩展接口；词库与配置双端互通。
 
 ## 文档索引
 - [项目开发文档（PRD 与跨端技术架构规格 v1.1）](docs/项目开发文档.md)
-- [iOS 客户端架构与免跳转离线语音构建指南](platforms/ios/README.md)
+- [iOS 构建与离线听写真机验收](platforms/ios/README.md)
 - [Android 离线语音模型与设备验收](docs/android-m3-voice.md)
 - [Android 本地备份、键位与 Release 签名](docs/android-m4-local-assets.md)
 
-## iOS 本地构建与测试（免跳转离线语音）
+## iOS 本地构建与测试
 
 iOS 端共享 Rust 内核、词典、键位与用户词库格式。键盘按需采集音频，苹果 Speech 在本机转写。录音时展示预览，完成后移除句尾自动标点再上屏。
 
 ```sh
-# 1. 编译宿主静态库并执行 Swift 全量核心与免跳转语音测试 + 零联网静态审计
+# 1. 编译宿主静态库并执行 Swift 核心与离线听写测试 + 零联网静态审计
 ./scripts/build_ios_xcframework.sh --host-only
 (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
 python3 scripts/verify_ios_zero_network.py

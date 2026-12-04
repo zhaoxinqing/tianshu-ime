@@ -21,26 +21,15 @@
     <key>CFBundleShortVersionString</key>
     <string>1.2.5</string>
     <key>CFBundleVersion</key>
-    <string>127</string>
+    <string>128</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MigalaAppGroupIdentifier</key>
     <string>group.org.zacard.migalaime</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>天枢输入法仅在您说话期间按需开启麦克风（松手即释放，平时绝不常亮小黄点），100% 端侧离线转写、零网络传输。</string>
+    <string>您在天枢主 App 点「开始听写」后，天枢使用麦克风录入语音。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>天枢输入法调用 iPhone 系统内置端侧离线语音模型在本地完成语音转写（强制 requiresOnDeviceRecognition），全程零联网、零数据上传。</string>
-    <key>CFBundleURLTypes</key>
-    <array>
-        <dict>
-            <key>CFBundleURLName</key>
-            <string>org.zacard.migalaime.url</string>
-            <key>CFBundleURLSchemes</key>
-            <array>
-                <string>migalaime</string>
-            </array>
-        </dict>
-    </array>
+    <string>天枢使用 iPhone 的端侧语音识别，将录音在本机转成文字。</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations</key>

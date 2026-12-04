@@ -13,7 +13,7 @@ public protocol MigalaEditorClient: AnyObject {
 }
 
 /// Coordinates UI state, panel routing, `UITextDocumentProxy` commits, `MigalaCoreBridge` decoding,
-/// Stage-2 neural reranking, post-commit predictions, and jump-free voice dictation commits.
+/// Stage-2 neural reranking, post-commit predictions, and dictation insertion.
 public final class InputSessionCoordinator: @unchecked Sendable {
     private static let maxRollingContext = 48
 
@@ -23,7 +23,6 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private let worker = DispatchQueue(label: "org.zacard.migalaime.session-engine", qos: .userInteractive)
     private let postToMain: (@escaping () -> Void) -> Void
     private let onRender: (String, KeyboardUiState) -> Void
-    private let onVoiceTrigger: () -> Void
 
     private weak var editor: MigalaEditorClient?
     public private(set) var panel: String = MigalaPanels.chinese
@@ -49,15 +48,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         postToMain: @escaping (@escaping () -> Void) -> Void = { block in
             if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
         },
-        onRender: @escaping (String, KeyboardUiState) -> Void,
-        onVoiceTrigger: @escaping () -> Void = {}
+        onRender: @escaping (String, KeyboardUiState) -> Void
     ) {
         self.engineFactory = engineFactory
         self.schemeProvider = schemeProvider
         self.reranker = reranker
         self.postToMain = postToMain
         self.onRender = onRender
-        self.onVoiceTrigger = onVoiceTrigger
     }
 
     public func start(
@@ -99,6 +96,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.aiModelActive = aiActive
         state.aiPromotedText = nil
         state.clipboardSuggestion = safeClip
+        state.dictationPanel = nil
         publish()
 
         if route.allowChinese || route.allowEnglishSuggestions {
@@ -128,11 +126,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.predictions = []
         state.aiPromotedText = nil
         state.clipboardSuggestion = nil
-        state.voiceStatus = ""
-        state.voiceSubtitle = ""
-        state.voiceRecording = false
-        state.voiceError = false
-        state.voiceNeedsBootstrap = false
+        state.dictationPanel = nil
         publish()
 
         worker.async { [weak self] in
@@ -232,22 +226,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         return !editor.route.privateInput
     }
 
-    public func updateVoiceUi(
-        status: String,
-        subtitle: String = "",
-        engineBadge: String = "本地识别 · 不落盘",
-        level: Int = 0,
-        recording: Bool = false,
-        error: Bool = false,
-        needsBootstrap: Bool = false
-    ) {
-        state.voiceStatus = status
-        state.voiceSubtitle = subtitle
-        state.voiceEngineBadge = engineBadge
-        state.voiceLevel = level
-        state.voiceRecording = recording
-        state.voiceError = error
-        state.voiceNeedsBootstrap = needsBootstrap
+    public func showDictationPanel(_ panel: KeyboardDictationPanel?) {
+        state.dictationPanel = permitsVoice ? panel : nil
         publish()
     }
 
@@ -257,6 +237,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         guard !text.isEmpty else { return }
         if !englishPrefix.isEmpty {
             clearEnglishComposition(publishNow: false)
+        } else if state.composition.active {
+            invalidateComposition(clearContext: false)
         }
         commitTextDirectly(text, editor: editor, triggerPrediction: true)
     }
@@ -344,11 +326,6 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             var updated = state.settings
             updated.oneHanded = mode
             applySettings(updated)
-
-        case .voice:
-            if !editor.route.privateInput {
-                onVoiceTrigger()
-            }
 
         case .selectPrediction(let word):
             guard !state.composition.active, !word.isEmpty else { return }
@@ -521,7 +498,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
             commitTextDirectly(value, editor: editor, cursorInsidePair: cursorInsidePair, triggerPrediction: false)
 
-        case .openSettings, .nextInputMode, .dismissKeyboard, .voiceDown, .voiceHold, .voiceRelease, .voiceCancel, .voiceBootstrap:
+        case .nextInputMode, .dismissKeyboard, .showDictation, .insertDictation, .discardDictation, .closeDictation:
             break
         }
     }

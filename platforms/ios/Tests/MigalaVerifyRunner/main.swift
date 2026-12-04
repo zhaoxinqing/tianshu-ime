@@ -271,11 +271,9 @@ func runAllChecks() throws {
     verify(editor.before == "don't The dev " && !latestState.composition.active, "English Spacebar preserves literal word without forced auto-correction")
 
     var voiceState = latestState
-    voiceState.voiceStatus = "正在录音…"
-    voiceState.voiceRecording = true
+    voiceState.dictationPanel = .message("请手动打开天枢主 App")
     let voiceKeys = layout.build(panel: latestPanel, width: 390, height: 266, state: voiceState, candidateWidth: { _ in 60 })
-    verify(!voiceKeys.contains(where: { $0.control == "tool_settings" || $0.control == "mode_icon" }), "v1.2.2 voice mode hides top toolbar")
-    verify(voiceKeys.first(where: { $0.control == "voice_panel_primary" })?.bounds.height == 66, "v1.2.2 voice primary button enlarged to 66pt")
+    verify(voiceKeys.compactMap(\.action) == [.closeDictation], "Dictation instructions expose only a return action")
 
     // Password field blocks Chinese, clipboard, voice, and English word suggestions
     let pwEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, enterLabel: "完成", allowChinese: false, allowLearning: false, privateInput: true))

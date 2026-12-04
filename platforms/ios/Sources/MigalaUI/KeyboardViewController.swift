@@ -1,12 +1,7 @@
 import Foundation
 import MigalaCoreKit
-import MigalaJumpFreeVoice
 
 #if canImport(UIKit) && os(iOS)
-#if canImport(AppIntents)
-import AppIntents
-#endif
-import SwiftUI
 import UIKit
 
 /// Adapts iOS `UITextDocumentProxy` to `MigalaEditorClient`, enforcing password/private field privacy isolation.
@@ -117,7 +112,6 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
 }
 
 /// Production iOS Custom Keyboard Extension controller (`UIInputViewController`).
-/// Respects the 60–70 MB Jetsam ceiling (`< 30 MB` dirty RAM) and powers Jump-Free Speech Recognition (`不跳转语音识别`).
 open class MigalaKeyboardViewController: UIInputViewController {
     private lazy var container = AppGroupContainer()
     private lazy var preferences = ImePreferences()
@@ -141,12 +135,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
     private var heightConstraint: NSLayoutConstraint?
     private var proxyAdapter: TextDocumentProxyAdapter!
     private var coordinator: InputSessionCoordinator!
-    private var inKeyboardVoice: InKeyboardVoiceController!
-
-    #if canImport(AppIntents)
-    private var settingsIntentHost: UIViewController?
-    private var bootstrapIntentHost: UIViewController?
-    #endif
+    private lazy var dictationStore = PendingDictationStore(container: container)
+    private var previewDocumentID: UUID?
 
     private var darwinTokens: [(String, UUID)] = []
 
@@ -155,33 +145,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         provisionStaticAssetsIfNeeded()
 
         proxyAdapter = TextDocumentProxyAdapter(controller: self)
-        let handleVoiceUiSnapshot: (InKeyboardVoiceController.UiSnapshot) -> Void = { [weak self] snap in
-            self?.coordinator?.updateVoiceUi(
-                status: snap.status,
-                subtitle: snap.subtitle,
-                engineBadge: snap.engineBadge,
-                level: snap.level,
-                recording: snap.recording,
-                error: snap.isError,
-                needsBootstrap: snap.needsBootstrap
-            )
-        }
-        let handleVoiceSegment: (String) -> Void = { [weak self] text in
-            self?.coordinator?.commitDictation(text)
-        }
-        let handleBootstrapURL: (URL) -> Void = { [weak self] url in
-            self?.openContainingAppURL(url)
-        }
-
-        inKeyboardVoice = InKeyboardVoiceController(
-            container: container,
-            hostView: canvasView,
-            hasFullAccess: { [weak self] in self?.hasFullAccess ?? false },
-            onUiUpdate: handleVoiceUiSnapshot,
-            onCommitSegment: handleVoiceSegment,
-            onOpenBootstrapURL: handleBootstrapURL
-        )
-
         coordinator = InputSessionCoordinator(
             engineFactory: { [weak self] in
                 guard let self else { return nil }
@@ -199,10 +162,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
                 let dark = self.traitCollection.userInterfaceStyle == .dark
                 self.canvasView.update(panel: panel, state: state, darkMode: dark)
                 self.updateKeyboardHeight(percent: state.settings.heightPercent)
-                self.syncIntentOverlays(state: state)
-            },
-            onVoiceTrigger: { [weak self] in
-                self?.inKeyboardVoice.handle(.voice)
             }
         )
 
@@ -231,12 +190,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         coordinator.applySettings(preferences.settings())
     }
 
-    open override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        canvasView.layoutIfNeeded()
-        syncIntentOverlays(state: coordinator?.state ?? KeyboardUiState())
-    }
-
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         coordinator.applySettings(preferences.settings())
@@ -244,113 +197,98 @@ open class MigalaKeyboardViewController: UIInputViewController {
             editor: proxyAdapter,
             needsInputModeSwitchKey: needsInputModeSwitchKey
         )
-        inKeyboardVoice.prepareIdleIfAuthorized()
     }
 
     open override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        inKeyboardVoice.parkOnDisappear()
+        previewDocumentID = nil
         coordinator.finish()
         rerankerSession.trimMemory()
     }
 
     open override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        inKeyboardVoice.evictOnMemoryWarning()
         rerankerSession.trimMemory()
     }
 
     open override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if let previewDocumentID, previewDocumentID != textDocumentProxy.documentIdentifier {
+            closeDictationPanel()
+        }
         coordinator?.textDidChangeExternally()
     }
 
     private func handleKeyboardAction(_ action: KeyboardAction) {
         switch action {
-        case .openSettings:
-            inKeyboardVoice.cancelActiveSession()
-            if let url = URL(string: "migalaime://settings") {
-                openContainingAppURL(url)
-            }
         case .dismissKeyboard:
-            inKeyboardVoice.cancelActiveSession()
             dismissKeyboard()
         case .nextInputMode:
             advanceToNextInputMode()
         case .togglePinyin:
-            inKeyboardVoice.cancelActiveSession()
             let next = preferences.settings().chineseMode.next()
             preferences.setChineseMode(next)
             coordinator.applySettings(preferences.settings())
         case .setMode(let mode):
-            inKeyboardVoice.cancelActiveSession()
             preferences.setChineseMode(mode)
             coordinator.applySettings(preferences.settings())
         case .setOneHanded(let mode):
             preferences.setOneHanded(mode)
             coordinator.applySettings(preferences.settings())
-        case .voice, .voiceDown, .voiceHold, .voiceRelease, .voiceCancel, .voiceBootstrap:
-            guard coordinator.permitsVoice else { return }
-            if action == .voice || action == .voiceHold {
-                coordinator.accept(.clear)
-            }
-            inKeyboardVoice.handle(action)
+        case .showDictation:
+            openDictationPanel()
+        case .insertDictation:
+            consumeDictation(insert: true)
+        case .discardDictation:
+            consumeDictation(insert: false)
+        case .closeDictation:
+            closeDictationPanel()
         default:
-            if inKeyboardVoice.isSessionActive {
-                inKeyboardVoice.cancelActiveSession()
-            }
             coordinator.accept(action)
         }
     }
 
-    private func syncIntentOverlays(state: KeyboardUiState) {
-        #if canImport(AppIntents)
-        if #available(iOS 17.0, *),
-           state.voiceNeedsBootstrap,
-           let bootRect = canvasView.bootstrapButtonFrame,
-           bootRect.width > 10 {
-            let overlay = BootstrapAppIntentOverlayView { [weak self] in
-                self?.inKeyboardVoice.cancelActiveSession()
-            }
-            mountOverlay(overlay, into: &bootstrapIntentHost, frame: bootRect)
-        } else {
-            bootstrapIntentHost?.view.isHidden = true
+    private func openDictationPanel() {
+        guard view.window != nil, coordinator.permitsVoice else { return }
+        previewDocumentID = textDocumentProxy.documentIdentifier
+        guard hasFullAccess, container.isSharedContainer else {
+            coordinator.showDictationPanel(.message("请在天枢主 App 听写。要返回天枢键盘插入结果，请开启「允许完全访问」。也可切到苹果键盘使用系统听写。"))
+            return
         }
-
-        if #available(iOS 17.0, *),
-           state.voiceStatus.isEmpty,
-           let settingsRect = canvasView.settingsButtonFrame,
-           settingsRect.width > 10 {
-            let overlay = SettingsAppIntentOverlayView { [weak self] in
-                self?.inKeyboardVoice.cancelActiveSession()
+        do {
+            if let result = try dictationStore.pending() {
+                coordinator.showDictationPanel(.result(result))
+            } else {
+                coordinator.showDictationPanel(.message("请手动打开天枢主 App，点「开始听写」。完成后返回当前输入框，再点这个听写键插入。也可切到苹果键盘使用系统听写。"))
             }
-            mountOverlay(overlay, into: &settingsIntentHost, frame: settingsRect)
-        } else {
-            settingsIntentHost?.view.isHidden = true
+        } catch {
+            coordinator.showDictationPanel(.message("暂时无法读取听写结果，请检查天枢键盘的「允许完全访问」后重试。"))
         }
-        #endif
     }
 
-    #if canImport(AppIntents)
-    private func mountOverlay<V: View>(_ rootView: V, into slot: inout UIViewController?, frame: CGRect) {
-        if let host = slot as? UIHostingController<V> {
-            host.rootView = rootView
-            host.view.frame = frame
-            host.view.isHidden = false
-        } else {
-            slot?.view.removeFromSuperview()
-            slot?.removeFromParent()
-            let host = UIHostingController(rootView: rootView)
-            host.view.backgroundColor = .clear
-            host.view.isOpaque = false
-            host.view.frame = frame
-            addChild(host)
-            canvasView.addSubview(host.view)
-            host.didMove(toParent: self)
-            slot = host
+    private func consumeDictation(insert: Bool) {
+        guard view.window != nil, coordinator.permitsVoice, hasFullAccess,
+              previewDocumentID == textDocumentProxy.documentIdentifier,
+              case .some(.result(let preview)) = coordinator.state.dictationPanel else {
+            closeDictationPanel()
+            return
+        }
+        do {
+            guard let result = try dictationStore.take(id: preview.id) else {
+                coordinator.showDictationPanel(.message("这条听写结果已变更、已用或超时。返回键盘后再打开听写查看。"))
+                return
+            }
+            if insert { coordinator.commitDictation(result.text) }
+            closeDictationPanel()
+        } catch {
+            coordinator.showDictationPanel(.message("暂时无法取用听写结果，请返回键盘后重试。"))
         }
     }
-    #endif
+
+    private func closeDictationPanel() {
+        previewDocumentID = nil
+        coordinator.showDictationPanel(nil)
+    }
 
     private func updateKeyboardHeight(percent: Int) {
         let baseH = KeyboardLayoutEngine.defaultHeaderPt + KeyboardLayoutEngine.defaultBodyPt
@@ -396,66 +334,5 @@ open class MigalaKeyboardViewController: UIInputViewController {
         }
     }
 
-    private func openContainingAppURL(_ url: URL) {
-        extensionContext?.open(url, completionHandler: nil)
-        // Modern `openURL:options:completionHandler:` responder-chain fallback for iOS 16/17
-        let modernSel = sel_registerName("openURL:options:completionHandler:")
-        var responder: UIResponder? = self
-        while let current = responder {
-            if current.responds(to: modernSel) {
-                typealias OpenFn = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
-                if let imp = current.method(for: modernSel) {
-                    let fn = unsafeBitCast(imp, to: OpenFn.self)
-                    fn(current, modernSel, url as NSURL, [:] as NSDictionary, nil)
-                }
-                return
-            }
-            responder = current.next
-        }
-    }
 }
-
-#if canImport(AppIntents)
-@available(iOS 17.0, *)
-private struct BootstrapAppIntentOverlayView: View {
-    let onTapped: () -> Void
-
-    var body: some View {
-        Button(intent: OpenHostSettingsIntent()) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                    onTapped()
-                }
-            }
-        )
-    }
-}
-
-@available(iOS 17.0, *)
-private struct SettingsAppIntentOverlayView: View {
-    let onTapped: () -> Void
-
-    var body: some View {
-        Button(intent: OpenHostSettingsIntent()) {
-            Color.white.opacity(0.015)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                    onTapped()
-                }
-            }
-        )
-    }
-}
-#endif
 #endif

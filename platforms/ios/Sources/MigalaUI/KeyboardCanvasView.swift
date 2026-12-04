@@ -131,8 +131,6 @@ public final class KeyboardCanvasView: UIView {
         var lastPoint: CGPoint
         var dragged = false
         var consumed = false
-        var heldVoice = false
-        var heldSpaceVoice = false
         var leftBounds = false
         var swipedUpSecondary = false
 
@@ -146,17 +144,16 @@ public final class KeyboardCanvasView: UIView {
 
     private var activePress: ActivePress?
     private var backspaceTimer: Timer?
-    private var voiceHoldWorkItem: DispatchWorkItem?
-    private var spaceVoiceWorkItem: DispatchWorkItem?
     private var candidateLongPressItem: DispatchWorkItem?
     private var secondaryHoldWorkItem: DispatchWorkItem?
+    private var cachedAccessibilityElements: [UIAccessibilityElement]?
 
-    public var settingsButtonFrame: CGRect? {
-        keys.first(where: { $0.control == "tool_settings" })?.bounds
-    }
+    private final class KeyAccessibilityElement: UIAccessibilityElement {
+        var activate: (() -> Bool)?
 
-    public var bootstrapButtonFrame: CGRect? {
-        keys.first(where: { $0.control == "voice_panel_bootstrap" })?.bounds
+        override func accessibilityActivate() -> Bool {
+            activate?() ?? false
+        }
     }
 
     public override init(frame: CGRect) {
@@ -172,24 +169,10 @@ public final class KeyboardCanvasView: UIView {
 
     public func update(panel: String, state: KeyboardUiState, darkMode: Bool) {
         let oldState = self.uiState
-        let panelChanged = self.panel != panel
         self.panel = panel
         self.uiState = state
         self.theme = ImeThemeTokens.resolve(preset: state.settings.themePreset, darkMode: darkMode)
         self.backgroundColor = UIColor(hexString: theme.background)
-
-        if oldState.voiceStatus == state.voiceStatus
-            && oldState.voiceSubtitle == state.voiceSubtitle
-            && oldState.voiceRecording == state.voiceRecording
-            && oldState.voiceError == state.voiceError
-            && oldState.voiceNeedsBootstrap == state.voiceNeedsBootstrap
-            && oldState.composition == state.composition
-            && oldState.predictions == state.predictions
-            && !panelChanged
-            && oldState.voiceLevel != state.voiceLevel {
-            setNeedsDisplay()
-            return
-        }
 
         if oldState.composition.candidates != state.composition.candidates || oldState.predictions != state.predictions {
             stripOffset = 0
@@ -207,6 +190,9 @@ public final class KeyboardCanvasView: UIView {
         recomputePreeditMetrics()
         rebuildKeys()
         setNeedsDisplay()
+        if (oldState.dictationPanel == nil) != (state.dictationPanel == nil), window != nil {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
     }
 
     public override func layoutSubviews() {
@@ -255,6 +241,47 @@ public final class KeyboardCanvasView: UIView {
                 (word as NSString).size(withAttributes: [.font: candFont]).width + 22
             }
         )
+        cachedAccessibilityElements = nil
+    }
+
+    public override var accessibilityElements: [Any]? {
+        get {
+            if let cachedAccessibilityElements { return cachedAccessibilityElements }
+            let elements = makeAccessibilityElements()
+            cachedAccessibilityElements = elements
+            return elements
+        }
+        set { super.accessibilityElements = newValue }
+    }
+
+    private func makeAccessibilityElements() -> [UIAccessibilityElement] {
+        keys.compactMap { key -> UIAccessibilityElement? in
+            let visible = key.bounds.intersection(key.clip ?? bounds).intersection(bounds)
+            guard !visible.isEmpty, isActionable(key) || key.control == "ai_badge" || key.control == "dictation_message" else {
+                return nil
+            }
+            let element = KeyAccessibilityElement(accessibilityContainer: self)
+            element.accessibilityFrameInContainerSpace = visible
+            element.accessibilityLabel = switch key.control {
+            case "toolbar_mic": "听写"
+            case "tool_dismiss": "收起键盘"
+            case "globe_switch": "切换键盘"
+            case "ai_badge": "文字重排已启用"
+            case "expand": "展开或收起候选"
+            default: key.label
+            }
+            if isActionable(key) {
+                element.accessibilityTraits = .button
+                element.activate = { [weak self] in
+                    guard let self, self.hitTestKey(at: CGPoint(x: visible.midX, y: visible.midY)) == key else { return false }
+                    self.activateKey(key)
+                    return true
+                }
+            } else {
+                element.accessibilityTraits = .staticText
+            }
+            return element
+        }
     }
 
     // MARK: - Palette (`KeyboardView.kt` 1:1 Surface Tokens)
@@ -277,8 +304,6 @@ public final class KeyboardCanvasView: UIView {
         let returnSurface: UIColor
         let returnPressed: UIColor
         let muted: UIColor
-        let voiceSurface: UIColor
-        let voiceErrorSurface: UIColor
         let separator: UIColor
         let candidateDivider: UIColor
         let shadow: UIColor
@@ -348,8 +373,6 @@ public final class KeyboardCanvasView: UIView {
             self.returnPressed = UIColor(red: ar * 0.82, green: ag * 0.82, blue: ab * 0.82, alpha: 1.0)
 
             self.muted = UIColor(hexString: isDark ? "#98989F" : "#555962")
-            self.voiceSurface = UIColor(hexString: isDark ? "#FF453A" : "#FF3B30")
-            self.voiceErrorSurface = UIColor(hexString: isDark ? "#6B4B24" : "#8A5B1C")
             self.separator = UIColor(hexString: isDark ? "#323236" : "#BEC3CE")
             self.candidateDivider = UIColor(hexString: isDark ? "#38383C" : "#C5CAD4")
             self.shadow = UIColor(hexString: theme.keyShadowColor)
@@ -370,8 +393,8 @@ public final class KeyboardCanvasView: UIView {
         let activeLeft: CGFloat = (useOneHanded && oneHanded == .right) ? bounds.width * 0.18 : 0
         let activeRight: CGFloat = (useOneHanded && oneHanded == .left) ? bounds.width * 0.82 : bounds.width
 
-        // Clean header strip (hidden during minimal voice mode for a unified clean canvas)
-        if uiState.voiceStatus.isEmpty {
+        // Hide the toolbar background while showing the dictation panel.
+        if uiState.dictationPanel == nil {
             ctx.setFillColor(p.headerSurface.cgColor)
             ctx.fill(CGRect(x: activeLeft, y: 0, width: activeRight - activeLeft, height: layoutEngine.headerHeight))
             ctx.setFillColor(p.separator.cgColor)
@@ -383,13 +406,8 @@ public final class KeyboardCanvasView: UIView {
         }
 
         // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty {
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.dictationPanel == nil {
             drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
-        }
-
-        // Minimal centered floating voice capsule (`v1.2.2`)
-        if !uiState.voiceStatus.isEmpty {
-            drawVoicePanel(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
         // Render all keys & vector icons
@@ -474,74 +492,11 @@ public final class KeyboardCanvasView: UIView {
         }
     }
 
-    private func drawVoicePanel(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
-        let availW = max(120, rightEdge - leftEdge)
-        let btnH = min(66, bounds.height * 0.34)
-        let btnTop = max(8, max(bounds.height - 14, btnH) - btnH)
-
-        let hasLivePreview = !uiState.voiceSubtitle.isEmpty
-        let maxCardW: CGFloat = (uiState.voiceError || uiState.voiceNeedsBootstrap || hasLivePreview) ? 292 : 216
-        let cardW = min(min(max(availW - 40, 156), maxCardW), availW - 20)
-        let cardH = min(hasLivePreview ? 88 : 76, max(48, btnTop - 14))
-        let cx = (leftEdge + rightEdge) / 2.0
-        let cy = btnTop * 0.52
-        let cardRect = CGRect(x: cx - cardW / 2.0, y: cy - cardH / 2.0, width: cardW, height: cardH)
-
-        UIBezierPath(roundedRect: cardRect.offsetBy(dx: 0, dy: 1.0), cornerRadius: 18).fill(with: p.shadow)
-        UIBezierPath(roundedRect: cardRect, cornerRadius: 18).fill(with: p.surface)
-
-        let waveCy = cardRect.minY + cardH * (hasLivePreview ? 0.30 : 0.38)
-        if uiState.voiceRecording {
-            let norm = min(max(CGFloat(uiState.voiceLevel) / 9000.0, 0.08), 1.0)
-            let weights: [CGFloat] = [0.32, 0.54, 0.78, 0.96, 1.0, 0.94, 0.76, 0.52, 0.30]
-            let barW: CGFloat = 3.2
-            let step: CGFloat = 7.2
-            let startX = cx - CGFloat(weights.count - 1) * step / 2.0
-            for (i, w) in weights.enumerated() {
-                let x = startX + CGFloat(i) * step
-                let halfH = 2.8 + 10.5 * norm * w
-                let barRect = CGRect(x: x - barW / 2.0, y: waveCy - halfH, width: barW, height: halfH * 2.0)
-                UIBezierPath(roundedRect: barRect, cornerRadius: 1.6).fill(with: p.voiceSurface)
-            }
-        } else {
-            let circleColor = uiState.voiceError ? p.voiceErrorSurface.withAlphaComponent(36.0 / 255.0) : p.accentPill
-            UIBezierPath(ovalIn: CGRect(x: cx - 13, y: waveCy - 13, width: 26, height: 26)).fill(with: circleColor)
-            drawMicrophone(ctx: ctx, bounds: CGRect(x: cx - 9, y: waveCy - 9, width: 18, height: 18), scale: 0.72, color: p.muted)
-        }
-
-        let conciseStatus: String
-        if uiState.voiceError {
-            conciseStatus = uiState.voiceStatus
-        } else if uiState.voiceStatus.contains("松开") {
-            conciseStatus = "正在录音 · 松开上屏"
-        } else if uiState.voiceRecording {
-            conciseStatus = "正在录音…"
-        } else {
-            conciseStatus = uiState.voiceStatus
-        }
-        if hasLivePreview {
-            let statusRect = CGRect(x: cardRect.minX + 12, y: cardRect.minY + cardH * 0.50, width: cardW - 24, height: 18)
-            let subRect = CGRect(x: cardRect.minX + 12, y: cardRect.minY + cardH * 0.71, width: cardW - 24, height: 18)
-            let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
-            drawLabel(conciseStatus, in: statusRect, size: 12.5, color: titleColor, bold: true, shrink: true)
-            drawLabel(uiState.voiceSubtitle, in: subRect, size: 11.5, color: p.muted, bold: false, shrink: true)
-        } else {
-            let statusRect = CGRect(
-                x: cardRect.minX + 12,
-                y: cardRect.minY + cardH * 0.60,
-                width: cardW - 24,
-                height: max(16, cardRect.maxY - 6 - (cardRect.minY + cardH * 0.60))
-            )
-            let titleColor = uiState.voiceError ? p.voiceErrorSurface : p.foreground
-            drawLabel(conciseStatus, in: statusRect, size: 13.5, color: titleColor, bold: true, shrink: true)
-        }
-    }
-
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
         var visualBounds = key.bounds
         // Keep full 0..50pt touch bounds for Chinese header candidates & expand button, while shifting
         // their visual box below the 14pt compact pinyin strip (`14..50pt` = `36pt` clean visual box)
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.dictationPanel == nil
             && visualBounds.minY == 0 && visualBounds.maxY == layoutEngine.headerHeight
             && (key.gesture == .stripScroll || key.control == "expand" || key.action == .clear) {
             visualBounds.origin.y = layoutEngine.preeditHeight
@@ -565,33 +520,20 @@ public final class KeyboardCanvasView: UIView {
             return
         }
 
-        if key.control == "voice_panel_primary"
-            || key.control == "voice_panel_bootstrap"
-            || key.control == "voice_panel_cancel"
-            || key.control == "voice_panel_back" {
-            let inset = keyRect.insetBy(dx: 3, dy: 3)
-            let r: CGFloat = 15
-            UIBezierPath(roundedRect: inset.offsetBy(dx: 0, dy: 1.2), cornerRadius: r).fill(with: p.shadow)
-            if key.control == "voice_panel_primary" || key.control == "voice_panel_bootstrap" {
-                let base = uiState.voiceRecording ? p.voiceSurface : p.returnSurface
-                UIBezierPath(roundedRect: inset, cornerRadius: r).fill(with: down ? p.returnPressed : base)
-                let primaryText: String
-                if key.control == "voice_panel_bootstrap" {
-                    primaryText = "打开天枢"
-                } else if uiState.voiceRecording {
-                    primaryText = "■  说完了"
-                } else if uiState.voiceError {
-                    primaryText = "重新开始"
-                } else if uiState.voiceStatus.contains("识别") {
-                    primaryText = "正在识别…"
-                } else {
-                    primaryText = "说完了"
-                }
-                drawLabel(primaryText, in: inset, size: 17, color: .white, bold: true, shrink: true)
-            } else {
-                UIBezierPath(roundedRect: inset, cornerRadius: r).fill(with: down ? p.pressed : p.controlSurface)
-                drawLabel(key.label, in: inset, size: 16, color: p.foreground, bold: true, shrink: true)
-            }
+        if key.control == "dictation_message" {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .natural
+            paragraph.lineBreakMode = .byWordWrapping
+            (key.label as NSString).draw(
+                with: keyRect.insetBy(dx: 8, dy: 8),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 16),
+                    .foregroundColor: p.foreground,
+                    .paragraphStyle: paragraph,
+                ],
+                context: nil
+            )
             return
         }
 
@@ -605,13 +547,13 @@ public final class KeyboardCanvasView: UIView {
         let functionKey = key.gesture == .sideScroll
             || key.action == .backspace
             || key.action == .clear
-            || key.action == .voice
+            || key.control == "dictation_button"
             || key.action == .returnPanel
             || isSwitchAction
             || key.action == .pinyin("'")
             || key.control == "shift"
             || key.control.hasPrefix("tab")
-        let primaryReturn = (key.action == .enter && key.label != "换行")
+        let primaryReturn = (key.action == .enter && key.label != "换行") || key.action == .insertDictation
 
         ctx.saveGState()
         if let clip = key.clip {
@@ -626,9 +568,7 @@ public final class KeyboardCanvasView: UIView {
             UIBezierPath(roundedRect: keyRect.offsetBy(dx: 0, dy: theme.keyShadowAlpha), cornerRadius: radius).fill(with: p.shadow)
 
             let fill: UIColor
-            if key.action == .voice && uiState.voiceRecording {
-                fill = p.voiceSurface
-            } else if primaryReturn {
+            if primaryReturn {
                 fill = down ? p.returnPressed : p.returnSurface
             } else if down {
                 fill = p.pressed
@@ -693,8 +633,6 @@ public final class KeyboardCanvasView: UIView {
         let textColor: UIColor
         if primaryReturn {
             textColor = .white
-        } else if key.plain && !uiState.voiceStatus.isEmpty {
-            textColor = .white
         } else if key.mutedText {
             textColor = p.muted
         } else if key.control == "ai_badge" || key.aiHighlight {
@@ -708,14 +646,8 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if key.hint.isEmpty {
-            if key.action == .voice {
-                if uiState.voiceRecording && (!key.plain || !uiState.voiceStatus.isEmpty) {
-                    let sq = CGRect(x: keyRect.midX - 5.5, y: keyRect.midY - 5.5, width: 11, height: 11)
-                    UIBezierPath(roundedRect: sq, cornerRadius: 2).fill(with: .white)
-                } else {
-                    let scale: CGFloat = key.plain ? 0.82 : 1.0
-                    drawMicrophone(ctx: ctx, bounds: keyRect, scale: scale, color: scale < 1.0 ? p.muted : p.foreground)
-                }
+            if key.action == .showDictation {
+                drawMicrophone(ctx: ctx, bounds: keyRect, scale: 0.82, color: down ? p.accent : p.muted)
             } else if key.control == "mode_icon" {
                 drawInputModeIcon(ctx: ctx, bounds: key.bounds, mode: uiState.settings.chineseMode, color: p.accent)
             } else if key.control == "tool_phrases" {
@@ -729,8 +661,6 @@ public final class KeyboardCanvasView: UIView {
                     mode: uiState.settings.oneHanded,
                     color: (key.accent || down) ? p.accent : p.muted
                 )
-            } else if key.plain && key.action == .openSettings && key.control != "ai_badge" {
-                drawSettingsIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.plain && key.action == .dismissKeyboard {
                 drawDismissKeyboardIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.control == "globe_switch" {
@@ -983,26 +913,6 @@ public final class KeyboardCanvasView: UIView {
         ctx.strokePath()
     }
 
-    private func drawSettingsIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
-        let cx = bounds.midX
-        let cy = bounds.midY
-        configureStroke(ctx, color: color, width: 1.55)
-        let halfW: CGFloat = 7
-        let ys: [CGFloat] = [cy - 4.6, cy, cy + 4.6]
-        let knobXs: [CGFloat] = [cx - 2.2, cx + 2.6, cx - 0.8]
-        let r: CGFloat = 1.85
-        for i in 0..<3 {
-            let y = ys[i]
-            let kx = knobXs[i]
-            ctx.move(to: CGPoint(x: cx - halfW, y: y))
-            ctx.addLine(to: CGPoint(x: kx - r, y: y))
-            ctx.move(to: CGPoint(x: kx + r, y: y))
-            ctx.addLine(to: CGPoint(x: cx + halfW, y: y))
-            ctx.strokePath()
-            ctx.strokeEllipse(in: CGRect(x: kx - r, y: y - r, width: r * 2, height: r * 2))
-        }
-    }
-
     private func drawDismissKeyboardIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
         let cx = bounds.midX
         let cy = bounds.midY
@@ -1140,32 +1050,17 @@ public final class KeyboardCanvasView: UIView {
         return ch.isASCII && ch.isLetter
     }
 
-    private func isHoldableVoiceKey(_ key: LayoutKey?) -> Bool {
-        guard let key else { return false }
-        return key.action == .voice && key.control != "voice_panel_back"
-    }
-
-    // MARK: - Multi-Touch Rollover, Swipe-Up Secondary, Cursor Slide & Spacebar Push-to-Talk
+    // MARK: - Multi-Touch Rollover, Swipe-Up Secondary & Cursor Slide
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let pt = touch.location(in: self)
-            let hit = hitTestKey(at: pt)
-
+            guard let hit = hitTestKey(at: pt) else { continue }
             if let existing = activePress {
-                if isHoldableVoiceKey(existing.key) || existing.heldSpaceVoice {
-                    if hit == nil || (hit?.action == nil && (hit?.control.isEmpty ?? true)) {
-                        return
-                    }
-                    cancelTimers()
-                    onAction?(.voiceCancel)
-                    activePress = nil
-                } else {
-                    finishPress(existing, at: existing.lastPoint, event: event)
-                }
+                if existing.key.action == .showDictation || existing.key.control == "dictation_button" { continue }
+                finishPress(existing, at: existing.lastPoint, event: event)
             }
 
-            guard let hit else { continue }
             if hit.action == .nextInputMode, let event {
                 onNextInputModeTouch?(self, event)
                 return
@@ -1180,11 +1075,6 @@ public final class KeyboardCanvasView: UIView {
 
             if hit.gesture == .backspace {
                 scheduleBackspaceRepeat()
-            } else if isHoldableVoiceKey(hit) && !uiState.privateInput {
-                onAction?(.voiceDown)
-                scheduleVoiceHold(for: press)
-            } else if hit.gesture == .cursorAndSpaceVoice && !uiState.privateInput && !uiState.composition.active && uiState.voiceStatus.isEmpty {
-                scheduleSpacebarPushToTalk(for: press)
             } else if case .select(_, let cand) = hit.action, MigalaPanels.isChinese(panel) {
                 scheduleCandidateLongPress(candidate: cand, for: press)
             } else if hit.gesture == .tap && hit.secondaryAction != nil {
@@ -1198,19 +1088,6 @@ public final class KeyboardCanvasView: UIView {
         let pt = press.touch.location(in: self)
         let dx = pt.x - press.startPoint.x
         let dy = pt.y - press.startPoint.y
-
-        if isHoldableVoiceKey(press.key) || press.heldSpaceVoice {
-            let swipeLeft = dx < -24 && abs(dx) > abs(dy)
-            let swipeUp = press.heldSpaceVoice && dy < -32 && abs(dy) > abs(dx)
-            if !press.consumed && (swipeLeft || swipeUp) {
-                press.consumed = true
-                cancelTimers()
-                onAction?(.voiceCancel)
-                activePress = nil
-                setNeedsDisplay()
-            }
-            return
-        }
 
         if press.key.gesture == .tap {
             if press.key.secondaryAction != nil && !press.consumed {
@@ -1295,7 +1172,7 @@ public final class KeyboardCanvasView: UIView {
                 rebuildKeys()
                 setNeedsDisplay()
             }
-        case .cursorAndSpaceVoice:
+        case .cursorSlide:
             if abs(dx) > 10 || press.dragged {
                 press.dragged = true
                 cancelTimers()
@@ -1325,9 +1202,6 @@ public final class KeyboardCanvasView: UIView {
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         cancelTimers()
-        if let press = activePress, (isHoldableVoiceKey(press.key) || press.heldSpaceVoice), !press.consumed {
-            onAction?(.voiceCancel)
-        }
         activePress = nil
         setNeedsDisplay()
     }
@@ -1337,23 +1211,6 @@ public final class KeyboardCanvasView: UIView {
         activePress = nil
         defer { setNeedsDisplay() }
 
-        if press.heldSpaceVoice {
-            if !press.consumed {
-                onAction?(.voiceRelease)
-            }
-            return
-        }
-        if isHoldableVoiceKey(press.key) {
-            if !press.consumed {
-                if press.heldVoice {
-                    onAction?(.voiceRelease)
-                } else if !press.leftBounds {
-                    onAction?(.voice)
-                }
-            }
-            return
-        }
-
         guard !press.dragged, !press.consumed else { return }
 
         let key = press.key
@@ -1362,7 +1219,16 @@ public final class KeyboardCanvasView: UIView {
             return
         }
         guard !press.leftBounds else { return }
+        // Dictation preview and insertion are explicit taps, including when another finger lands.
+        if key.action == .showDictation || key.control == "dictation_button" {
+            guard hitTestKey(at: point) == key else { return }
+        }
+        if key.gesture == .backspace { return } // Already dispatched in touchesBegan.
+        activateKey(key)
+    }
 
+    private func activateKey(_ key: LayoutKey) {
+        defer { setNeedsDisplay() }
         if key.control == "expand" {
             expanded.toggle()
             rebuildKeys()
@@ -1386,10 +1252,6 @@ public final class KeyboardCanvasView: UIView {
             rebuildKeys()
             return
         }
-        if key.gesture == .backspace {
-            return // First backspace already dispatched in touchesBegan
-        }
-
         if let action = key.action {
             if case .select = action, expanded {
                 expanded = false
@@ -1408,10 +1270,14 @@ public final class KeyboardCanvasView: UIView {
         }
     }
 
+    private func isActionable(_ key: LayoutKey) -> Bool {
+        key.action != nil || key.control == "expand" || key.control == "shift" || key.control.hasPrefix("tab:")
+    }
+
     private func hitTestKey(at point: CGPoint) -> LayoutKey? {
         for key in keys.reversed() {
             if let clip = key.clip, !clip.contains(point) { continue }
-            if key.bounds.contains(point) {
+            if key.bounds.contains(point), isActionable(key) || key.gesture == .sideScroll {
                 return key
             }
         }
@@ -1426,30 +1292,6 @@ public final class KeyboardCanvasView: UIView {
                 self?.onAction?(.backspace)
             }
         }
-    }
-
-    private func scheduleVoiceHold(for press: ActivePress) {
-        let item = DispatchWorkItem { [weak self] in
-            guard let self, self.activePress === press, !press.dragged, !press.consumed else { return }
-            press.heldVoice = true
-            self.triggerHaptic(heavy: true)
-            self.onAction?(.voiceHold)
-        }
-        voiceHoldWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(220), execute: item)
-    }
-
-    private func scheduleSpacebarPushToTalk(for press: ActivePress) {
-        let item = DispatchWorkItem { [weak self] in
-            guard let self, self.activePress === press, !press.dragged, !press.consumed else { return }
-            press.heldSpaceVoice = true
-            self.triggerHaptic(heavy: true)
-            self.onAction?(.voiceDown)
-            self.onAction?(.voiceHold)
-            self.setNeedsDisplay()
-        }
-        spaceVoiceWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(260), execute: item)
     }
 
     private func scheduleCandidateLongPress(candidate: Candidate, for press: ActivePress) {
@@ -1480,10 +1322,6 @@ public final class KeyboardCanvasView: UIView {
     private func cancelTimers() {
         backspaceTimer?.invalidate()
         backspaceTimer = nil
-        voiceHoldWorkItem?.cancel()
-        voiceHoldWorkItem = nil
-        spaceVoiceWorkItem?.cancel()
-        spaceVoiceWorkItem = nil
         candidateLongPressItem?.cancel()
         candidateLongPressItem = nil
         secondaryHoldWorkItem?.cancel()

@@ -2,23 +2,15 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// One Apple Speech task per recording. Call start, append, finish, and cancel on the same serial queue.
+/// One Apple Speech task per recording. The returned buffer sink is called by the audio tap.
+@MainActor
 public final class AppleOnDeviceSpeechEngine {
-    private static let sampleRate = 16_000
-    private let lock = NSLock()
-    private let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1)!
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var recognition: SpeechRecognitionUtterance?
 
-    public static let offlineUnavailableMessage = "请在系统设置 → 通用 → 键盘启用听写，再用苹果键盘试一次中文听写。设备或语言不支持端侧识别时，天枢语音不可用。"
-
-    public static let offlineKeyboardHint = "在系统设置 → 通用 → 键盘启用听写，用苹果键盘试说中文。"
-
-    public static var isAvailableOnDevice: Bool {
-        resolveOnDeviceRecognizer() != nil
-    }
+    public nonisolated static let offlineUnavailableMessage = "系统端侧语音当前不可用。请在系统设置 → 通用 → 键盘启用听写，再用苹果键盘试一次中文听写。"
 
     private static func resolveOnDeviceRecognizer() -> SFSpeechRecognizer? {
         for id in ["zh-CN", "zh-Hans-CN", "zh-TW", "zh-HK"] {
@@ -33,7 +25,10 @@ public final class AppleOnDeviceSpeechEngine {
         return nil
     }
 
-    public func start(onPartial: @escaping (String) -> Void, onFailure: @escaping () -> Void) throws {
+    public func start(
+        onResult: @escaping (String, Bool) -> Void,
+        onFailure: @escaping (Error) -> Void
+    ) throws -> (AVAudioPCMBuffer) -> Void {
         cancel()
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
             throw EngineError.permissionRequired
@@ -49,59 +44,56 @@ public final class AppleOnDeviceSpeechEngine {
         request.addsPunctuation = true
 
         let utterance = SpeechRecognitionUtterance()
-        lock.withLock { recognition = utterance }
+        recognition = utterance
         self.recognizer = recognizer
         self.request = request
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            guard let self else { return }
-            let update = self.lock.withLock { () -> SpeechRecognitionUtterance.Update? in
-                guard self.recognition === utterance else { return nil }
-                return utterance.receive(
-                    result?.bestTranscription.formattedString,
-                    isFinal: result?.isFinal == true,
-                    error: error
-                )
-            }
-            switch update {
-            case .preview(let text): onPartial(text)
-            case .failure: onFailure()
-            case nil: break
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal == true
+            Task { @MainActor in
+                guard let self, self.recognition === utterance else { return }
+                switch utterance.receive(text, isFinal: isFinal, error: error) {
+                case .preview(let text): onResult(text, isFinal)
+                case .failure: if let error { onFailure(error) }
+                case nil: break
+                }
             }
         }
+        return Self.makeBufferSink(request)
     }
 
-    public func append(samples: [Int16]) {
-        guard let request, !samples.isEmpty,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
-              let samplesOut = buffer.floatChannelData?[0] else { return }
-        buffer.frameLength = AVAudioFrameCount(samples.count)
-        for (index, sample) in samples.enumerated() {
-            samplesOut[index] = Float(sample) / 32768
-        }
-        request.append(buffer)
+    private nonisolated static func makeBufferSink(
+        _ request: SFSpeechAudioBufferRecognitionRequest
+    ) -> (AVAudioPCMBuffer) -> Void {
+        { buffer in request.append(buffer) }
     }
 
-    public func finish() throws -> String? {
-        guard let utterance = lock.withLock({ recognition }) else { return nil }
-        defer { cancel() }
+    public func finish() async throws -> String? {
+        guard let utterance = recognition else { return nil }
+        let completion = utterance.completed
         request?.endAudio()
-        // A partial is the fallback if the final callback exceeds this bounded wait.
-        _ = utterance.completed.wait(timeout: .now() + .milliseconds(750))
-        return try lock.withLock { try utterance.takeTranscript() }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                // Use the latest partial when the final callback exceeds the bounded wait.
+                _ = completion.wait(timeout: .now() + .milliseconds(750))
+                continuation.resume()
+            }
+        }
+        guard recognition === utterance else { return nil }
+        defer { cancel() }
+        return try utterance.takeTranscript()
     }
 
     public func cancel() {
-        lock.withLock {
-            recognition?.cancel()
-            recognition = nil
-        }
+        recognition?.cancel()
+        recognition = nil
         request = nil
         task?.cancel()
         task = nil
         recognizer = nil
     }
 
-    deinit { cancel() }
+    deinit { task?.cancel() }
 
     public init() {}
 
@@ -112,9 +104,9 @@ public final class AppleOnDeviceSpeechEngine {
         var errorDescription: String? {
             switch self {
             case .permissionRequired:
-                return "请打开天枢输入法，在离线语音区开启系统语音识别权限。"
+                return "请在系统设置中允许天枢使用语音识别。"
             case .unavailable:
-                return AppleOnDeviceSpeechEngine.offlineKeyboardHint
+                return AppleOnDeviceSpeechEngine.offlineUnavailableMessage
             }
         }
     }
