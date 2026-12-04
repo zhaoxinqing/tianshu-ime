@@ -90,6 +90,7 @@ public final class KeyboardLayoutEngine {
     public private(set) var gridLimit: CGFloat = 0
 
     private var keys: [LayoutKey] = []
+    private let expandedCandidateWidth: ((String, Bool) -> CGFloat)?
     private let expandedCandidateHeight: (String, Bool, CGFloat) -> CGFloat
 
     private let t9Labels = ["1", "2 abc", "3 def", "4 ghi", "5 jkl", "6 mno", "7 pqrs", "8 tuv", "9 wxyz"]
@@ -135,9 +136,11 @@ public final class KeyboardLayoutEngine {
 
     public init(
         pointScale: CGFloat = 1.0,
+        expandedCandidateWidth: ((String, Bool) -> CGFloat)? = nil,
         expandedCandidateHeight: @escaping (String, Bool, CGFloat) -> CGFloat = { _, _, _ in 0 }
     ) {
         self.pt = pointScale
+        self.expandedCandidateWidth = expandedCandidateWidth
         self.expandedCandidateHeight = expandedCandidateHeight
     }
 
@@ -553,13 +556,15 @@ public final class KeyboardLayoutEngine {
             for (index, candidate) in candidates.enumerated() {
                 let promoted = index == 0 && state.aiPromotedText == candidate.text
                 let label = promoted ? "✦ \(candidate.text)" : candidate.text
+                let bold = index == 0 || candidate.pinned || promoted
+                let desiredWidth = expandedCandidateWidth?(label, bold) ?? candidateWidth(label)
                 let span = label.contains(where: \.isNewline) ? columns :
-                    min(columns, max(1, Int(ceil(candidateWidth(label) / cellWidth))))
+                    min(columns, max(1, Int(ceil(desiredWidth / cellWidth))))
                 if occupiedColumns + span > columns { finishRow() }
                 let left = gridLeft + CGFloat(occupiedColumns) * cellWidth
                 let cellSpan = min(CGFloat(span) * cellWidth, width - left)
                 if span == columns {
-                    rowHeight = max(rowHeight, expandedCandidateHeight(label, index == 0 || candidate.pinned || promoted, cellSpan))
+                    rowHeight = max(rowHeight, expandedCandidateHeight(label, bold, cellSpan))
                 }
                 cells.append(CGRect(x: left, y: rowTop, width: cellSpan, height: rowHeight))
                 occupiedColumns += span

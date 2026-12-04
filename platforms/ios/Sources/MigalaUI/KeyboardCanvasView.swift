@@ -107,9 +107,14 @@ public final class KeyboardCanvasView: UIView {
     public var onAction: ((KeyboardAction) -> Void)?
     public var onNextInputModeTouch: ((UIView, UIEvent) -> Void)?
 
-    private lazy var layoutEngine = KeyboardLayoutEngine { [weak self] label, bold, width in
-        self?.expandedCandidateHeight(label, bold: bold, width: width) ?? 0
-    }
+    private lazy var layoutEngine = KeyboardLayoutEngine(
+        expandedCandidateWidth: { [weak self] label, bold in
+            self?.expandedCandidateWidth(label, bold: bold) ?? 0
+        },
+        expandedCandidateHeight: { [weak self] label, bold, width in
+            self?.expandedCandidateHeight(label, bold: bold, width: width) ?? 0
+        }
+    )
     private var panel: String = MigalaPanels.chinese
     private var uiState = KeyboardUiState()
     private var theme = ImeThemeTokens.resolve(preset: .iosMinimal, darkMode: false)
@@ -1073,10 +1078,18 @@ public final class KeyboardCanvasView: UIView {
         paragraph.lineBreakMode = .byCharWrapping
         paragraph.alignment = .center
         return [
-            .font: UIFont.systemFont(ofSize: 18 * theme.fontScale, weight: bold ? .bold : .regular),
+            .font: expandedCandidateFont(bold: bold),
             .foregroundColor: color,
             .paragraphStyle: paragraph,
         ]
+    }
+
+    private func expandedCandidateFont(bold: Bool) -> UIFont {
+        UIFont.systemFont(ofSize: 18 * theme.fontScale, weight: bold ? .bold : .regular)
+    }
+
+    private func expandedCandidateWidth(_ label: String, bold: Bool) -> CGFloat {
+        ceil((label as NSString).size(withAttributes: [.font: expandedCandidateFont(bold: bold)]).width) + 12
     }
 
     private func expandedCandidateHeight(_ label: String, bold: Bool, width: CGFloat) -> CGFloat {
