@@ -1,4 +1,9 @@
-use std::{collections::HashMap, fs::File, path::Path, sync::Mutex};
+use std::{
+    collections::HashMap,
+    fs::File,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
 
 use memmap2::Mmap;
 
@@ -193,12 +198,7 @@ impl NeuralLm {
             .collect()
     }
 
-    /// Compute length-normalized conditional log-likelihood `1/|C| * log P(C | context)`
-    /// for each candidate using incremental KV caching and shared prefix deduplication.
-    pub fn score_candidates(&self, context: &str, candidates: &[&str]) -> Vec<f32> {
-        if candidates.is_empty() {
-            return Vec::new();
-        }
+    fn cached_context(&self, context: &str) -> MutexGuard<'_, CachedContext> {
         let ctx_chars: String = context
             .chars()
             .rev()
@@ -210,7 +210,7 @@ impl NeuralLm {
         let mut ctx_tokens = Vec::with_capacity(1 + ctx_chars.chars().count());
         ctx_tokens.push(self.cfg.cls_id);
         ctx_tokens.extend(self.tokenize(&ctx_chars));
-        if ctx_tokens.len() >= self.cfg.n_ctx - 8 {
+        if ctx_tokens.len() >= self.cfg.n_ctx.saturating_sub(8) {
             let keep = self.cfg.n_ctx.saturating_sub(10);
             let tail = ctx_tokens[ctx_tokens.len() - keep..].to_vec();
             ctx_tokens.clear();
@@ -222,30 +222,34 @@ impl NeuralLm {
             .cache
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let common = guard
-            .tokens
-            .iter()
-            .zip(ctx_tokens.iter())
-            .take_while(|(a, b)| a == b)
-            .count();
-
-        if common != ctx_tokens.len() || guard.last_log_probs.is_empty() {
-            // Recompute only the uncached suffix of the context!
-            let start_pos = if common == ctx_tokens.len() {
-                ctx_tokens.len() - 1
-            } else {
-                common
-            };
+        if guard.tokens != ctx_tokens || guard.last_log_probs.is_empty() {
+            let common = guard
+                .tokens
+                .iter()
+                .zip(&ctx_tokens)
+                .take_while(|(a, b)| a == b)
+                .count();
+            // On backspace, the prefix KV is still valid but its final logits weren't saved.
+            let start_pos = common.min(ctx_tokens.len() - 1);
             guard.kv.len = start_pos;
             let mut hidden = vec![0.0f32; self.cfg.n_embd];
             for (offset, &tok) in ctx_tokens[start_pos..].iter().enumerate() {
                 let pos = start_pos + offset;
                 self.forward_token(tok, pos, &mut guard.kv, &mut hidden);
             }
-            guard.tokens = ctx_tokens.clone();
             guard.last_log_probs = self.lm_head_log_probs(&hidden);
+            guard.tokens = ctx_tokens;
         }
+        guard
+    }
 
+    /// Compute length-normalized conditional log-likelihood `1/|C| * log P(C | context)`
+    /// for each candidate using incremental KV caching and shared prefix deduplication.
+    pub fn score_candidates(&self, context: &str, candidates: &[&str]) -> Vec<f32> {
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let guard = self.cached_context(context);
         let ctx_len = guard.tokens.len();
         let base_log_probs = &guard.last_log_probs;
         let tokenized: Vec<Vec<usize>> = candidates.iter().map(|c| self.tokenize(c)).collect();
@@ -317,16 +321,11 @@ impl NeuralLm {
             );
         }
 
-        // Prime KV cache on `context` via a fast 1-token dummy or first seed score, then inspect logits.
-        let _ = self.score_candidates(context, &[seeds.first().copied().unwrap_or("的")]);
-
         let mut neural_generated: Vec<String> = Vec::with_capacity(6);
         {
-            let guard = self
-                .cache
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if !guard.last_log_probs.is_empty() && guard.tokens.len() < self.cfg.n_ctx - 2 {
+            // Access logits under the same lock that selects their context.
+            let guard = self.cached_context(context);
+            if guard.tokens.len() < self.cfg.n_ctx.saturating_sub(2) {
                 // Find top-4 CJK next characters from `guard.last_log_probs`
                 let mut top4: [(usize, char, f32); 4] = [(0, '\0', f32::NEG_INFINITY); 4];
                 for &(tok_id, ch) in &self.cjk_tokens {
