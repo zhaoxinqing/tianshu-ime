@@ -29,14 +29,12 @@ public struct ExportDocumentFile: FileDocument {
 @MainActor
 public final class HostSettingsViewModel: ObservableObject {
     public enum ImportKind: Identifiable {
-        case voiceModelZip
         case rerankerModelZip
         case customSchemeJson
         case userDictTsv
 
         public var id: String {
             switch self {
-            case .voiceModelZip: return "voice_zip"
             case .rerankerModelZip: return "reranker_zip"
             case .customSchemeJson: return "scheme_json"
             case .userDictTsv: return "dict_tsv"
@@ -45,7 +43,6 @@ public final class HostSettingsViewModel: ObservableObject {
 
         public var progressTitle: String {
             switch self {
-            case .voiceModelZip: return "正在解压并自检离线语音模型…"
             case .rerankerModelZip: return "正在导入并自检文字重排模型…"
             case .customSchemeJson: return "正在校验自定义双拼键位…"
             case .userDictTsv: return "正在校验并合并个人词库…"
@@ -54,7 +51,7 @@ public final class HostSettingsViewModel: ObservableObject {
 
         public var allowedTypes: [UTType] {
             switch self {
-            case .voiceModelZip, .rerankerModelZip:
+            case .rerankerModelZip:
                 return [.zip, .archive, .data, .item]
             case .customSchemeJson:
                 return [.json, .plainText, .data, .item]
@@ -70,14 +67,10 @@ public final class HostSettingsViewModel: ObservableObject {
     @Published public var isSpeechAuthorized: Bool = false
     @Published public var isOnDevicePackReady: Bool = false
     @Published public var isPermissionDenied: Bool = false
-    @Published public var daemonState: VoiceDaemonState = VoiceDaemonState()
-    @Published public var installedVoiceModels: [VoiceModelStore.Model] = []
-    @Published public var activeVoiceModelId: String?
     @Published public var activeReranker: TextRerankerModelStore.Model?
     @Published public var rerankerDiagnosticText: String?
     @Published public var currentSchemeName: String = "天枢双拼（默认）"
     @Published public var bannerMessage: String?
-    @Published public var voiceImportStatus: String?
     @Published public var rerankerImportStatus: String?
     @Published public var alertTitle: String = ""
     @Published public var alertMessage: String?
@@ -97,11 +90,8 @@ public final class HostSettingsViewModel: ObservableObject {
     public let container: AppGroupContainer
     public let preferences: ImePreferences
     public let assetStore: LocalAssetStore
-    public let voiceStore: VoiceModelStore
     public let rerankerStore: TextRerankerModelStore
-    public let ipc: VoiceIpcBus
 
-    private var stateToken: UUID?
     private var bootstrapObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
 
@@ -118,25 +108,16 @@ public final class HostSettingsViewModel: ObservableObject {
             }
             return #"{"schemeId":"migala3","displayName":"天枢双拼","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
         }
-        self.voiceStore = VoiceModelStore(root: c.voiceModelsRoot)
         self.rerankerStore = TextRerankerModelStore(root: c.textRerankerModelsRoot)
-        self.ipc = VoiceIpcBus(container: c)
 
         let bundledDict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
         let bundledScheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
         _ = try? c.ensureStaticAssetsInstalled(bundledDictURL: bundledDict, bundledSchemeURL: bundledScheme)
 
-        ensureDaemonInitialized()
-        voiceStore.recover()
         refreshAll()
         // NOTE: Do NOT auto-start background microphone standby on launch!
         // v1.2.6 defaults to in-keyboard on-demand offline voice so Dynamic Island never shows a persistent yellow dot.
 
-        self.stateToken = DarwinNotifier.shared.observe(DarwinNotifier.voiceStateChanged) { [weak self] in
-            Task { @MainActor in
-                self?.daemonState = self?.ipc.readState() ?? VoiceDaemonState()
-            }
-        }
         self.bootstrapObserver = NotificationCenter.default.addObserver(
             forName: .migalaVoiceBootstrapRequested,
             object: nil,
@@ -144,11 +125,7 @@ public final class HostSettingsViewModel: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if self.settings.voiceEnginePreference == .sherpaOnly {
-                    self.requestVoicePermissionsAndStartStandby()
-                } else {
-                    self.authorizeInKeyboardOfflineVoice()
-                }
+                self.authorizeInKeyboardOfflineVoice()
             }
         }
         self.activeObserver = NotificationCenter.default.addObserver(
@@ -163,9 +140,6 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     deinit {
-        if let t = stateToken {
-            DarwinNotifier.shared.removeObserver(name: DarwinNotifier.voiceStateChanged, token: t)
-        }
         if let obs = bootstrapObserver {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -181,32 +155,8 @@ public final class HostSettingsViewModel: ObservableObject {
         isShowingImporter = true
     }
 
-    public func ensureDaemonInitialized() {
-        guard JumpFreeVoiceDaemon.shared == nil else { return }
-        #if canImport(ActivityKit)
-        let liveMgr: VoiceLiveActivityManaging?
-        if #available(iOS 16.2, *) {
-            liveMgr = SystemVoiceLiveActivityManager.shared
-        } else {
-            liveMgr = nil
-        }
-        #else
-        let liveMgr: VoiceLiveActivityManaging? = nil
-        #endif
-        JumpFreeVoiceDaemon.shared = JumpFreeVoiceDaemon(
-            container: container,
-            preferences: preferences,
-            voiceStore: voiceStore,
-            ipc: ipc,
-            liveActivity: liveMgr
-        )
-    }
-
     public func refreshAll() {
         settings = preferences.settings()
-        daemonState = ipc.readState()
-        installedVoiceModels = voiceStore.available()
-        activeVoiceModelId = voiceStore.active()?.id
         activeReranker = rerankerStore.active()
         if let scheme = try? assetStore.currentScheme() {
             currentSchemeName = scheme.usingFallback ? "\(scheme.name) · 自定义文件已损坏回退" : scheme.name
@@ -229,91 +179,6 @@ public final class HostSettingsViewModel: ObservableObject {
 
     public func saveSettings() {
         preferences.save(settings)
-    }
-
-    public func toggleVoiceStandby() {
-        if ipc.isDaemonWarm() {
-            JumpFreeVoiceDaemon.shared?.stopAll()
-            bannerMessage = "已关闭后台免跳转语音守护并释放麦克风"
-            refreshAll()
-            return
-        }
-        requestVoicePermissionsAndStartStandby()
-    }
-
-    public func autoWarmStandbyIfAlreadyAuthorized() {
-        guard settings.voiceStandbyPolicy != .onDemandOnly,
-              !ipc.isDaemonWarm(),
-              AVAudioSession.sharedInstance().recordPermission == .granted else {
-            return
-        }
-        ensureDaemonInitialized()
-        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                if case .success = result {
-                    self.bannerMessage = "后台免跳转语音已自动进入热待命，切回任意应用即可直接语音输入"
-                }
-                self.refreshAll()
-            }
-        }
-    }
-
-    public func requestVoicePermissionsAndStartStandby() {
-        ensureDaemonInitialized()
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
-            guard let self else { return }
-            guard micGranted else {
-                Task { @MainActor in
-                    self.presentAlert(title: "需要麦克风权限", message: "请在「系统设置 → 隐私与安全性 → 麦克风」中开启 Tianshu IME 的麦克风权限后再试。")
-                }
-                return
-            }
-            if self.settings.voiceEnginePreference != .sherpaOnly && self.voiceStore.active() == nil {
-                SFSpeechRecognizer.requestAuthorization { authStatus in
-                    if authStatus == .denied || authStatus == .restricted {
-                        Task { @MainActor in
-                            self.presentAlert(
-                                title: "需要本地语音识别权限",
-                                message: "未导入离线语音模型时使用 iOS 端侧语音识别。请在「系统设置 → 隐私与安全性 → 语音识别」开启权限，或在下方导入兼容的离线语音模型 ZIP。"
-                            )
-                        }
-                        return
-                    }
-                    self.startDaemonStandbyNow()
-                }
-            } else {
-                self.startDaemonStandbyNow()
-            }
-        }
-    }
-
-    private func startDaemonStandbyNow() {
-        // Pre-verify selected offline ASR engine so any missing SenseVoice / system dictation pack is caught immediately
-        let resolved = OfflineAsrResolver.makeEngine(preference: settings.voiceEnginePreference, voiceStore: voiceStore)
-        do {
-            try resolved.engine.load(modelDirectory: resolved.modelDirectory)
-            resolved.engine.close()
-        } catch {
-            Task { @MainActor in
-                self.presentAlert(title: "离线语音引擎未就绪", message: error.localizedDescription)
-                self.refreshAll()
-            }
-            return
-        }
-
-        JumpFreeVoiceDaemon.shared?.activateStandby { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                switch result {
-                case .success:
-                    self.bannerMessage = "✅ 免跳转语音守护已就绪（引擎：\(resolved.engine.engineDisplayName)）！切回任意聊天应用，点麦克风或长按空格即可直接说话上屏"
-                case .failure(let err):
-                    self.presentAlert(title: "启动免跳转守护失败", message: err.localizedDescription)
-                }
-                self.refreshAll()
-            }
-        }
     }
 
     /// One-tap permission grant for the default Hex-style In-Keyboard On-Demand Offline Voice:
@@ -362,11 +227,7 @@ public final class HostSettingsViewModel: ObservableObject {
         if url.host == "voice-permissions" {
             authorizeInKeyboardOfflineVoice()
         } else if url.host == "voice-daemon" {
-            if settings.voiceEnginePreference == .sherpaOnly {
-                requestVoicePermissionsAndStartStandby()
-            } else {
-                authorizeInKeyboardOfflineVoice()
-            }
+            authorizeInKeyboardOfflineVoice()
         } else {
             refreshAll()
         }
@@ -396,7 +257,6 @@ public final class HostSettingsViewModel: ObservableObject {
         let tempCopyURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("migala-pick-\(UUID().uuidString)-\(pickedURL.lastPathComponent)")
 
-        let vStore = self.voiceStore
         let rStore = self.rerankerStore
         let aStore = self.assetStore
 
@@ -428,21 +288,6 @@ public final class HostSettingsViewModel: ObservableObject {
                 if let copyErr { throw copyErr }
 
                 switch kind {
-                case .voiceModelZip:
-                    let model = try vStore.importArchive(at: tempCopyURL) { stagingDir in
-                        if SherpaOnnxCRuntime.isAvailable {
-                            let engine = SherpaOnnxAsrEngine()
-                            try engine.load(modelDirectory: stagingDir)
-                            try engine.selfTest()
-                            engine.close()
-                        }
-                    }
-                    let mb = String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)
-                    let onnxStatus = SherpaOnnxCRuntime.isAvailable ? "已通过 1 秒静音 ONNX 推理自检" : "模型文件已校验落盘"
-                    succeeded = true
-                    title = "语音模型导入成功"
-                    detail = "已激活 \(model.family) 离线语音模型（\(mb) MB，\(onnxStatus)）。"
-
                 case .rerankerModelZip:
                     let model = try rStore.importArchive(at: tempCopyURL)
                     let mb = String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)
@@ -470,13 +315,7 @@ public final class HostSettingsViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.isBusy = false
-                if kind == .voiceModelZip {
-                    self.voiceImportStatus = (succeeded ? "✅ " : "❌ ") + detail
-                    if succeeded && self.settings.voiceEnginePreference == .appleOnDeviceOnly {
-                        self.settings.voiceEnginePreference = .autoPreferSenseVoice
-                        self.saveSettings()
-                    }
-                } else if kind == .rerankerModelZip {
+                if kind == .rerankerModelZip {
                     self.rerankerImportStatus = (succeeded ? "✅ " : "❌ ") + detail
                     if succeeded && !self.settings.neuralRerankEnabled {
                         self.settings.neuralRerankEnabled = true
@@ -744,89 +583,6 @@ public struct MigalaHostRootView: View {
                 }
             }
 
-            DisclosureGroup("进阶选项：外部离线语音模型与后台待命") {
-                Text("iOS 系统内置语音使用系统中文离线包。使用已导入的外部语音模型时，请开启后台待命。后台待命期间，系统会显示麦克风指示。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
-
-                Picker("离线语音引擎", selection: $vm.settings.voiceEnginePreference) {
-                    ForEach(VoiceEnginePreference.allCases, id: \.self) { pref in
-                        Text(pref.displayName).tag(pref)
-                    }
-                }
-                .onChange(of: vm.settings.voiceEnginePreference) { _ in vm.saveSettings() }
-
-                let warm = vm.ipc.isDaemonWarm()
-                Button {
-                    vm.toggleVoiceStandby()
-                } label: {
-                    Label(
-                        warm ? "关闭后台语音待命" : "开启后台语音待命",
-                        systemImage: warm ? "stop.circle.fill" : "waveform.circle"
-                    )
-                    .foregroundStyle(warm ? .red : .blue)
-                }
-
-                Picker("后台保活策略", selection: $vm.settings.voiceStandbyPolicy) {
-                    ForEach(VoiceStandbyPolicy.allCases, id: \.self) { policy in
-                        Text(policy.displayName).tag(policy)
-                    }
-                }
-                .onChange(of: vm.settings.voiceStandbyPolicy) { _ in vm.saveSettings() }
-
-                ForEach(vm.installedVoiceModels, id: \.id) { model in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("✅ 已安装：\(model.family) 离线模型 (\(String(format: "%.1f", Double(model.sizeBytes) / 1_048_576.0)) MB)")
-                                .font(.subheadline.weight(.semibold))
-                            Text("ID: \(model.id.prefix(8))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if vm.activeVoiceModelId == model.id {
-                            Text("已启用")
-                                .font(.caption.bold())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.green.opacity(0.15))
-                                .foregroundStyle(.green)
-                                .clipShape(Capsule())
-                        } else {
-                            Button("启用") {
-                                try? vm.voiceStore.activate(id: model.id)
-                                vm.refreshAll()
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Button(role: .destructive) {
-                            try? vm.voiceStore.remove(id: model.id)
-                            vm.voiceImportStatus = nil
-                            vm.refreshAll()
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-
-                if let vStatus = vm.voiceImportStatus {
-                    Text(vStatus)
-                        .font(.caption)
-                        .foregroundStyle(vStatus.hasPrefix("✅") ? .green : .red)
-                }
-
-                Button {
-                    vm.beginImport(.voiceModelZip)
-                } label: {
-                    Label("导入离线语音模型 ZIP", systemImage: "square.and.arrow.down")
-                }
-                .disabled(vm.isBusy)
-                Text("请使用兼容的 ONNX 语音模型 ZIP。导入时会校验模型文件。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 

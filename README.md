@@ -1,4 +1,4 @@
-# 天枢输入法（Tianshu IME · v1.2.5）
+# 天枢输入法（Tianshu IME · v1.2.6）
 
 > ### 💬 写在前面（纯小白 + AI 折腾出来的作品，求轻喷 & 欢迎大佬接力！）
 >
@@ -10,13 +10,13 @@
 >
 > **📌 当前可用状态说明：**
 > - **Android 端**：目前日常打字、词库与离线语音**基本已经可以正常使用了**（可直接去 [Releases](https://github.com/zhaoxinqing/tianshu-ime/releases) 下载安装包体验）；
-> - **iOS 端**：虽然搭好了框架并能编译打包（见 `ios` 分支与 Releases），但**目前还存在一些问题有待修复和打磨**，非常欢迎熟悉 iOS 键盘扩展开发的大佬帮忙看看！
+> - **iOS 端**：侧载版本已支持键盘内长按空格说话、松手上屏，并按需开启麦克风；发布包需要通过 Sideloadly、AltStore 或 SideStore 自签安装。
 
 ---
 
 一款 **100% 零网络请求、零信息收集** 的纯本地双端输入法（**Android 首发验证 → iOS 共享内核跟进**）：
 - **跨端共享 Rust 核心引擎（`crates/migala-core`）**：九宫格天枢双拼（兼容米旮旯3映射，搭载 33.3 万条现代白霜词库 + 4 万条离线英文高频联想词库，支持整句连打、超级简拼、中英混输、英文缩写/错拼容错补全、11 组模糊音、自动联想词），搭配 **Qwen3-0.6B 知识蒸馏超轻量 `Q4_0` 本地端侧模型（压缩包约 19 MB，零 GC `mmap` 推理 `< 4ms`）**，一套内核同时输出 Android JNI 与 iOS `XCFramework`。
-- **端侧大模型离线语音输入**：基于 `sherpa-onnx`（主推 `SenseVoice-Small int8` + `Silero VAD`，兼容 `Whisper`），通过系统文件选择器纯离线导入通用模型包，支持短按 VAD 自动断句与长按松手即上屏。
+- **端侧离线语音输入**：Android 使用 `sherpa-onnx`（主推 `SenseVoice-Small int8` + `Silero VAD`，兼容 `Whisper`），iOS 使用系统内置端侧识别；双端均支持长按松手即上屏。
 - **极简核心 + 扩展预留**：首版聚焦核心打字与离线语音，底层在 Rust 内核与平台 UI 层同步预留面板插件、候选过滤管线、语音后处理与单手/主题扩展接口；词库与配置双端互通。
 
 ## 文档索引
@@ -25,9 +25,9 @@
 - [Android 离线语音模型与设备验收](docs/android-m3-voice.md)
 - [Android 本地备份、键位与 Release 签名](docs/android-m4-local-assets.md)
 
-## iOS 本地构建与测试（免跳转离线语音）
+## iOS 本地构建与测试（键盘内按需语音）
 
-iOS 端共享同一套 `crates/migala-core` 原生内核与离线资产（`sys_dict.bin`、`migala3.json`、`.migala-userdict.tsv`、`SenseVoice-Small int8` 模型包），并通过 **`AudioRecordingIntent` + 灵动岛 `LiveActivity` + 隐私门控后台热待命 + App Group / Darwin 通知** 实现**不跳转离开聊天界面的离线语音输入**（支持短按 `🎤` 连续 VAD 听写与长按「空格键」按住说话松手即上屏）。
+iOS 端共享 `crates/migala-core` 原生内核与离线资产（`sys_dict.bin`、`migala3.json`、`.migala-userdict.tsv`），使用隐藏 `WKWebView` 的 `getUserMedia` 在键盘内按需采音，并由 Apple `SFSpeechRecognizer` 强制端侧识别。普通打字时不占用麦克风，长按空格松手即上屏。
 
 ```sh
 # 1. 编译宿主静态库并执行 Swift 全量核心与免跳转语音测试 + 零联网静态审计
