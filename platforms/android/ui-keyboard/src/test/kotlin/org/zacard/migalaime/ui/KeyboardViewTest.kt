@@ -647,6 +647,37 @@ class KeyboardViewTest {
         assertEquals(listOf(KeyboardAction.Select(1, enCands[1])), actions)
     }
 
+    @Test fun expandedSmallKeyboardWrapsLongCandidatesAndScrollsToOriginalLastIndex() {
+        val view = keyboard(Panels.FullPinyin)
+        val dp = view.resources.displayMetrics.density
+        view.layout(0, 0, (280 * dp).toInt(), (240 * dp).toInt())
+        val long = Candidate("完整候选文字".repeat(12), "shi", CandidateKind.Word, 1)
+        val candidates = listOf(long) + (1..319).map { long.copy(text = "字$it") }
+        view.render(KeyboardUiState(composition = Composition("shi", candidates = candidates)))
+        val headerBefore = view.keys.filter { it.gesture == Gesture.StripScroll }
+        view.tap("∨")
+        val longKey = view.keys.first { it.action == KeyboardAction.Select(0, long) && it.gesture == Gesture.GridScroll }
+        assertEquals(280 * dp, longKey.bounds.width(), 1f)
+        assertTrue(longKey.bounds.height() > 42 * dp)
+        assertEquals(headerBefore, view.keys.filter { it.gesture == Gesture.StripScroll })
+        render(view)
+        val longTap = Finger(0, longKey.bounds.centerX(), 100 * dp)
+        view.touch(MotionEvent.ACTION_DOWN, longTap)
+        view.touch(MotionEvent.ACTION_UP, longTap)
+        assertEquals(KeyboardAction.Select(0, long), actions.single())
+        assertFalse(view.keys.any { it.gesture == Gesture.GridScroll })
+        view.tap("∨")
+        val start = Finger(0, 126 * dp, 200 * dp)
+        val end = start.copy(y = start.y - 6000 * dp)
+        view.touch(MotionEvent.ACTION_DOWN, start)
+        view.touch(MotionEvent.ACTION_MOVE, end)
+        view.touch(MotionEvent.ACTION_UP, end)
+        val last = view.keys.single { it.action == KeyboardAction.Select(319, candidates.last()) }
+        view.tap(last.bounds)
+        assertEquals(KeyboardAction.Select(319, candidates.last()), actions.last())
+        assertFalse(view.keys.any { it.gesture == Gesture.GridScroll })
+    }
+
     private fun keyboard(panel: String = Panels.Chinese) = KeyboardView(context, panel, keyboardTheme(context), actions::add).apply {
         val density = resources.displayMetrics.density
         layout(0, 0, (400 * density).toInt(), (320 * density).toInt())

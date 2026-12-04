@@ -128,6 +128,7 @@ data class KeyboardSettings(
     val oneHanded: OneHandedMode = OneHandedMode.Off,
     val fuzzyFlags: Int = 0,
     val quickPhrases: List<String> = DefaultQuickPhrases,
+    val nextWordPredictionEnabled: Boolean = true,
 ) {
     val fullPinyin: Boolean get() = chineseMode == ChineseInputMode.QwertyQuanpin
 }

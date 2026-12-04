@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
@@ -144,6 +145,56 @@ class InputSessionCoordinatorTest {
         assertEquals(1, fixture.engine.closes)
     }
 
+    @Test fun nextWordPredictionDefaultsOnAndPersistsIndependentlyOfReranking() {
+        val prefs = ImePreferences(RuntimeEnvironment.getApplication())
+        prefs.preferences.edit().putBoolean(ImePreferences.NeuralRerank, false).apply()
+        assertTrue(prefs.settings().nextWordPredictionEnabled)
+        assertFalse(prefs.settings().neuralRerankEnabled)
+        prefs.preferences.edit().putBoolean(ImePreferences.NextWordPrediction, false).apply()
+        assertFalse(ImePreferences(RuntimeEnvironment.getApplication()).settings().nextWordPredictionEnabled)
+        assertFalse(prefs.settings().neuralRerankEnabled)
+    }
+
+    @Test fun togglingNextWordPredictionClearsResultsAndDiscardsQueuedResultsAcrossReenable() {
+        val fixture = Fixture()
+        val enabled = KeyboardSettings(neuralRerankEnabled = false)
+        val disabled = enabled.copy(nextWordPredictionEnabled = false)
+        fixture.coordinator.settings(enabled)
+        fixture.start()
+        fun compose() {
+            fixture.coordinator.accept(KeyboardAction.Digit(8))
+            fixture.flush()
+            assertEquals(listOf(whole, prefix), fixture.state.composition.candidates)
+        }
+        fun select() = fixture.coordinator.accept(KeyboardAction.Select(0, whole))
+        compose()
+        select()
+        fixture.flush()
+        assertEquals(listOf("快乐"), fixture.state.predictions)
+        fixture.coordinator.settings(disabled)
+        assertTrue(fixture.state.predictions.isEmpty())
+        fixture.coordinator.accept(KeyboardAction.SelectPrediction("快乐"))
+        assertEquals("周末", fixture.input.value)
+        compose()
+        select()
+        fixture.flush()
+        assertEquals(1, fixture.engine.predictionCalls)
+        assertTrue(fixture.state.predictions.isEmpty())
+        fixture.coordinator.settings(enabled)
+        compose()
+        select()
+        fixture.worker.drain()
+        fixture.coordinator.settings(disabled)
+        fixture.coordinator.settings(enabled)
+        fixture.flush()
+        assertEquals("周末周末周末", fixture.input.value)
+        assertTrue(fixture.state.predictions.isEmpty())
+        compose()
+        select()
+        fixture.flush()
+        assertEquals(listOf("快乐"), fixture.state.predictions)
+    }
+
     private class Fixture {
         val engine = FakeEngine()
         val worker = ManualExecutor()
@@ -173,6 +224,11 @@ class InputSessionCoordinatorTest {
         var current = EngineSnapshot()
         var keyCalls = 0
         var closes = 0
+        var predictionCalls = 0
+        override fun predictNext(context: String?, limit: Int): List<String> {
+            predictionCalls++
+            return listOf("快乐")
+        }
         val selections = mutableListOf<Int>()
         private var saved: EngineSnapshot? = null
         override fun checkpoint() { saved = current }

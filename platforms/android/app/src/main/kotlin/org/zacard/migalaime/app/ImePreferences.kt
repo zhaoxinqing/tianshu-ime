@@ -28,6 +28,7 @@ internal class ImePreferences(context: Context) {
             hapticDurationMillis = preferences.getInt(HapticDuration, 0).coerceIn(0, 50),
             chineseMode = mode,
             neuralRerankEnabled = preferences.getBoolean(NeuralRerank, true),
+            nextWordPredictionEnabled = preferences.getBoolean(NextWordPrediction, true),
             themePreset = ImeThemePreset.fromId(preferences.getString(ThemePreset, ImeThemePreset.IosMinimal.id)),
             oneHanded = OneHandedMode.fromCode(preferences.getInt(OneHanded, 0)),
             fuzzyFlags = preferences.getInt(FuzzyPinyin, 0),
@@ -77,6 +78,7 @@ internal class ImePreferences(context: Context) {
         const val ChineseMode = "chineseMode"
         const val FullPinyin = "fullPinyin"
         const val NeuralRerank = "neuralRerankEnabled"
+        const val NextWordPrediction = "nextWordPredictionEnabled"
         const val ThemePreset = "themePreset"
         const val OneHanded = "oneHandedMode"
         const val FuzzyPinyin = "fuzzyFlags"

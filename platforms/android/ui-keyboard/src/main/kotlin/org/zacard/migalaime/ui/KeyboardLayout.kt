@@ -32,7 +32,10 @@ const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 14
 
-internal class KeyboardLayout(private val dp: Float) {
+internal class KeyboardLayout(
+    private val dp: Float,
+    private val expandedCandidateHeight: (String, Boolean, Float) -> Float,
+) {
     private val keys = mutableListOf<Key>()
     val headerHeight = KEYBOARD_HEADER_DP * dp
     val preeditHeight = PREEDIT_DP * dp
@@ -404,29 +407,58 @@ internal class KeyboardLayout(private val dp: Float) {
         }
         if (expanded && candidates.isNotEmpty()) {
             val viewport = RectF(gridLeft, headerHeight, width, height)
-            val availW = (width - gridLeft).coerceAtLeast(1f)
-            val cellHeight = 42 * dp
-            val columns = (availW / (76 * dp)).toInt().coerceAtLeast(1)
-            val cellWidth = availW / columns
-            gridLimit = ((candidates.size + columns - 1) / columns * cellHeight - viewport.height()).coerceAtLeast(0f)
-            candidates.forEachIndexed { index, candidate ->
-                val y = headerHeight + index / columns * cellHeight - gridOffset.coerceIn(0f, gridLimit)
-                val promoted = index == 0 && state.aiPromotedText == candidate.text
-                if (y + cellHeight > headerHeight && y < height) {
-                    val left = gridLeft + index % columns * cellWidth
-                    keys += Key(
-                        candidate.text,
-                        RectF(left, y, left + cellWidth, y + cellHeight),
-                        KeyboardAction.Select(index, candidate),
-                        gesture = Gesture.GridScroll,
-                        accent = index == 0 || candidate.pinned,
-                        plain = true,
-                        aiHighlight = promoted,
-                        typoHighlight = candidate.corrected,
-                        clip = viewport,
-                    )
-                }
+            val availableWidth = viewport.width().coerceAtLeast(1f)
+            val minHeight = 42 * dp
+            val columns = (availableWidth / (76 * dp)).toInt().coerceAtLeast(1)
+            val cellWidth = availableWidth / columns
+            val grid = mutableListOf<Key>()
+            var rowStart = 0
+            var occupiedColumns = 0
+            var rowHeight = minHeight
+            var rowTop = headerHeight
+
+            fun finishRow() {
+                for (index in rowStart until grid.size) grid[index].bounds.bottom = rowTop + rowHeight
+                rowTop += rowHeight
+                rowStart = grid.size
+                occupiedColumns = 0
+                rowHeight = minHeight
             }
+
+            candidates.forEachIndexed { index, candidate ->
+                val promoted = index == 0 && state.aiPromotedText == candidate.text
+                val label = if (promoted) "✦ ${candidate.text}" else candidate.text
+                val desiredWidth = candidateWidth(label)
+                val span = if ('\n' in label) columns else
+                    kotlin.math.ceil(desiredWidth / cellWidth).toInt().coerceIn(1, columns)
+                if (occupiedColumns + span > columns) finishRow()
+                val left = gridLeft + occupiedColumns * cellWidth
+                val right = (left + span * cellWidth).coerceAtMost(width)
+                val bold = index == 0 || candidate.pinned || promoted
+                if (span == columns) {
+                    rowHeight = maxOf(rowHeight, expandedCandidateHeight(label, bold, right - left))
+                }
+                grid += Key(
+                    candidate.text,
+                    RectF(left, rowTop, right, rowTop + rowHeight),
+                    KeyboardAction.Select(index, candidate),
+                    gesture = Gesture.GridScroll,
+                    accent = index == 0 || candidate.pinned,
+                    plain = true,
+                    aiHighlight = promoted,
+                    typoHighlight = candidate.corrected,
+                    clip = viewport,
+                )
+                occupiedColumns += span
+            }
+            finishRow()
+            gridLimit = (rowTop - height).coerceAtLeast(0f)
+            val offset = gridOffset.coerceIn(0f, gridLimit)
+            for (key in grid) {
+                key.bounds.offset(0f, -offset)
+                if (key.bounds.bottom > viewport.top && key.bounds.top < viewport.bottom) keys += key
+            }
+            keys += Key("", viewport, gesture = Gesture.GridScroll, control = "candidate_grid_background")
             return true
         }
         return false
