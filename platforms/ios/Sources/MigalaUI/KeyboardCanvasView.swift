@@ -107,7 +107,14 @@ public final class KeyboardCanvasView: UIView {
     public var onAction: ((KeyboardAction) -> Void)?
     public var onNextInputModeTouch: ((UIView, UIEvent) -> Void)?
 
-    private let layoutEngine = KeyboardLayoutEngine(pointScale: 1.0)
+    private lazy var layoutEngine = KeyboardLayoutEngine(
+        expandedCandidateWidth: { [weak self] label, bold in
+            self?.expandedCandidateWidth(label, bold: bold) ?? 0
+        },
+        expandedCandidateHeight: { [weak self] label, bold, width in
+            self?.expandedCandidateHeight(label, bold: bold, width: width) ?? 0
+        }
+    )
     private var panel: String = MigalaPanels.chinese
     private var uiState = KeyboardUiState()
     private var theme = ImeThemeTokens.resolve(preset: .iosMinimal, darkMode: false)
@@ -538,6 +545,7 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
+        guard key.control != "candidate_grid_background" else { return }
         var visualBounds = key.bounds
         // Keep full 0..50pt touch bounds for Chinese header candidates & expand button, while shifting
         // their visual box below the 14pt compact pinyin strip (`14..50pt` = `36pt` clean visual box)
@@ -787,15 +795,19 @@ public final class KeyboardCanvasView: UIView {
                     || key.action == .pinyin("'")
                 let centered = key.control != "phrase_item" && key.control != "clipboard_paste"
 
-                drawLabel(
-                    displayLabel,
-                    in: keyRect,
-                    size: fontSize,
-                    color: textColor,
-                    centered: centered,
-                    bold: isBold,
-                    shrink: canShrink
-                )
+                if key.gesture == .gridScroll && isSelectCandidate {
+                    drawExpandedCandidate(displayLabel, in: keyRect, color: textColor, bold: isBold)
+                } else {
+                    drawLabel(
+                        displayLabel,
+                        in: keyRect,
+                        size: fontSize,
+                        color: textColor,
+                        centered: centered,
+                        bold: isBold,
+                        shrink: canShrink
+                    )
+                }
             }
         } else {
             let split = keyRect.midY + 4
@@ -1061,6 +1073,46 @@ public final class KeyboardCanvasView: UIView {
 
     // MARK: - Typography Helper (`KeyboardView.drawLabel` Parity)
 
+    private func expandedCandidateAttributes(bold: Bool, color: UIColor = .black) -> [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.alignment = .center
+        return [
+            .font: expandedCandidateFont(bold: bold),
+            .foregroundColor: color,
+            .paragraphStyle: paragraph,
+        ]
+    }
+
+    private func expandedCandidateFont(bold: Bool) -> UIFont {
+        UIFont.systemFont(ofSize: 18 * theme.fontScale, weight: bold ? .bold : .regular)
+    }
+
+    private func expandedCandidateWidth(_ label: String, bold: Bool) -> CGFloat {
+        ceil((label as NSString).size(withAttributes: [.font: expandedCandidateFont(bold: bold)]).width) + 12
+    }
+
+    private func expandedCandidateHeight(_ label: String, bold: Bool, width: CGFloat) -> CGFloat {
+        let rect = (label as NSString).boundingRect(
+            with: CGSize(width: max(1, width - 12), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: expandedCandidateAttributes(bold: bold),
+            context: nil
+        )
+        return ceil(rect.height) + 12
+    }
+
+    private func drawExpandedCandidate(_ label: String, in bounds: CGRect, color: UIColor, bold: Bool) {
+        let height = expandedCandidateHeight(label, bold: bold, width: bounds.width) - 12
+        let rect = CGRect(x: bounds.minX + 6, y: bounds.midY - height / 2, width: max(1, bounds.width - 12), height: height)
+        (label as NSString).draw(
+            with: rect,
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: expandedCandidateAttributes(bold: bold, color: color),
+            context: nil
+        )
+    }
+
     private func drawLabel(
         _ label: String,
         in bounds: CGRect,
@@ -1150,7 +1202,7 @@ public final class KeyboardCanvasView: UIView {
                 return
             }
 
-            if hit.action != nil || !hit.control.isEmpty {
+            if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background") {
                 triggerHaptic()
             }
             let press = ActivePress(touch: touch, key: hit, point: pt)

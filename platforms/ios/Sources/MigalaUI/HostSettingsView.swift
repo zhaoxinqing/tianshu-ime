@@ -493,9 +493,11 @@ public struct MigalaHostRootView: View {
 
                     Spacer()
 
-                    Text("v1.2.6")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                        Text("v\(version)")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Text("九宫格双拼、26 键全拼、中英混输、端侧文字重排和语音输入。输入内容只保存在本机。")
@@ -749,6 +751,9 @@ public struct MigalaHostRootView: View {
                 }
             }
             .onChange(of: vm.settings.oneHanded) { _ in vm.saveSettings() }
+
+            Toggle("自动联想词", isOn: $vm.settings.nextWordPredictionEnabled)
+                .onChange(of: vm.settings.nextWordPredictionEnabled) { _ in vm.saveSettings() }
 
             Toggle("显示按键双拼声韵母与符号助记", isOn: $vm.settings.showKeyHints)
                 .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }

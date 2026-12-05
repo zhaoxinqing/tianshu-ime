@@ -90,6 +90,8 @@ public final class KeyboardLayoutEngine {
     public private(set) var gridLimit: CGFloat = 0
 
     private var keys: [LayoutKey] = []
+    private let expandedCandidateWidth: ((String, Bool) -> CGFloat)?
+    private let expandedCandidateHeight: (String, Bool, CGFloat) -> CGFloat
 
     private let t9Labels = ["1", "2 abc", "3 def", "4 ghi", "5 jkl", "6 mno", "7 pqrs", "8 tuv", "9 wxyz"]
     private let t9QuanpinHints = ["分词", "", "", "", "", "", "", "", ""]
@@ -132,8 +134,14 @@ public final class KeyboardLayoutEngine {
         "① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩ Ⅰ Ⅱ Ⅲ Ⅳ Ⅴ Ⅵ Ⅶ Ⅷ Ⅸ Ⅹ ¹ ² ³ ⁴".split(separator: " ").map(String.init),
     ]
 
-    public init(pointScale: CGFloat = 1.0) {
+    public init(
+        pointScale: CGFloat = 1.0,
+        expandedCandidateWidth: ((String, Bool) -> CGFloat)? = nil,
+        expandedCandidateHeight: @escaping (String, Bool, CGFloat) -> CGFloat = { _, _, _ in 0 }
+    ) {
         self.pt = pointScale
+        self.expandedCandidateWidth = expandedCandidateWidth
+        self.expandedCandidateHeight = expandedCandidateHeight
     }
 
     public func initials(for digit: Int, state: KeyboardUiState) -> [String] {
@@ -527,31 +535,60 @@ public final class KeyboardLayoutEngine {
 
         if expanded && !candidates.isEmpty {
             let viewport = CGRect(x: gridLeft, y: headerHeight, width: width - gridLeft, height: height - headerHeight)
-            let availW = max(1, viewport.width)
-            let cellHeight = 42 * pt
-            let columns = max(1, Int(availW / (76 * pt)))
-            let cellWidth = availW / CGFloat(columns)
-            let rows = (candidates.count + columns - 1) / columns
-            gridLimit = max(0, CGFloat(rows) * cellHeight - viewport.height)
-            let clampedGrid = min(max(gridOffset, 0), gridLimit)
+            let availableWidth = max(1, viewport.width)
+            let minHeight = 42 * pt
+            let columns = max(1, Int(availableWidth / (76 * pt)))
+            let cellWidth = availableWidth / CGFloat(columns)
+            var cells: [CGRect] = []
+            var rowStart = 0
+            var occupiedColumns = 0
+            var rowHeight = minHeight
+            var rowTop = headerHeight
 
-            for (index, cand) in candidates.enumerated() {
-                let y = headerHeight + CGFloat(index / columns) * cellHeight - clampedGrid
-                let promoted = index == 0 && state.aiPromotedText == cand.text
-                if y + cellHeight > headerHeight && y < height {
-                    let left = gridLeft + CGFloat(index % columns) * cellWidth
-                    keys.append(LayoutKey(
-                        label: cand.text,
-                        bounds: CGRect(x: left, y: y, width: cellWidth, height: cellHeight),
-                        action: .select(index: index, candidate: cand),
-                        gesture: .gridScroll,
-                        accent: index == 0 || cand.pinned,
-                        plain: true,
-                        aiHighlight: promoted,
-                        typoHighlight: cand.corrected,
-                        clip: viewport
-                    ))
+            func finishRow() {
+                for index in rowStart..<cells.count { cells[index].size.height = rowHeight }
+                rowTop += rowHeight
+                rowStart = cells.count
+                occupiedColumns = 0
+                rowHeight = minHeight
+            }
+
+            for (index, candidate) in candidates.enumerated() {
+                let promoted = index == 0 && state.aiPromotedText == candidate.text
+                let label = promoted ? "✦ \(candidate.text)" : candidate.text
+                let bold = index == 0 || candidate.pinned || promoted
+                let desiredWidth = expandedCandidateWidth?(label, bold) ?? candidateWidth(label)
+                let span = label.contains(where: \.isNewline) ? columns :
+                    min(columns, max(1, Int(ceil(desiredWidth / cellWidth))))
+                if occupiedColumns + span > columns { finishRow() }
+                let left = gridLeft + CGFloat(occupiedColumns) * cellWidth
+                let cellSpan = min(CGFloat(span) * cellWidth, width - left)
+                if span == columns {
+                    rowHeight = max(rowHeight, expandedCandidateHeight(label, bold, cellSpan))
                 }
+                cells.append(CGRect(x: left, y: rowTop, width: cellSpan, height: rowHeight))
+                occupiedColumns += span
+            }
+            finishRow()
+            gridLimit = max(0, rowTop - height)
+            let offset = min(max(gridOffset, 0), gridLimit)
+            // Flush the drag region underneath the candidate cells, including unused row space.
+            keys.append(LayoutKey(label: "", bounds: viewport, gesture: .gridScroll, control: "candidate_grid_background"))
+            for (index, cell) in cells.enumerated() {
+                let bounds = cell.offsetBy(dx: 0, dy: -offset)
+                guard bounds.maxY > viewport.minY, bounds.minY < viewport.maxY else { continue }
+                let candidate = candidates[index]
+                keys.append(LayoutKey(
+                    label: candidate.text,
+                    bounds: bounds,
+                    action: .select(index: index, candidate: candidate),
+                    gesture: .gridScroll,
+                    accent: index == 0 || candidate.pinned,
+                    plain: true,
+                    aiHighlight: index == 0 && state.aiPromotedText == candidate.text,
+                    typoHighlight: candidate.corrected,
+                    clip: viewport
+                ))
             }
             return true
         }

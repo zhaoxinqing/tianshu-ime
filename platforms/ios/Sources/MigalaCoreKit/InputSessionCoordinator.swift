@@ -41,6 +41,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private var desiredSchemeRevision: Int64 = 0
     private var generation: Int64 = 0
     private var compositionRevision: Int64 = 0
+    // A preference change invalidates pending predictions without disrupting composition or commits.
+    private var predictionRevision: Int64 = 0
+
+    private var predictionRequest: Int64? {
+        state.settings.nextWordPredictionEnabled ? predictionRevision : nil
+    }
 
     public init(
         engineFactory: @escaping () -> MigalaCoreBridge?,
@@ -147,6 +153,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let fuzzyChanged = state.settings.fuzzyFlags != newSettings.fuzzyFlags
         if !newSettings.neuralRerankEnabled {
             reranker?.cancelPending()
+        }
+        if state.settings.nextWordPredictionEnabled != newSettings.nextWordPredictionEnabled {
+            predictionRevision &+= 1
+            if !newSettings.nextWordPredictionEnabled {
+                state.predictions = []
+                if !state.composition.active { state.aiPromotedText = nil }
+            }
         }
         state.settings = newSettings
         state.aiModelActive = isAiActive(for: editor?.route)
@@ -350,7 +363,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .selectPrediction(let word):
-            guard !state.composition.active, !word.isEmpty else { return }
+            guard !state.composition.active, state.predictions.contains(word) else { return }
             state.predictions = []
             state.aiPromotedText = nil
             commitTextDirectly(word, editor: editor, triggerPrediction: true)
@@ -729,11 +742,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             let fuzzy = state.settings.fuzzyFlags
             let allowAi = state.aiModelActive
             let compRev = nextCompositionRevision()
+            let request = triggerPrediction ? predictionRequest : nil
 
             worker.async { [weak self] in
                 guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
                 native.setContext(ctxSnapshot)
-                guard triggerPrediction else { return }
+                guard let request else { return }
                 let seeds = native.stage1Predictions(context: ctxSnapshot, limit: 10)
                 guard !seeds.isEmpty else { return }
                 var finalPreds = seeds
@@ -746,6 +760,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     onAsyncLate: { [weak self] _, lateOut in
                         self?.postToMain {
                             guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
+                            guard self.predictionRequest == request, self.state.aiModelActive else { return }
                             self.state.predictions = lateOut.predictions
                             self.state.aiPromotedText = lateOut.promoted ? lateOut.predictions.first : nil
                             self.publish()
@@ -757,6 +772,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 }
                 self.postToMain {
                     guard self.compositionRevision == compRev, !self.state.composition.active else { return }
+                    guard self.predictionRequest == request else { return }
                     self.state.predictions = finalPreds
                     self.state.aiPromotedText = promotedText
                     self.publish()
@@ -773,12 +789,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let compRev = nextCompositionRevision()
         let ctx = rollingContext
         let allowAi = state.aiModelActive
+        let request = predictionRequest
 
         worker.async { [weak self] in
             guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
             _ = block(native)
             guard let snap = native.snapshot() else { return }
-            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi)
+            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request)
         }
     }
 
@@ -803,7 +820,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         _ snap: MigalaEngineSnapshot,
         compRev: Int64,
         context: String,
-        allowAi: Bool
+        allowAi: Bool,
+        predictionRequest: Int64? = nil
     ) {
         rawEngineCandidates = snap.composition.candidates
         var effectiveComp = snap.composition
@@ -852,7 +870,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         }
 
         var postCommitPredictions: [String] = []
-        if !effectiveComp.active, let committed = snap.committedText, !committed.isEmpty, !nextContext.isEmpty {
+        if let predictionRequest, !effectiveComp.active, let committed = snap.committedText, !committed.isEmpty, !nextContext.isEmpty {
             let hasCJK = committed.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
             if hasCJK, let native = engine {
                 let seeds = native.stage1Predictions(context: nextContext, limit: 10)
@@ -865,6 +883,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     onAsyncLate: { [weak self] _, latePred in
                         self?.postToMain {
                             guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
+                            guard self.predictionRequest == predictionRequest, self.state.aiModelActive else { return }
                             self.state.predictions = latePred.predictions
                             self.state.aiPromotedText = latePred.promoted ? latePred.predictions.first : nil
                             self.publish()
@@ -887,8 +906,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 }
             }
             self.state.composition = effectiveComp
-            self.state.predictions = effectiveComp.active ? [] : postCommitPredictions
-            self.state.aiPromotedText = promotedText
+            let showPredictions = !effectiveComp.active && predictionRequest != nil && self.predictionRequest == predictionRequest
+            self.state.predictions = showPredictions ? postCommitPredictions : []
+            self.state.aiPromotedText = (effectiveComp.active || showPredictions) ? promotedText : nil
             self.publish()
         }
     }
