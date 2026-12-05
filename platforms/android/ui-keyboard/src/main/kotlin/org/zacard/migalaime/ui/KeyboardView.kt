@@ -17,7 +17,10 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.LruCache
 import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -88,7 +91,20 @@ internal class KeyboardView(
     private val onAction: (KeyboardAction) -> Unit,
 ) : KeyboardPanelView(context) {
     private val dp = resources.displayMetrics.density
-    private val layout = KeyboardLayout(dp)
+    private data class CandidateLayoutKey(val label: String, val width: Int, val bold: Boolean)
+    private val candidateLayouts = LruCache<CandidateLayoutKey, StaticLayout>(128)
+    private val candidateRegular = expandedCandidatePaint(false)
+    private val candidateBold = expandedCandidatePaint(true)
+    private val layout = KeyboardLayout(
+        dp,
+        expandedCandidateWidth = { label, bold ->
+            val paint = if (bold) candidateBold else candidateRegular
+            kotlin.math.ceil(Layout.getDesiredWidth(label, paint)) + 12 * dp + 1
+        },
+        expandedCandidateHeight = { label, bold, width ->
+            expandedCandidateLayout(label, bold, width).height + 12 * dp
+        },
+    )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -471,6 +487,7 @@ internal class KeyboardView(
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
+        if (key.control == "candidate_grid_background") return
         val bounds = keyBounds.apply { set(key.bounds) }
         // Keep full 0..50dp touch bounds for Chinese header candidates & expand button, while shifting
         // their visual box below the 14dp compact pinyin strip (`14dp..50dp` = `36dp` clean visual box)
@@ -698,7 +715,12 @@ internal class KeyboardView(
                         (panel == Panels.English || panel == Panels.FullPinyin) && isPopupLetter(key) -> 21.5f
                         else -> 18f
                     }
-                    drawLabel(
+                    if (key.gesture == Gesture.GridScroll && key.action is KeyboardAction.Select) {
+                        val candidate = expandedCandidateLayout(displayLabel, key.accent || key.aiHighlight, bounds.width())
+                        candidate.paint.color = color
+                        canvas.translate(bounds.centerX() - candidate.width / 2f, bounds.centerY() - candidate.height / 2f)
+                        candidate.draw(canvas)
+                    } else drawLabel(
                         canvas,
                         displayLabel,
                         bounds,
@@ -994,6 +1016,24 @@ internal class KeyboardView(
         canvas.drawLine(xCenter + xHalf, cy - xHalf, xCenter - xHalf, cy + xHalf, iconPaint)
     }
 
+    private fun expandedCandidatePaint(bold: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 18 * dp * theme.fontScale
+        typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    private fun expandedCandidateLayout(label: String, bold: Boolean, width: Float): StaticLayout {
+        val key = CandidateLayoutKey(label, (width - 12 * dp).toInt().coerceAtLeast(1), bold)
+        return candidateLayouts.get(key) ?: StaticLayout.Builder.obtain(
+            label, 0, label.length,
+            expandedCandidatePaint(bold),
+            key.width,
+        ).setAlignment(Layout.Alignment.ALIGN_CENTER).apply {
+            if (Build.VERSION.SDK_INT >= 28) setUseLineSpacingFromFallbacks(true)
+        }.build().also {
+            candidateLayouts.put(key, it)
+        }
+    }
+
     private fun drawLabel(
         canvas: Canvas,
         label: String,
@@ -1041,7 +1081,7 @@ internal class KeyboardView(
                         velocityTracker?.recycle()
                         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     }
-                    if (key.action != null || key.control.isNotEmpty()) haptic()
+                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background")) haptic()
                     if (isHoldableVoiceKey(key)) {
                         onAction(KeyboardAction.VoiceDown)
                         postDelayed(voiceHold, 220)

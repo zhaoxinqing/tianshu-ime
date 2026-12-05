@@ -248,6 +248,7 @@ class MainActivity : Activity() {
                 showFuzzyDialog()
             }
             card.addView(fuzzyButton)
+            card.addView(toggle("自动联想词", ImePreferences.NextWordPrediction, settings.nextWordPredictionEnabled))
             card.addView(toggle("按键声韵助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
             card.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))
             addSlider(card, "系统触觉强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {

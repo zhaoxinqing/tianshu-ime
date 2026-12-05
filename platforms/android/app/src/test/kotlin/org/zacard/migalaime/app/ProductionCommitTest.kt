@@ -23,6 +23,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import org.zacard.migalaime.spi.KeyboardAction
+import org.zacard.migalaime.spi.KeyboardUiState
 import org.zacard.migalaime.spi.MigalaNative
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
@@ -83,6 +85,25 @@ open class ProductionCommitTest {
         h.typePhrase()
         h.tap("中国")
         assertEquals("abcde中国中国中国中国f", h.edit.text.toString())
+    }
+
+    @Test fun expandedGridCommitsDeepCandidateFromTheProductionDictionary() = Harness().use { h ->
+        h.open()
+        h.tap("天枢双拼 ▾")
+        h.tap("九宫全拼 ▾")
+        "shi".forEach { h.tap(it.toString()) }
+        val candidates = h.state().composition.candidates
+        assertTrue("Expected a deep homophone list", candidates.size > 100)
+        val index = candidates.lastIndex
+        val candidate = candidates[index]
+        h.tap("∨")
+        h.tap(candidate.text) { key ->
+            ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll" &&
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(index, candidate)
+        }
+        assertEquals("abcde${candidate.text}f", h.edit.text.toString())
+        assertEquals(1, h.input.dispatched)
+        assertTrue(h.keys().none { h.label(it) == "∧" })
     }
 
     @Test fun truncationDoesNotLearnOrDispatchAgain() {
@@ -289,17 +310,19 @@ open class ProductionCommitTest {
         fun keys(): List<Any> = ReflectionHelpers.getField(view.getChildAt(0), "keys")
         fun label(key: Any): String = ReflectionHelpers.getField(key, "label")
 
-        fun tap(label: String) {
+        fun state(): KeyboardUiState = ReflectionHelpers.getField(coordinator, "state")
+
+        fun tap(label: String, matches: (Any) -> Boolean = { true }) {
             val child = view.getChildAt(0)
             fun visibleKey() = keys().firstOrNull { key ->
-                if (label(key) != label) return@firstOrNull false
+                if (label(key) != label || !matches(key)) return@firstOrNull false
                 val bounds: RectF = ReflectionHelpers.getField(key, "bounds")
                 val clip: RectF? = ReflectionHelpers.getField(key, "clip")
                 clip == null || clip.contains(bounds.centerX(), bounds.centerY())
             }
             var key = visibleKey()
             if (key == null && label != "∨") {
-                tap("∨")
+                if (keys().any { label(it) == "∨" }) tap("∨")
                 key = visibleKey()
                 repeat(24) {
                     if (key != null) return@repeat
@@ -307,6 +330,7 @@ open class ProductionCommitTest {
                         ReflectionHelpers.getField<Any>(entry, "gesture").toString() == "GridScroll"
                     } ?: return@repeat
                     val clip: RectF = ReflectionHelpers.getField(grid, "clip")
+                        ?: ReflectionHelpers.getField(grid, "bounds")
                     val at = SystemClock.uptimeMillis()
                     for ((action, y) in listOf(MotionEvent.ACTION_DOWN to (clip.bottom - 20),
                         MotionEvent.ACTION_MOVE to (clip.top + 12), MotionEvent.ACTION_UP to (clip.top + 12))) {

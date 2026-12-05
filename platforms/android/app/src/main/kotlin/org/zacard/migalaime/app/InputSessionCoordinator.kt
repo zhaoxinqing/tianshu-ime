@@ -38,6 +38,8 @@ internal class InputSessionCoordinator(
         }
     @Volatile private var rollingContextVolatile = ""
     @Volatile private var allowAiVolatile = false
+    // Each enabled period has its own token so work queued before a toggle cannot reappear.
+    @Volatile private var predictionToken: Any? = Any()
     private val compositionRevision = AtomicLong(0L)
     private var activeUiCompRev = 0L // UI thread only
     private var engine: SessionEngine? = null
@@ -138,10 +140,16 @@ internal class InputSessionCoordinator(
         val activeAi = settings.neuralRerankEnabled && reranker?.isModelReady() == true &&
             (editor?.let { it.route.allowChinese && it.route.allowLearning && !it.route.privateInput } ?: true)
         allowAiVolatile = activeAi
+        if (state.settings.nextWordPredictionEnabled != settings.nextWordPredictionEnabled) {
+            predictionToken = if (settings.nextWordPredictionEnabled) Any() else null
+        }
         state = state.copy(
             settings = settings,
+            predictions = if (settings.nextWordPredictionEnabled) state.predictions else emptyList(),
             aiModelActive = activeAi,
-            aiPromotedText = if (settings.neuralRerankEnabled) state.aiPromotedText else null,
+            aiPromotedText = state.aiPromotedText.takeIf {
+                settings.neuralRerankEnabled && (state.composition.active || settings.nextWordPredictionEnabled)
+            },
         )
         if (modeChanged && Panels.isChinese(panel) && editor?.route?.allowChinese == true) {
             panel = chinesePanel()
@@ -295,7 +303,7 @@ internal class InputSessionCoordinator(
             is KeyboardAction.SelectPrediction -> {
                 if (state.composition.active) return
                 val text = action.text
-                if (text.isEmpty()) return
+                if (text.isEmpty() || text !in state.predictions) return
                 val result = bridge.commit(text)
                 if (result.blocked || result == EditorActionBridge.CommitResult.Unconfirmed) {
                     state = state.copy(predictions = emptyList(), aiPromotedText = null)
@@ -435,6 +443,7 @@ internal class InputSessionCoordinator(
 
     private fun submit(operation: (Long) -> Effect) {
         val token = generation
+        val predictionRequest = predictionToken
         if (closed) return
         worker.execute {
             if (generation != token) return@execute
@@ -443,12 +452,12 @@ internal class InputSessionCoordinator(
                 queuedOperations.clear()
                 engineGeneration = -1L
             }
-            if (pendingCommit == token) queuedOperations.addLast { runOperation(token, operation) }
-            else runOperation(token, operation)
+            if (pendingCommit == token) queuedOperations.addLast { runOperation(token, predictionRequest, operation) }
+            else runOperation(token, predictionRequest, operation)
         }
     }
 
-    private fun runOperation(token: Long, operation: (Long) -> Effect) {
+    private fun runOperation(token: Long, predictionRequest: Any?, operation: (Long) -> Effect) {
         if (generation != token) return
         try {
             var effect = operation(token)
@@ -477,6 +486,7 @@ internal class InputSessionCoordinator(
                     )
                 }
             } else if (stage1Comp != null && !stage1Comp.active && effect.direct == null &&
+                predictionRequest != null && predictionRequest === predictionToken &&
                 (effect.commit != null || effect.predictContext != null)
             ) {
                 // Post-commit next-word predictions (Stage-1 lexicon/bigrams + Stage-2 local GPT-2 LM)!
@@ -486,7 +496,9 @@ internal class InputSessionCoordinator(
                 if (seeds.isNotEmpty() && allowAiVolatile && reranker != null) {
                     val syncPred = reranker.predictWithSyncWindow(nextCtx, seeds, limit = 10, syncBudgetMs = 10L) { _, latePred ->
                         postToUi {
-                            applyLateAsyncPrediction(token, compRev, nextCtx, latePred)
+                            if (predictionRequest === predictionToken) {
+                                applyLateAsyncPrediction(token, compRev, nextCtx, latePred)
+                            }
                         }
                     }
                     if (syncPred != null && generation == token && compositionRevision.get() == compRev) {
@@ -516,7 +528,7 @@ internal class InputSessionCoordinator(
                         state = state.copy(schemeHints = hints)
                         publish()
                     }
-                    deliver(bridge, effect, token, compRev)
+                    deliver(bridge, effect, token, compRev, predictionRequest)
                 } else if (effect.candidate) {
                     settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
@@ -567,7 +579,7 @@ internal class InputSessionCoordinator(
         val bridge = editor ?: return
         if (closed || generation != token || activeUiCompRev != expectedRev || compositionRevision.get() != expectedRev) return
         if (state.composition.active || state.predictions.isEmpty() || rollingContext != expectedContext) return
-        if (!state.settings.neuralRerankEnabled) return
+        if (!state.settings.nextWordPredictionEnabled || !state.settings.neuralRerankEnabled) return
         state = state.copy(
             predictions = outcome.predictions,
             aiPromotedText = outcome.predictions.firstOrNull()?.takeIf { outcome.promoted },
@@ -618,7 +630,13 @@ internal class InputSessionCoordinator(
         }
     }
 
-    private fun deliver(bridge: EditorActionBridge, effect: Effect, token: Long, compRev: Long) {
+    private fun deliver(
+        bridge: EditorActionBridge,
+        effect: Effect,
+        token: Long,
+        compRev: Long,
+        predictionRequest: Any?,
+    ) {
         if (effect.commit != null) {
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
             else bridge.commit(effect.commit)
@@ -661,15 +679,18 @@ internal class InputSessionCoordinator(
             } else if (!state.composition.active) bridge.startComposition()
             val activeAi = isAiActiveFor(bridge)
             allowAiVolatile = activeAi
-            val nextPredictions = if (!it.active && effect.direct == null && bridge.route.allowLearning && !bridge.route.privateInput) {
+            val nextPredictions = if (!it.active && predictionRequest != null && predictionRequest === predictionToken &&
+                effect.direct == null && bridge.route.allowLearning && !bridge.route.privateInput
+            ) {
                 effect.predictions
             } else {
                 emptyList()
             }
+            val showAiPromotion = activeAi && (it.active || effect.aiPromoted in nextPredictions)
             state = state.copy(
                 composition = it,
                 predictions = nextPredictions,
-                aiPromotedText = effect.aiPromoted,
+                aiPromotedText = effect.aiPromoted.takeIf { showAiPromotion },
                 aiModelActive = activeAi,
             )
             publish()
