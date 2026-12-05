@@ -20,8 +20,6 @@ targets:
         optional: true
       - path: Resources/migala3.json
         optional: true
-    info:
-      path: Apps/MigalaHostApp/Info.plist
     entitlements:
       path: Apps/MigalaHostApp/MigalaHostApp.entitlements
     settings:
@@ -29,6 +27,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime
         PRODUCT_NAME: MigalaHostApp
+        INFOPLIST_FILE: Apps/MigalaHostApp/Info.plist
         MARKETING_VERSION: 1.2.6
         CURRENT_PROJECT_VERSION: 132
         SWIFT_VERSION: "5.10"
@@ -58,14 +57,13 @@ targets:
         optional: true
       - path: Resources/migala3.json
         optional: true
-    info:
-      path: Apps/MigalaKeyboardExtension/Info.plist
     entitlements:
       path: Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.keyboard
         PRODUCT_NAME: MigalaKeyboardExtension
+        INFOPLIST_FILE: Apps/MigalaKeyboardExtension/Info.plist
         MARKETING_VERSION: 1.2.6
         CURRENT_PROJECT_VERSION: 132
         SWIFT_VERSION: "5.10"
@@ -88,14 +86,13 @@ targets:
     sources:
       - path: Apps/MigalaVoiceWidgetExtension/MigalaVoiceLiveActivityWidget.swift
       - path: Apps/MigalaVoiceWidgetExtension/PrivacyInfo.xcprivacy
-    info:
-      path: Apps/MigalaVoiceWidgetExtension/Info.plist
     entitlements:
       path: Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.voicewidget
         PRODUCT_NAME: MigalaVoiceWidgetExtension
+        INFOPLIST_FILE: Apps/MigalaVoiceWidgetExtension/Info.plist
         MARKETING_VERSION: 1.2.6
         CURRENT_PROJECT_VERSION: 132
         SWIFT_VERSION: "5.10"
