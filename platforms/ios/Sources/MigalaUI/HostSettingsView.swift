@@ -493,9 +493,11 @@ public struct MigalaHostRootView: View {
 
                     Spacer()
 
-                    Text("v1.2.6")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                        Text("v\(version)")
+                            .font(.caption.bold())
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Text("九宫格双拼、26 键全拼、中英混输、端侧文字重排和语音输入。输入内容只保存在本机。")
