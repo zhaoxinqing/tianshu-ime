@@ -41,7 +41,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 13
-        versionName = "1.2.7-test.1"
+        versionName = "1.2.7"
     }
     buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {
