@@ -442,6 +442,39 @@ final class MigalaCoreKitTests: XCTestCase {
         }
     }
 
+    func testCandidateLearningReachesNextQueuedSameCodeComposition() throws {
+        try withCandidateEditor { coord, editor, callbacks, rows in
+            let empty = rows()
+            try typeCode("4694", into: coord, callbacks: callbacks)
+            let choices = coord.state.composition.candidates
+            let correction = try XCTUnwrap(choices.firstIndex { $0.text == "会议" })
+            XCTAssertGreaterThan(correction, 0)
+            XCTAssertFalse(choices[correction].userBoosted)
+
+            coord.accept(.select(index: correction, candidate: choices[correction]))
+            let finishCommit = try callbacks.take()
+            let sameCode = [4, 6, 9, 4]
+            // Queue the entire next word while the first editor callback is still held.
+            for digit in sameCode { coord.accept(.digit(digit)) }
+            XCTAssertEqual(editor.before, "")
+            XCTAssertEqual(rows(), empty)
+            finishCommit()
+            for _ in sameCode { try callbacks.take()() }
+
+            XCTAssertEqual(editor.before, "会议")
+            XCTAssertEqual(coord.state.composition.digits, sameCode)
+            let nextChoices = coord.state.composition.candidates
+            let justLearned = try XCTUnwrap(nextChoices.first { $0.text == "会议" })
+            XCTAssertTrue(justLearned.userBoosted, "The next decode must see the learning, not just a later database read")
+            XCTAssertTrue(rows().contains("会议\thui yi\t8\t"))
+
+            let other = try XCTUnwrap(nextChoices.firstIndex { $0.text == "回忆" })
+            coord.accept(.select(index: other, candidate: nextChoices[other]))
+            try callbacks.take()()
+            XCTAssertEqual(editor.before, "会议回忆")
+        }
+    }
+
     func testCandidateLearningRejectsPrivateRoutesAndUnconfirmedInserts() throws {
         for route in [EditorRoute(allowLearning: false), EditorRoute(allowLearning: true, privateInput: true)] {
             try withCandidateEditor(route: route) { coord, editor, callbacks, rows in

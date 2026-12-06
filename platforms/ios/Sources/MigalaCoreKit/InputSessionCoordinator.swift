@@ -1149,6 +1149,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             rollingContext = ""
         }
         let context = rollingContext
+        // Enqueue confirmed learning before the caller drains keys onto this same serial worker.
         worker.async { [weak self] in
             guard let native = self?.engine else { return }
             // The native session already holds any selected prefix until the tail completes.
