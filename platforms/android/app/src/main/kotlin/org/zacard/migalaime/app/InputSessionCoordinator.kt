@@ -604,6 +604,7 @@ internal class InputSessionCoordinator(
         effect: Effect,
         stage1Comp: Composition?,
         result: EditorActionBridge.CommitResult,
+        learning: ConfirmedPhrase? = null,
     ) = settleEditorAction(token) {
         if (effect.checkpoint) engine?.settle(!result.blocked)
         if (result == EditorActionBridge.CommitResult.Confirmed || result == EditorActionBridge.CommitResult.Dispatched) {
@@ -611,6 +612,16 @@ internal class InputSessionCoordinator(
             stage1Comp?.let { composition = it }
             preferredTopCandidate = effect.composition?.takeIf { it.candidates != stage1Comp?.candidates }
                 ?.candidates?.firstOrNull()
+            // Queued keys must decode against both the committed context and the learned weight.
+            if (learning != null) {
+                try {
+                    checkNotNull(engine).learn(learning)
+                } catch (_: Exception) {
+                    postToUi(reportEngineError)
+                } catch (_: LinkageError) {
+                    postToUi(reportEngineError)
+                }
+            }
         } else if (result == EditorActionBridge.CommitResult.Unconfirmed) {
             engine?.clear()
             composition = Composition()
@@ -683,17 +694,12 @@ internal class InputSessionCoordinator(
             } else {
                 rollingContext = ""
             }
-            if (effect.candidate) settleCommit(token, effect, stage1Comp, result)
-            effect.learning?.takeIf { result == EditorActionBridge.CommitResult.Confirmed && bridge.route.allowLearning }?.let { phrase ->
-                worker.execute {
-                    try {
-                        checkNotNull(engine).learn(phrase)
-                    } catch (_: Exception) {
-                        postToUi(reportEngineError)
-                    } catch (_: LinkageError) {
-                        postToUi(reportEngineError)
-                    }
+            if (effect.candidate) {
+                // Capture UI-side confirmation and privacy before posting back to the engine worker.
+                val learning = effect.learning.takeIf {
+                    result == EditorActionBridge.CommitResult.Confirmed && bridge.route.allowLearning
                 }
+                settleCommit(token, effect, stage1Comp, result, learning)
             }
         }
         effect.composition?.let {

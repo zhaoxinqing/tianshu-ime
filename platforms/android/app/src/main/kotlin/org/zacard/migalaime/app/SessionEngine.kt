@@ -23,7 +23,7 @@ internal data class EngineSnapshot(
     val learning: ConfirmedPhrase? = null,
 )
 
-internal data class ConfirmedPhrase(val text: String, val reading: String, val correction: Boolean = true)
+internal data class ConfirmedPhrase(val text: String, val reading: String, val correction: Boolean = false)
 
 internal interface SessionEngine : Closeable {
     val schemeHints: SchemeKeyHints? get() = null
@@ -151,7 +151,7 @@ internal class NativeSessionEngine(
                 else ConfirmedPhrase(
                     snapshot.getString("completed_phrase"),
                     snapshot.getString("deferred_reading"),
-                    correction = snapshot.getString("deferred_learning_intent") == "Correction",
+                    correction = snapshot.optString("deferred_learning_intent") == "Correction",
                 ),
             )
         }

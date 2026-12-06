@@ -82,6 +82,38 @@ class EditorLearningIntegrationTest {
         assertEquals("会议", f.state.composition.candidates.first().text)
     }
 
+    @Test fun missingLearningIntentRecordsOnlyDefaultWeight() = Fixture().use { f ->
+        val snapshot = NativeSessionEngine.parseSnapshot(
+            """{
+                "preedit":"", "digits":[], "locks":[], "candidates":[], "pinyin_candidates":[],
+                "committed_text":"回忆", "action":"Commit", "completed_phrase":"回忆", "deferred_reading":"hui yi"
+            }""",
+        )
+        val phrase = checkNotNull(snapshot.learning)
+        assertFalse(ConfirmedPhrase("回忆", "hui yi").correction)
+        assertFalse(phrase.correction)
+        NativeSessionEngine.open(RuntimeEnvironment.getApplication()).use { engine -> engine.learn(phrase) }
+        assertEquals(listOf("回忆\thui yi\t1"), f.rows())
+    }
+
+    @Test fun queuedSameCodeUsesLearningFromTheConfirmedCommit() = Fixture().use { f ->
+        f.type("4694")
+        assertEquals("回忆", f.state.composition.candidates.first().text)
+        f.select("会议")
+        f.queueDigits("4694")
+        f.worker.drain() // Native selection completed; the UI has not accepted the commit.
+        assertEquals("", f.input.value)
+        assertEquals(emptyList<String>(), f.rows())
+
+        f.flush()
+        assertEquals("会议", f.input.value)
+        assertEquals(listOf("会议\thui yi\t8"), f.rows())
+        assertEquals(listOf(4, 6, 9, 4), f.state.composition.digits)
+        val top = f.state.composition.candidates.first()
+        assertEquals("会议", top.text)
+        assertTrue(top.userBoosted)
+    }
+
     @Test fun partialSelectionThenZeroTapCommitsAndLearnsFullPhrase() = Fixture().use { f ->
         f.type("8146")
         f.select("中")
@@ -261,8 +293,12 @@ class EditorLearningIntegrationTest {
         }
 
         fun type(digits: String) {
-            for (digit in digits) coordinator.accept(KeyboardAction.Digit(digit.digitToInt()))
+            queueDigits(digits)
             flush()
+        }
+
+        fun queueDigits(digits: String) {
+            for (digit in digits) coordinator.accept(KeyboardAction.Digit(digit.digitToInt()))
         }
 
         fun select(text: String) {
