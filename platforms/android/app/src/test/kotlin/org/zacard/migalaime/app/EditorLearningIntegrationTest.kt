@@ -62,6 +62,26 @@ class EditorLearningIntegrationTest {
         assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
     }
 
+    @Test fun spaceAcceptsDefaultButExplicitCorrectionStillWins() = Fixture().use { f ->
+        repeat(20) {
+            f.start(RecordingInput())
+            f.type("4694")
+            f.coordinator.accept(KeyboardAction.Text(" "))
+            f.flush()
+            assertEquals("回忆", f.input.value)
+        }
+        assertEquals(listOf("回忆\thui yi\t1"), f.rows())
+        f.start(RecordingInput())
+        f.type("4694")
+        f.select("会议")
+        f.flush()
+        assertEquals("会议", f.input.value)
+        assertTrue(f.rows().contains("会议\thui yi\t8"))
+        f.start(RecordingInput())
+        f.type("4694")
+        assertEquals("会议", f.state.composition.candidates.first().text)
+    }
+
     @Test fun partialSelectionThenZeroTapCommitsAndLearnsFullPhrase() = Fixture().use { f ->
         f.type("8146")
         f.select("中")

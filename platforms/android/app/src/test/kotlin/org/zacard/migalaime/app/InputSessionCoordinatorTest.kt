@@ -276,7 +276,7 @@ class InputSessionCoordinatorTest {
             contextAtKey += contextUpdates.lastOrNull()
             current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = listOf(whole, prefix)))
         }
-        override fun select(index: Int) {
+        override fun select(index: Int, correction: Boolean) {
             selections += index
             current = if (index == 1) EngineSnapshot(Composition("66", listOf(6, 6), candidates = listOf(tail)), "周")
             else EngineSnapshot(committed = current.composition.candidates[index].text)

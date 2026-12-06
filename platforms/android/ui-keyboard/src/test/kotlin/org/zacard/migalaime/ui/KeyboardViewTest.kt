@@ -385,6 +385,38 @@ class KeyboardViewTest {
         assertFalse(qwerty.keys.any { it.control.startsWith("preedit_slot_") })
     }
 
+    @Test fun shuangpinChevronKeepsFullHitboxAndAllEightWordsNeedNoGridScroll() {
+        val candidates = listOf("今天", "明天", "后天", "纪念日", "今年", "前天", "去年", "大后天", "今")
+            .mapIndexed { i, text -> Candidate(text, "jin tian", if (i < 8) CandidateKind.Word else CandidateKind.Character, text.length) }
+        for (width in listOf(320, 360, 390)) for (handed in org.zacard.migalaime.spi.OneHandedMode.entries) {
+            val view = keyboard()
+            val density = view.resources.displayMetrics.density
+            view.layout(0, 0, (width * density).toInt(), (266 * density).toInt())
+            view.render(KeyboardUiState(
+                composition = Composition("4628", listOf(4, 6, 2, 8), candidates = candidates),
+                settings = KeyboardSettings(haptics = false, oneHanded = handed),
+            ))
+            val chevron = view.bounds("∨")
+            assertEquals(48f * density, chevron.width(), 0.5f)
+            assertEquals(50f * density, chevron.height(), 0.5f)
+            for (key in view.keys.filter { it.gesture == Gesture.StripScroll }) {
+                assertTrue(key.bounds.width() >= 48 * density - 0.5f)
+                assertEquals(chevron.left, key.clip!!.right, 0.5f)
+            }
+            // Tap the chevron right next to a clipped word, in the visual preedit line.
+            val upperEdge = Finger(0, chevron.left + 2 * density, 5 * density)
+            view.touch(MotionEvent.ACTION_DOWN, upperEdge)
+            view.touch(MotionEvent.ACTION_UP, upperEdge)
+            assertTrue(actions.isEmpty())
+            val cells = view.keys.filter { it.gesture == Gesture.GridScroll && it.action is KeyboardAction.Select }
+            assertEquals(candidates.take(8), cells.take(8).map { (it.action as KeyboardAction.Select).candidate })
+            assertTrue(cells.take(8).all { it.bounds.bottom <= view.height })
+            view.tap(cells[7].bounds)
+            assertEquals(listOf(KeyboardAction.Select(7, candidates[7])), actions)
+            actions.clear()
+        }
+    }
+
     @Test fun englishShiftIsOneShotAndDoubleTapLocksCaps() {
         val view = keyboard(Panels.English)
         view.tap("⇧")

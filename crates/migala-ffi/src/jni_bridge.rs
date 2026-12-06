@@ -5,6 +5,15 @@ use jni::{
 };
 
 use super::*;
+use migala_core::LearningIntent;
+
+fn selection_intent(correction: jboolean) -> LearningIntent {
+    if correction != 0 {
+        LearningIntent::Correction
+    } else {
+        LearningIntent::Default
+    }
+}
 
 fn java_text(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Result<String> {
     if value.is_null() {
@@ -249,9 +258,13 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_selectDeferred
     _: JObject,
     id: jlong,
     index: jint,
+    correction: jboolean,
 ) -> jint {
     status(with_engine(id as u64, |engine| {
-        engine.select_candidate_deferred(index as u32 as usize)
+        engine.select_candidate_deferred_with_intent(
+            index as u32 as usize,
+            selection_intent(correction),
+        )
     }))
 }
 
@@ -262,13 +275,18 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_learnNative(
     id: jlong,
     word: JString,
     pinyin: JString,
+    correction: jboolean,
 ) -> jint {
     status(with_engine(id as u64, |engine| {
-        engine.user_dict().learn(
-            &java_text(&mut env, &word)?,
-            &java_text(&mut env, &pinyin)?,
-            1,
-        )
+        let word = java_text(&mut env, &word)?;
+        let pinyin = java_text(&mut env, &pinyin)?;
+        if pinyin == migala_core::ENGLISH_TAG {
+            engine.learn_english(&word)
+        } else {
+            engine
+                .user_dict()
+                .learn_mandarin(&word, &pinyin, selection_intent(correction))
+        }
     }))
 }
 

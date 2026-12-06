@@ -352,7 +352,7 @@ class TextRerankerTest {
             lastCommit = null
             lastAction = "Cleared"
         }
-        override fun select(index: Int) {
+        override fun select(index: Int, correction: Boolean) {
             val chosen = current.candidates[index]
             lastCommit = chosen.text
             lastAction = "Commit"

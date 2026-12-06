@@ -23,7 +23,7 @@ internal data class EngineSnapshot(
     val learning: ConfirmedPhrase? = null,
 )
 
-internal data class ConfirmedPhrase(val text: String, val reading: String)
+internal data class ConfirmedPhrase(val text: String, val reading: String, val correction: Boolean = true)
 
 internal interface SessionEngine : Closeable {
     val schemeHints: SchemeKeyHints? get() = null
@@ -39,7 +39,7 @@ internal interface SessionEngine : Closeable {
     fun clear()
     fun refreshDictionary() = Unit
     fun lock(choice: PinyinChoice)
-    fun select(index: Int)
+    fun select(index: Int, correction: Boolean)
     fun learn(phrase: ConfirmedPhrase)
     fun pin(candidate: Candidate)
     fun block(candidate: Candidate)
@@ -64,8 +64,8 @@ internal class NativeSessionEngine(
     override fun clear() = native.clear()
     override fun refreshDictionary() = native.refreshUserDict()
     override fun lock(choice: PinyinChoice) = native.lockSyllable(choice.slot, choice.spelling)
-    override fun select(index: Int) = native.selectCandidateDeferred(index)
-    override fun learn(phrase: ConfirmedPhrase) = native.learnCommittedPhrase(phrase.text, phrase.reading)
+    override fun select(index: Int, correction: Boolean) = native.selectCandidateDeferred(index, correction)
+    override fun learn(phrase: ConfirmedPhrase) = native.learnCommittedPhrase(phrase.text, phrase.reading, phrase.correction)
     override fun pin(candidate: Candidate) = native.pin(candidate.text, candidate.pinyin, !candidate.pinned)
     override fun block(candidate: Candidate) = native.block(candidate.text, candidate.pinyin, true)
     override fun snapshot() = parseSnapshot(native.snapshotJson())
@@ -148,7 +148,11 @@ internal class NativeSessionEngine(
                 committed = if (snapshot.isNull("committed_text")) null else snapshot.getString("committed_text"),
                 action = snapshot.getString("action"),
                 learning = if (snapshot.isNull("deferred_reading")) null
-                else ConfirmedPhrase(snapshot.getString("completed_phrase"), snapshot.getString("deferred_reading")),
+                else ConfirmedPhrase(
+                    snapshot.getString("completed_phrase"),
+                    snapshot.getString("deferred_reading"),
+                    correction = snapshot.getString("deferred_learning_intent") == "Correction",
+                ),
             )
         }
 

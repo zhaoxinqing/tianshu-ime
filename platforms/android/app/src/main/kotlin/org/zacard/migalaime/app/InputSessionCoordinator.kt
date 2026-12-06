@@ -1015,7 +1015,7 @@ internal class InputSessionCoordinator(
                     if (index < 0) return Effect()
                     native.checkpoint()
                     checkpoint = true
-                    native.select(index)
+                    native.select(index, correction = index != defaultCandidateIndex(selectedTop))
                 }
                 is KeyboardAction.Lock -> {
                     if (operation.choice !in composition.pinyinChoices) return Effect()
@@ -1058,16 +1058,10 @@ internal class InputSessionCoordinator(
 
         fun finishComposition(preferredTop: Candidate? = preferredTopCandidate): Effect {
             preferredTopCandidate = null
-            val index = preferredTop
-                ?.let { top -> composition.candidates.indexOfFirst { it.sameWord(top) } }
-                ?.takeIf { it >= 0 }
-                ?: composition.candidates
-                    .indexOfFirst { it.consumedSyllables == composition.syllableCount }
-                    .takeIf { it >= 0 }
-                ?: if (composition.candidates.isNotEmpty()) 0 else -1
+            val index = defaultCandidateIndex(preferredTop)
             if (index >= 0) {
                 native.checkpoint()
-                native.select(index)
+                native.select(index, correction = false)
                 val result = native.snapshot()
                 return Effect(
                     result.composition,
@@ -1079,6 +1073,15 @@ internal class InputSessionCoordinator(
             }
             return Effect(Composition(), composition.preedit, candidate = true)
         }
+
+        private fun defaultCandidateIndex(preferredTop: Candidate?): Int =
+            preferredTop
+                ?.let { top -> composition.candidates.indexOfFirst { it.sameWord(top) } }
+                ?.takeIf { it >= 0 }
+                ?: composition.candidates
+                    .indexOfFirst { it.consumedSyllables == composition.syllableCount }
+                    .takeIf { it >= 0 }
+                ?: if (composition.candidates.isNotEmpty()) 0 else -1
 
         private fun Candidate.sameWord(other: Candidate) = text == other.text && pinyin == other.pinyin && consumedSyllables == other.consumedSyllables
     }
