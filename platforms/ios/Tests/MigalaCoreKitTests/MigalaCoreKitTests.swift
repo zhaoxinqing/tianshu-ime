@@ -473,7 +473,7 @@ final class MigalaCoreKitTests: XCTestCase {
     }
 
     func testCandidateLearningIgnoresLateAndReentrantCommitCallbacks() throws {
-        for cancellation in ["clear", "new document", "external edit", "reentrant"] {
+        for cancellation in ["clear", "new document", "external edit", "privacy downgrade", "reentrant"] {
             try withCandidateEditor { coord, editor, callbacks, rows in
                 let empty = rows()
                 try typeCode("4694", into: coord, callbacks: callbacks)
@@ -486,6 +486,7 @@ final class MigalaCoreKitTests: XCTestCase {
                 switch cancellation {
                 case "clear": coord.accept(.clear)
                 case "new document": editor.documentIdentifier = UUID()
+                case "privacy downgrade": editor.route = EditorRoute(allowLearning: false)
                 case "external edit":
                     editor.before = "外部输入"
                     coord.textDidChangeExternally()

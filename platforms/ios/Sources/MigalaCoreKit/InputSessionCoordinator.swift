@@ -305,7 +305,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         // UIKit may notify synchronously for our own edit. Its result is checked by readback.
         if insertingCandidate { return }
         if let pendingCommit {
-            if EditorAnchor(editor, readContext: pendingCommit.mayLearn && permitsLearning(in: editor)) == pendingCommit.anchor {
+            let allowed = permitsLearning(in: editor)
+            if allowed == pendingCommit.mayLearn, EditorAnchor(editor, readContext: allowed) == pendingCommit.anchor {
                 return
             }
             invalidateComposition(clearContext: true)
@@ -686,11 +687,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func invalidateComposition(clearContext: Bool) {
+        let mustRestoreContext = pendingCommit != nil || confirmedPrefixAnchor != nil || hasUnconfirmedPrefix
         cancelPendingCommit()
         hasUnconfirmedPrefix = false
         confirmedPrefixAnchor = nil
         _ = nextCompositionRevision()
-        reranker?.cancelPending()
         englishPrefix = ""
         if clearContext {
             rollingContext = ""
@@ -700,11 +701,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.aiPromotedText = nil
         publish()
 
+        let context = editor.map { permitsLearning(in: $0) } == true ? rollingContext : ""
         worker.async { [weak self] in
             self?.rawEngineCandidates = []
             self?.engine?.clear()
-            if clearContext {
-                self?.engine?.setContext(nil)
+            if clearContext || mustRestoreContext {
+                // Deferred native selection may already have advanced its context. Restore the editor's context.
+                self?.engine?.setContext(context.isEmpty ? nil : context)
             }
         }
     }
@@ -1113,8 +1116,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         guard pendingCommit?.revision == commit.revision else { return false }
         let allowedBefore = permitsLearning(in: editor)
         let before = EditorAnchor(editor, readContext: commit.mayLearn && allowedBefore)
-        guard before.document == commit.anchor.document,
-              !commit.mayLearn || !allowedBefore || before == commit.anchor else {
+        guard allowedBefore == commit.mayLearn, before == commit.anchor else {
             invalidateComposition(clearContext: true)
             return false
         }
