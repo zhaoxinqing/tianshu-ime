@@ -165,7 +165,11 @@ class EditorConnectionIntegrationTest {
             repeat(2) { f.coordinator.accept(KeyboardAction.Backspace) }
             f.type("8")
             f.worker.drain()
-            repeat(3) { f.ui.removeFirst()() }
+            f.ui.removeFirst()() // initialization
+            repeat(2) {
+                f.worker.drain() // each deletion settles before the next queued action
+                f.ui.removeFirst()()
+            }
             assertEquals("ab", edit.text.toString())
             f.coordinator.updateSelection(input, 4, 4, 2, 2)
             f.flush()
@@ -187,7 +191,11 @@ class EditorConnectionIntegrationTest {
                 repeat(3) { f.coordinator.accept(KeyboardAction.Backspace) }
                 f.type("8")
                 f.worker.drain()
-                repeat(4) { f.ui.removeFirst()() } // initialization and three repeat events
+                f.ui.removeFirst()() // initialization
+                repeat(3) {
+                    f.worker.drain()
+                    f.ui.removeFirst()()
+                }
                 assertEquals("a", input.value)
                 if (!callbackFirst) f.flush()
                 f.coordinator.updateSelection(input, 5, 5, 1, 1)
