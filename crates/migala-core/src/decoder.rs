@@ -1359,9 +1359,16 @@ fn apply_user_states<'a>(
                         - (len - 1) as f32 * (WORD_PENALTY - BIGRAM_WEIGHT * UNSEEN_BIGRAM)
                         - 2.0
                 });
+                // A singleton bucket or character-path fallback starts 2 points below
+                // its reference. Keep at least 0.5 points of headroom even after a
+                // correction; the usual two-syllable cap would put it 1 point above.
+                let sparse_phrase = len == 2
+                    && static_buckets
+                        .get(&(end, len))
+                        .is_none_or(|sample| sample.len() <= 1);
                 // Long free-form compositions must not become high-scoring dictionary edges.
                 // Explicit pins are emitted separately and do not depend on this score.
-                let max_bonus = if len >= 3 { 1.5 } else { 3.0 };
+                let max_bonus = if len >= 3 || sparse_phrase { 1.5 } else { 3.0 };
                 (
                     None,
                     base + state.mandarin_score_bonus(current_time, max_bonus)

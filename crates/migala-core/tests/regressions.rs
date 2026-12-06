@@ -39,6 +39,59 @@ fn input(engine: &mut MigalaEngine, digits: &str) {
 }
 
 #[test]
+fn oov_initial_score_stays_below_static_alternatives_in_sparse_buckets() {
+    // The two-syllable bucket has either one high-frequency static edge or
+    // none at all. In the latter case the only static full-span result is
+    // the path made of the two single-character edges.
+    for has_full_edge in [true, false] {
+        let mut entries = vec![entry("中", "zhong", u16::MAX), entry("国", "guo", u16::MAX)];
+        if has_full_edge {
+            entries.push(entry("中国", "zhong guo", u16::MAX));
+        }
+        for intent in [LearningIntent::Default, LearningIntent::Correction] {
+            let mut e = engine(&entries, &[]);
+            input(&mut e, "8146");
+            let before = e.snapshot();
+            assert_eq!(before.candidates[0].text, "中国");
+            assert_eq!(
+                before.candidates[0].kind,
+                if has_full_edge {
+                    CandidateKind::Word
+                } else {
+                    CandidateKind::WholeSentence
+                },
+            );
+            let static_score = before.candidates[0].score;
+
+            e.user_dict()
+                .learn_mandarin("钟果", "zhong guo", intent)
+                .unwrap();
+            e.clear();
+            input(&mut e, "8146");
+            let learned = e.snapshot();
+            assert_eq!(
+                learned.candidates[0].text, "中国",
+                "has_full_edge={has_full_edge}, intent={intent:?}"
+            );
+            let oov = learned
+                .candidates
+                .iter()
+                .find(|c| c.text == "钟果")
+                .unwrap();
+            assert!(oov.user_boosted && !oov.pinned);
+            // Candidate scores for single-edge paths omit one word penalty; the
+            // composed fallback candidate includes it. Compare on the same scale.
+            let static_edge_scale = static_score + if has_full_edge { 0.0 } else { 1.25 };
+            let margin = static_edge_scale - oov.score;
+            assert!(
+                (0.45..1.0).contains(&margin),
+                "has_full_edge={has_full_edge}, intent={intent:?}, margin={margin}"
+            );
+        }
+    }
+}
+
+#[test]
 fn non_finite_probabilities_quantize_to_minimum_weight() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(quantize_log_probability(value), 0);

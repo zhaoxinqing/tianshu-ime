@@ -137,19 +137,50 @@ fn deferred_confirmation_and_rollback_preserve_intent_without_early_writes() {
     assert_eq!(rank(&e, "会议"), Some(1));
 }
 
+fn shuangpin_code(reading: &str) -> String {
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    reading
+        .split_whitespace()
+        .flat_map(|s| scheme.encode(SyllableId::parse(s).unwrap()).digits())
+        .map(|d| char::from(b'0' + d))
+        .collect()
+}
+
+#[test]
+fn long_oov_phrases_do_not_reach_first_after_three_explicit_corrections() {
+    for (word, reading) in [
+        ("妮豪世届", "ni hao shi jie"),
+        ("妮豪世届津", "ni hao shi jie jin"),
+    ] {
+        let mut e = engine(UserDict::in_memory().unwrap());
+        let code = shuangpin_code(reading);
+        // Seed a newly composed OOV phrase, then explicitly reselect it three times.
+        e.user_dict()
+            .learn_mandarin(word, reading, LearningIntent::Default)
+            .unwrap();
+        type_code(&mut e, &code);
+        for _ in 0..3 {
+            let position = rank(&e, word).expect("learned OOV remains selectable");
+            assert!(position > 1, "{word}: rank {position}");
+            e.select_candidate(position - 1).unwrap();
+            assert_eq!(e.snapshot().completed_phrase, Some(word));
+            type_code(&mut e, &code);
+        }
+        let position = rank(&e, word);
+        assert!(position.is_some_and(|r| r > 1), "{word}: rank {position:?}");
+        let learned = e.user_dict().get_state(word, reading).unwrap().unwrap();
+        assert_eq!(learned.frequency, 1 + 3 * 8);
+    }
+}
+
 #[test]
 fn oov_phrases_use_a_conservative_prior_but_can_be_pinned() {
-    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
     for (word, reading) in [
         ("妮豪", "ni hao"),
         ("知湿", "zhi shi"),
         ("妮豪迪", "ni hao di"),
     ] {
-        let code: String = reading
-            .split_whitespace()
-            .flat_map(|s| scheme.encode(SyllableId::parse(s).unwrap()).digits())
-            .map(|d| char::from(b'0' + d))
-            .collect();
+        let code = shuangpin_code(reading);
         let mut e = engine(UserDict::in_memory().unwrap());
         for _ in 0..3 {
             e.user_dict()
