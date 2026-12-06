@@ -19,7 +19,7 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
 
     public var route: EditorRoute {
         guard let proxy = controller?.textDocumentProxy else {
-            return EditorRoute()
+            return EditorRoute(allowChinese: false, allowLearning: false, privateInput: true)
         }
         let isPrivate = (proxy.isSecureTextEntry == true)
         let kbType = proxy.keyboardType ?? .default
@@ -58,6 +58,10 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
             allowLearning: !isPrivate,
             privateInput: isPrivate
         )
+    }
+
+    public var documentIdentifier: UUID? {
+        controller?.textDocumentProxy.documentIdentifier
     }
 
     public func documentContextBeforeInput() -> String? {

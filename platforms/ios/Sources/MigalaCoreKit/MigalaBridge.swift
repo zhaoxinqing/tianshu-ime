@@ -11,25 +11,33 @@ public struct MigalaPredictionResult: Equatable, Sendable {
     }
 }
 
+public enum MigalaLearningIntent: String, Decodable, Sendable {
+    case defaultAcceptance = "Default"
+    case correction = "Correction"
+}
+
 public struct MigalaEngineSnapshot: Equatable, Sendable {
     public let composition: Composition
     public let action: String
     public let committedText: String?
     public let completedPhrase: String?
     public let deferredReading: String?
+    public let deferredLearningIntent: MigalaLearningIntent?
 
     public init(
         composition: Composition,
         action: String = "NoOp",
         committedText: String? = nil,
         completedPhrase: String? = nil,
-        deferredReading: String? = nil
+        deferredReading: String? = nil,
+        deferredLearningIntent: MigalaLearningIntent? = nil
     ) {
         self.composition = composition
         self.action = action
         self.committedText = committedText
         self.completedPhrase = completedPhrase
         self.deferredReading = deferredReading
+        self.deferredLearningIntent = deferredLearningIntent
     }
 }
 
@@ -73,6 +81,7 @@ private struct RawSnapshotDTO: Decodable {
     let committed_text: String?
     let completed_phrase: String?
     let deferred_reading: String?
+    let deferred_learning_intent: MigalaLearningIntent?
 }
 
 /// Swift C-ABI wrapper over `migala_ffi.h` (`CMigalaFFI`) for iOS `KeyboardExtension` & `HostApp`.
@@ -149,8 +158,9 @@ public final class MigalaCoreBridge {
         }
     }
 
+    // Immediate-learning C-ABI parity only. Editor input must use the deferred path.
     @discardableResult
-    public func inputKey(_ ch: Character) -> Bool {
+    internal func inputKey(_ ch: Character) -> Bool {
         guard let scalar = ch.unicodeScalars.first else { return false }
         return migala_engine_input_key(engineHandle, scalar.value) == 0
     }
@@ -192,8 +202,9 @@ public final class MigalaCoreBridge {
         migala_engine_refresh_user_dict(engineHandle) == 0
     }
 
+    // Immediate-learning C-ABI parity only. Editor selection must wait for readback.
     @discardableResult
-    public func selectCandidate(_ index: Int) -> Bool {
+    internal func selectCandidate(_ index: Int) -> Bool {
         guard index >= 0 else { return false }
         return migala_engine_select_candidate(engineHandle, UInt32(index)) == 0
     }
@@ -205,7 +216,23 @@ public final class MigalaCoreBridge {
     }
 
     @discardableResult
-    public func learn(word: String, pinyin: String) -> Bool {
+    public func selectCandidateDeferred(_ index: Int, intent: MigalaLearningIntent) -> Bool {
+        guard index >= 0 else { return false }
+        return migala_engine_select_candidate_deferred_with_intent(engineHandle, UInt32(index), intent == .correction) == 0
+    }
+
+    // InputSessionCoordinator calls the write helpers only after editor readback.
+    @discardableResult
+    internal func learnMandarin(word: String, pinyin: String, intent: MigalaLearningIntent) -> Bool {
+        word.withCString { wPtr in
+            pinyin.withCString { pPtr in
+                migala_engine_learn_mandarin(engineHandle, wPtr, pPtr, intent == .correction) == 0
+            }
+        }
+    }
+
+    @discardableResult
+    internal func learn(word: String, pinyin: String) -> Bool {
         word.withCString { wPtr in
             pinyin.withCString { pPtr in
                 migala_engine_learn(engineHandle, wPtr, pPtr) == 0
@@ -221,8 +248,9 @@ public final class MigalaCoreBridge {
         }
     }
 
+    // Explicit dictionary changes also go through the coordinator's route check.
     @discardableResult
-    public func pin(word: String, pinyin: String, value: Bool) -> Bool {
+    internal func pin(word: String, pinyin: String, value: Bool) -> Bool {
         word.withCString { wPtr in
             pinyin.withCString { pPtr in
                 migala_engine_pin(engineHandle, wPtr, pPtr, value) == 0
@@ -231,7 +259,7 @@ public final class MigalaCoreBridge {
     }
 
     @discardableResult
-    public func block(word: String, pinyin: String, value: Bool) -> Bool {
+    internal func block(word: String, pinyin: String, value: Bool) -> Bool {
         word.withCString { wPtr in
             pinyin.withCString { pPtr in
                 migala_engine_block(engineHandle, wPtr, pPtr, value) == 0
@@ -244,7 +272,7 @@ public final class MigalaCoreBridge {
     }
 
     @discardableResult
-    public func importUserDictTsv(_ tsv: String) -> Bool {
+    internal func importUserDictTsv(_ tsv: String) -> Bool {
         tsv.withCString { migala_engine_import_tsv(engineHandle, $0) == 0 }
     }
 
@@ -290,7 +318,8 @@ public final class MigalaCoreBridge {
             action: dto.action,
             committedText: dto.committed_text,
             completedPhrase: dto.completed_phrase,
-            deferredReading: dto.deferred_reading
+            deferredReading: dto.deferred_reading,
+            deferredLearningIntent: dto.deferred_learning_intent
         )
     }
 
@@ -358,7 +387,8 @@ public final class MigalaCoreBridge {
         path.withCString { takeOwnedString(migala_userdict_backup($0)) }
     }
 
-    public static func restoreUserDict(path: String, tsv: String) -> Bool {
+    // Restore is an explicit backup operation exposed through LocalAssetStore.
+    internal static func restoreUserDict(path: String, tsv: String) -> Bool {
         path.withCString { pPtr in
             tsv.withCString { tPtr in
                 migala_userdict_restore(pPtr, tPtr) == 0

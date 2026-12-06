@@ -11,7 +11,7 @@ use std::{
 };
 
 use migala_core::{
-    dictionary::StaticDictionary, Error, InputMode, MigalaEngine, NeuralLm, Result,
+    dictionary::StaticDictionary, Error, InputMode, LearningIntent, MigalaEngine, NeuralLm, Result,
     ShuangpinSchemeLoader, UserDict,
 };
 
@@ -259,6 +259,48 @@ pub extern "C" fn migala_engine_select_candidate_deferred(id: u64, index: u32) -
     status(guarded(|| {
         with_engine(id, |engine| {
             engine.select_candidate_deferred(index as usize)
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_select_candidate_deferred_with_intent(
+    id: u64,
+    index: u32,
+    correction: bool,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| {
+            engine
+                .select_candidate_deferred_with_intent(index as usize, learning_intent(correction))
+        })
+    }))
+}
+
+fn learning_intent(correction: bool) -> LearningIntent {
+    if correction {
+        LearningIntent::Correction
+    } else {
+        LearningIntent::Default
+    }
+}
+
+/// # Safety
+/// Non-null strings must be NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_learn_mandarin(
+    id: u64,
+    word: *const c_char,
+    pinyin: *const c_char,
+    correction: bool,
+) -> i32 {
+    status(guarded(|| {
+        with_engine(id, |engine| unsafe {
+            engine.user_dict().learn_mandarin(
+                text(word)?,
+                text(pinyin)?,
+                learning_intent(correction),
+            )
         })
     }))
 }
