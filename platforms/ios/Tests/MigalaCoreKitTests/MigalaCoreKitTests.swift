@@ -10,6 +10,9 @@ private final class MockEditor: MigalaEditorClient {
     var after: String = ""
     var selection: String?
     var exposesContext = true
+    var documentIdentifier: UUID? = UUID()
+    var willInsert: ((String) -> String)?
+    var didInsert: (() -> Void)?
 
     init(route: EditorRoute = EditorRoute()) {
         self.route = route
@@ -20,7 +23,8 @@ private final class MockEditor: MigalaEditorClient {
     func selectedText() -> String? { selection }
 
     func insertText(_ text: String) {
-        before += text
+        before += willInsert?(text) ?? text
+        didInsert?()
     }
 
     func deleteBackward() {
@@ -54,6 +58,26 @@ private final class MockEditor: MigalaEditorClient {
     }
 }
 
+private final class EditorCallbackQueue {
+    private let ready = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var callbacks: [() -> Void] = []
+
+    func post(_ callback: @escaping () -> Void) {
+        lock.lock()
+        callbacks.append(callback)
+        lock.unlock()
+        ready.signal()
+    }
+
+    func take() throws -> () -> Void {
+        _ = try XCTUnwrap(ready.wait(timeout: .now() + 3) == .success ? true : nil, "Expected an engine callback")
+        lock.lock()
+        defer { lock.unlock() }
+        return callbacks.removeFirst()
+    }
+}
+
 private final class TailReranker: InputSessionReranking {
     private let afterInsert: Bool
 
@@ -70,8 +94,9 @@ private final class TailReranker: InputSessionReranking {
         syncBudgetMs: Int,
         onAsyncLate: @escaping @Sendable (Int64, NeuralRerankerSession.RerankOutcome) -> Void
     ) -> NeuralRerankerSession.RerankOutcome? {
-        // Only promote with the correct 32-character context, including the newly selected prefix.
-        guard committedContext == String(repeating: "甲", count: 31) + "中", composition.digits == [4, 6],
+        // Exactly the last 48 Swift Characters: keep 16 older characters, 31 newer ones and the prefix.
+        guard committedContext == String(repeating: "乙", count: 16) + String(repeating: "甲", count: 31) + "中",
+              composition.digits == [4, 6],
               composition.candidates.count >= 2 else { return nil }
         var candidates = composition.candidates
         candidates.swapAt(0, 1)
@@ -350,6 +375,211 @@ final class MigalaCoreKitTests: XCTestCase {
         XCTAssertEqual(editor.before, initialText + "中" + promotedTail.text, "Reordered UI index must resolve to the native candidate")
     }
 
+    private func withCandidateEditor(
+        route: EditorRoute = EditorRoute(),
+        _ test: (InputSessionCoordinator, MockEditor, EditorCallbackQueue, @escaping () -> String) throws -> Void
+    ) throws {
+        let userDB = FileManager.default.temporaryDirectory.appendingPathComponent("migala-commit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: userDB) }
+        let query = try XCTUnwrap(MigalaCoreBridge(dictPath: sysDictPath, userDictPath: userDB.path))
+        let editor = MockEditor(route: route)
+        let callbacks = EditorCallbackQueue()
+        let coord = InputSessionCoordinator(
+            engineFactory: { MigalaCoreBridge(dictPath: self.sysDictPath, userDictPath: userDB.path) },
+            postToMain: callbacks.post,
+            onRender: { _, _ in }
+        )
+        coord.start(editor: editor)
+        try test(coord, editor, callbacks) {
+            guard let tsv = query.exportUserDictTsv() else {
+                XCTFail("Could not read the persisted user dictionary")
+                return ""
+            }
+            return tsv
+        }
+    }
+
+    private func typeCode(_ code: String, into coord: InputSessionCoordinator, callbacks: EditorCallbackQueue) throws {
+        for key in code {
+            coord.accept(.digit(try XCTUnwrap(key.wholeNumberValue)))
+            try callbacks.take()()
+        }
+    }
+
+    func testCandidateLearningOnlyAfterReadbackAndDistinguishesDefaultFromCorrection() throws {
+        try withCandidateEditor { coord, editor, callbacks, rows in
+            let empty = rows()
+            editor.willInsert = { text in
+                XCTAssertEqual(rows(), empty, "No write may precede insertText")
+                return text
+            }
+            try typeCode("4694", into: coord, callbacks: callbacks)
+            XCTAssertEqual(coord.state.composition.candidates.first?.text, "回忆")
+            coord.accept(.text(" "))
+            let finishCommit = try callbacks.take()
+            XCTAssertEqual(rows(), empty, "Deferred native selection must not learn")
+            finishCommit()
+            XCTAssertEqual(editor.before, "回忆")
+            editor.willInsert = nil
+
+            try typeCode("4694", into: coord, callbacks: callbacks)
+            XCTAssertTrue(rows().contains("回忆\thui yi\t1\t"))
+            let top = try XCTUnwrap(coord.state.composition.candidates.first)
+            XCTAssertEqual(top.text, "回忆")
+            coord.accept(.select(index: 0, candidate: top))
+            try callbacks.take()()
+            try typeCode("4694", into: coord, callbacks: callbacks)
+            XCTAssertTrue(rows().contains("回忆\thui yi\t1\t"), "Accepting the default again does not strengthen it")
+
+            let choices = coord.state.composition.candidates
+            let idx = try XCTUnwrap(choices.firstIndex { $0.text == "会议" })
+            XCTAssertGreaterThan(idx, 0)
+            coord.accept(.select(index: idx, candidate: choices[idx]))
+            try callbacks.take()()
+            try typeCode("4694", into: coord, callbacks: callbacks)
+            XCTAssertEqual(editor.before, "回忆回忆会议")
+            XCTAssertTrue(rows().contains("会议\thui yi\t8\t"))
+        }
+    }
+
+    func testCandidateLearningRejectsPrivateRoutesAndUnconfirmedInserts() throws {
+        for route in [EditorRoute(allowLearning: false), EditorRoute(allowLearning: true, privateInput: true)] {
+            try withCandidateEditor(route: route) { coord, editor, callbacks, rows in
+                let empty = rows()
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                let candidate = try XCTUnwrap(coord.state.composition.candidates.first)
+                coord.accept(.pin(candidate))
+                coord.accept(.block(candidate))
+                coord.accept(.select(index: 0, candidate: candidate))
+                try callbacks.take()()
+                XCTAssertEqual(editor.before, candidate.text)
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                XCTAssertEqual(rows(), empty)
+            }
+        }
+        for length in [0, 1, 2] {
+            try withCandidateEditor { coord, editor, callbacks, rows in
+                let empty = rows()
+                editor.exposesContext = length < 2 // exact dispatch without readable context still cannot learn
+                editor.willInsert = { String($0.prefix(length)) }
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                coord.accept(.text(" "))
+                try callbacks.take()()
+                XCTAssertEqual(editor.before, String("回忆".prefix(length)))
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                XCTAssertEqual(rows(), empty)
+            }
+        }
+    }
+
+    func testCandidateLearningIgnoresLateAndReentrantCommitCallbacks() throws {
+        for cancellation in ["clear", "new document", "external edit", "reentrant"] {
+            try withCandidateEditor { coord, editor, callbacks, rows in
+                let empty = rows()
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                if cancellation == "reentrant" {
+                    // Even exact readback is insufficient if insertion reentered and invalidated the revision.
+                    editor.didInsert = { coord.accept(.clear) }
+                }
+                coord.accept(.text(" "))
+                let lateCommit = try callbacks.take()
+                switch cancellation {
+                case "clear": coord.accept(.clear)
+                case "new document": editor.documentIdentifier = UUID()
+                case "external edit":
+                    editor.before = "外部输入"
+                    coord.textDidChangeExternally()
+                default: break
+                }
+                lateCommit()
+                editor.didInsert = nil
+                XCTAssertEqual(editor.before, cancellation == "external edit" ? "外部输入" : cancellation == "reentrant" ? "回忆" : "")
+                try typeCode("4694", into: coord, callbacks: callbacks)
+                XCTAssertEqual(rows(), empty, cancellation)
+            }
+        }
+    }
+
+    func testCandidateLearningTracksCorrectionAcrossConfirmedSegments() throws {
+        try withCandidateEditor { coord, editor, callbacks, rows in
+            let empty = rows()
+            try typeCode("8146", into: coord, callbacks: callbacks)
+            let choices = coord.state.composition.candidates
+            let prefix = try XCTUnwrap(choices.firstIndex { $0.text == "中" && $0.consumedSyllables == 1 })
+            coord.accept(.select(index: prefix, candidate: choices[prefix]))
+            try callbacks.take()()
+            XCTAssertEqual(editor.before, "中")
+            XCTAssertEqual(rows(), empty, "A confirmed prefix is not a completed phrase")
+            let tail = try XCTUnwrap(coord.state.composition.candidates.first)
+            coord.accept(.text(" "))
+            try callbacks.take()()
+            try typeCode("8146", into: coord, callbacks: callbacks)
+            XCTAssertEqual(editor.before, "中" + tail.text)
+            XCTAssertTrue(rows().contains("中\(tail.text)\tzhong \(tail.pinyin)\t8\t"), "Explicit prefix correction survives default tail acceptance")
+        }
+    }
+
+    func testCandidateLearningSkipsUnconfirmedPrefixEvenAfterConfirmedTail() throws {
+        try withCandidateEditor { coord, editor, callbacks, rows in
+            let empty = rows()
+            try typeCode("8146", into: coord, callbacks: callbacks)
+            let choices = coord.state.composition.candidates
+            let prefix = try XCTUnwrap(choices.firstIndex { $0.text == "中" && $0.consumedSyllables == 1 })
+            editor.exposesContext = false
+            coord.accept(.select(index: prefix, candidate: choices[prefix]))
+            try callbacks.take()()
+            XCTAssertEqual(editor.before, "中")
+            editor.exposesContext = true
+            let tail = try XCTUnwrap(coord.state.composition.candidates.first)
+            coord.accept(.text(" "))
+            try callbacks.take()()
+            try typeCode("8146", into: coord, callbacks: callbacks)
+            XCTAssertEqual(editor.before, "中" + tail.text)
+            XCTAssertEqual(rows(), empty)
+        }
+    }
+
+    func testCandidateLayoutKeepsExpansionAndGridHitAreasAtPhoneWidths() throws {
+        let layout = KeyboardLayoutEngine()
+        var state = KeyboardUiState()
+        state.composition = Composition(digits: [8, 1, 4, 6], candidates: (0..<10).map { _ in
+            Candidate(text: "中国", pinyin: "zhong guo", kind: .word, consumedSyllables: 2)
+        })
+        let measure: (String) -> CGFloat = { 17.5 * CGFloat($0.count) + 22 }
+        for width: CGFloat in [320, 375, 390] {
+            let collapsed = layout.build(panel: MigalaPanels.chinese, width: width, height: 266, state: state, candidateWidth: measure)
+            let toggle = try XCTUnwrap(collapsed.first { $0.control == "expand" })
+            XCTAssertEqual(toggle.label, "∨")
+            XCTAssertEqual(toggle.bounds, CGRect(x: width - 42, y: 0, width: 42, height: 50))
+            let candidates = collapsed.filter { $0.gesture == .stripScroll }
+            XCTAssertTrue(candidates.allSatisfy { $0.bounds.height == 50 && $0.clip?.maxX == toggle.bounds.minX })
+            XCTAssertEqual(candidates.filter { $0.clip?.contains($0.bounds) == true }.count, Int((width - 42) / 57))
+            let expanded = layout.build(panel: MigalaPanels.chinese, width: width, height: 266, state: state, expanded: true, candidateWidth: measure)
+            XCTAssertEqual(expanded.first { $0.control == "expand" }?.bounds, toggle.bounds)
+            let eighth = try XCTUnwrap(expanded.first {
+                guard case .select(let index, _) = $0.action else { return false }
+                return index == 7 && $0.gesture == .gridScroll
+            })
+            XCTAssertGreaterThanOrEqual(eighth.bounds.width, 76)
+            XCTAssertGreaterThanOrEqual(eighth.bounds.height, 42)
+            XCTAssertTrue(eighth.clip?.contains(eighth.bounds) == true)
+        }
+    }
+
+    func testCandidateModeSwitchToT9Quanpin() throws {
+        try withCandidateEditor { coord, editor, callbacks, _ in
+            coord.accept(.togglePinyin)
+            XCTAssertEqual(coord.state.settings.chineseMode, .t9Quanpin)
+            XCTAssertEqual(coord.panel, MigalaPanels.chinese)
+            try typeCode("94664486", into: coord, callbacks: callbacks)
+            let candidates = coord.state.composition.candidates
+            let index = try XCTUnwrap(candidates.firstIndex { $0.text == "中国" })
+            coord.accept(.select(index: index, candidate: candidates[index]))
+            try callbacks.take()()
+            XCTAssertEqual(editor.before, "中国")
+        }
+    }
+
     func testCoordinatorAndLayoutEngineParity() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("migala-coord-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -440,10 +670,11 @@ final class MigalaCoreKitTests: XCTestCase {
             XCTAssertEqual(b2.width, b3.width, accuracy: 0.01)
         }
 
+        let displayedDefault = try XCTUnwrap(renderedState.composition.candidates.first?.text)
         checkCommit = true
-        coord.accept(.text(" ")) // Spacebar commits top candidate `中国`
+        coord.accept(.text(" ")) // Spacebar accepts the displayed default, which can be personalized.
         wait(for: [renderExpectation], timeout: 2.0)
-        XCTAssertEqual(editor.before, "中国")
+        XCTAssertEqual(editor.before, displayedDefault)
 
         let predKeys = engine.build(
             panel: renderedPanel,

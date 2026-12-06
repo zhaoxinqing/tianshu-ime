@@ -3,6 +3,7 @@ import Foundation
 /// Platform-neutral abstraction over iOS `UITextDocumentProxy` (and unit test mock editors).
 public protocol MigalaEditorClient: AnyObject {
     var route: EditorRoute { get }
+    var documentIdentifier: UUID? { get }
     func documentContextBeforeInput() -> String?
     func documentContextAfterInput() -> String?
     func selectedText() -> String?
@@ -10,6 +11,41 @@ public protocol MigalaEditorClient: AnyObject {
     func deleteBackward()
     func adjustTextPosition(byCharacterOffset offset: Int)
     func performEdit(_ kind: EditKind)
+}
+
+public extension MigalaEditorClient {
+    var documentIdentifier: UUID? { nil }
+}
+
+private struct PendingEditorCommit {
+    let revision: Int64
+    let anchor: EditorAnchor
+    let mayLearn: Bool
+}
+
+private struct EditorAnchor: Equatable {
+    let document: UUID?
+    let before: String?
+    let after: String?
+    let selection: String?
+
+    init(_ editor: MigalaEditorClient, readContext: Bool) {
+        document = editor.documentIdentifier
+        before = readContext ? editor.documentContextBeforeInput() : nil
+        after = readContext ? editor.documentContextAfterInput() : nil
+        selection = readContext ? editor.selectedText() : nil
+    }
+
+    func confirmsInsertion(_ text: String, observed: EditorAnchor) -> Bool {
+        guard document == observed.document,
+              let before, let actual = observed.before,
+              observed.selection?.isEmpty != false else { return false }
+        let expected = before + text
+        // The proxy can return a sliding (shorter) context window. Never infer a write
+        // from an unchanged suffix, an unreadable context or only part of the insert.
+        return actual != before && actual.count >= before.count && actual.hasSuffix(text)
+            && expected.hasSuffix(actual) && observed.after == after
+    }
 }
 
 protocol InputSessionReranking: Sendable {
@@ -35,7 +71,7 @@ extension NeuralRerankerSession: InputSessionReranking {}
 /// Coordinates UI state, panel routing, `UITextDocumentProxy` commits, `MigalaCoreBridge` decoding,
 /// Stage-2 neural reranking, post-commit predictions, and jump-free voice dictation commits.
 public final class InputSessionCoordinator: @unchecked Sendable {
-    private static let maxRollingContext = 32
+    private static let maxRollingContext = 48
 
     private let engineFactory: () -> MigalaCoreBridge?
     private let schemeProvider: () -> LocalAssetStore.LoadedScheme?
@@ -59,8 +95,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private var rawEngineCandidates: [Candidate] = [] // worker queue only
 
     private var desiredSchemeRevision: Int64 = 0
-    private var generation: Int64 = 0
     private var compositionRevision: Int64 = 0
+    // Main-side transaction: keep later keys behind a candidate until its edit settles.
+    private var pendingCommit: PendingEditorCommit?
+    private var queuedActions: [KeyboardAction] = []
+    private var insertingCandidate = false
+    private var hasUnconfirmedPrefix = false
+    private var confirmedPrefixAnchor: EditorAnchor?
     // A preference change invalidates pending predictions without disrupting composition or commits.
     private var predictionRevision: Int64 = 0
 
@@ -110,7 +151,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         needsInputModeSwitchKey: Bool = false,
         clipboardSnippet: String? = nil
     ) {
-        generation &+= 1
+        cancelPendingCommit()
+        hasUnconfirmedPrefix = false
+        confirmedPrefixAnchor = nil
         compositionRevision &+= 1
         reranker?.cancelPending()
 
@@ -161,7 +204,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     public func finish() {
-        generation &+= 1
+        cancelPendingCommit()
+        hasUnconfirmedPrefix = false
+        confirmedPrefixAnchor = nil
         compositionRevision &+= 1
         reranker?.cancelPending()
         rollingContext = ""
@@ -204,6 +249,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             state.aiPromotedText = nil
         }
 
+        if fuzzyChanged && pendingCommit != nil {
+            invalidateComposition(clearContext: true)
+        }
         if modeChanged && MigalaPanels.isChinese(panel) && (editor?.route.allowChinese ?? true) {
             panel = newSettings.chineseMode.panelId
             invalidateComposition(clearContext: false)
@@ -254,6 +302,18 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     public func textDidChangeExternally() {
         guard let editor else { return }
+        // UIKit may notify synchronously for our own edit. Its result is checked by readback.
+        if insertingCandidate { return }
+        if let pendingCommit {
+            if EditorAnchor(editor, readContext: pendingCommit.mayLearn && permitsLearning(in: editor)) == pendingCommit.anchor {
+                return
+            }
+            invalidateComposition(clearContext: true)
+        }
+        if let confirmedPrefixAnchor,
+           EditorAnchor(editor, readContext: permitsLearning(in: editor)) != confirmedPrefixAnchor {
+            invalidateComposition(clearContext: true)
+        }
         if !englishPrefix.isEmpty {
             if let sel = editor.selectedText(), !sel.isEmpty {
                 clearEnglishComposition(publishNow: true)
@@ -332,6 +392,18 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     public func accept(_ action: KeyboardAction) {
         guard let editor else { return }
+        if pendingCommit != nil {
+            switch action {
+            case .clear, .cursor, .editCommand, .switchPanel, .returnPanel, .togglePinyin, .setMode:
+                invalidateComposition(clearContext: false)
+            case .select:
+                // A second tap still targets the old list, not the next composition.
+                return
+            default:
+                queuedActions.append(action)
+                return
+            }
+        }
         switch action {
         case .dismissClipboard:
             if state.clipboardSuggestion != nil {
@@ -431,8 +503,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
             if MigalaPanels.isChinese(panel) && editor.route.allowChinese && state.settings.chineseMode != .qwertyQuanpin {
                 guard let ch = String(value).first else { return }
-                runEngineMutation { native in
-                    native.inputKey(ch)
+                let canCommit = value == 0 || value == 1
+                runEngineMutation(commitEditor: canCommit ? editor : nil) { native in
+                    native.inputKeyDeferred(ch)
                 }
             } else {
                 commitTextDirectly(String(value), editor: editor, triggerPrediction: false)
@@ -440,7 +513,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         case .pinyin(let letter):
             if panel == MigalaPanels.fullPinyin && editor.route.allowChinese {
-                runEngineMutation { native in
+                runEngineMutation(commitEditor: letter == " " ? editor : nil) { native in
                     native.inputPinyin(letter)
                 }
             } else {
@@ -453,11 +526,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 return
             }
             guard state.composition.active else { return }
-            runEngineMutation { [weak self] native in
-                let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) ?? index
-                guard resolvedIndex >= 0 else { return false }
-                return native.selectCandidate(resolvedIndex)
-            }
+            selectChineseCandidate(index: index, candidate: candidate, editor: editor)
 
         case .lock(let choice):
             guard state.composition.active else { return }
@@ -472,11 +541,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .pin(let candidate):
+            guard permitsLearning(in: editor) else { return }
             runEngineMutation { native in
                 native.pin(word: candidate.text, pinyin: candidate.pinyin, value: !candidate.pinned)
             }
 
         case .block(let candidate):
+            guard permitsLearning(in: editor) else { return }
             runEngineMutation { native in
                 native.block(word: candidate.text, pinyin: candidate.pinyin, value: true)
             }
@@ -536,6 +607,10 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
             if MigalaPanels.isChinese(panel) && state.composition.active {
                 // Dynamic Chinese Return (`确定`): commit raw ASCII letters in 26-key mode, or top candidate in T9!
+                if panel != MigalaPanels.fullPinyin, let candidate = state.composition.candidates.first {
+                    selectChineseCandidate(index: 0, candidate: candidate, editor: editor)
+                    return
+                }
                 let rawPreedit = state.composition.preedit
                 let topCandidate = state.composition.candidates.first?.text
                 let commitRaw = panel == MigalaPanels.fullPinyin
@@ -558,10 +633,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 if value == " " {
                     // Spacebar commits top visible candidate (respecting AI reranker order) when composing!
                     if let topCand = state.composition.candidates.first {
-                        runEngineMutation { [weak self] native in
-                            let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: 0, candidate: topCand) ?? 0
-                            return native.selectCandidate(max(0, resolvedIndex))
-                        }
+                        selectChineseCandidate(index: 0, candidate: topCand, editor: editor)
                         return
                     } else {
                         invalidateComposition(clearContext: false)
@@ -614,7 +686,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func invalidateComposition(clearContext: Bool) {
-        generation &+= 1
+        cancelPendingCommit()
+        hasUnconfirmedPrefix = false
+        confirmedPrefixAnchor = nil
         _ = nextCompositionRevision()
         reranker?.cancelPending()
         englishPrefix = ""
@@ -701,14 +775,23 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.predictions = []
         state.aiPromotedText = nil
 
-        if !prefix.isEmpty && chosen.text != prefix {
-            let before = editor.documentContextBeforeInput()
-            if before == nil || before?.hasSuffix(prefix) == true {
+        let revision = compositionRevision
+        let mayLearn = permitsLearning(in: editor)
+        let original = EditorAnchor(editor, readContext: !editor.route.privateInput)
+        var confirmed = false
+        if !prefix.isEmpty && chosen.text != prefix && !editor.route.privateInput {
+            if original.before?.hasSuffix(prefix) == true, original.selection?.isEmpty != false {
                 for _ in 0..<prefix.count {
                     editor.deleteBackward()
                 }
-                editor.insertText(chosen.text)
-                if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
+                let anchor = EditorAnchor(editor, readContext: permitsLearning(in: editor))
+                guard self.editor === editor, revision == compositionRevision, anchor.document == original.document else { return }
+                insertCandidateText(chosen.text, editor: editor)
+                guard self.editor === editor, revision == compositionRevision, editor.documentIdentifier == original.document else { return }
+                if mayLearn && permitsLearning(in: editor) {
+                    confirmed = anchor.confirmsInsertion(chosen.text, observed: EditorAnchor(editor, readContext: true))
+                }
+                if confirmed && editor.route.allowChinese {
                     if rollingContext.hasSuffix(prefix) {
                         rollingContext.removeLast(prefix.count)
                     }
@@ -721,7 +804,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
         }
 
-        if editor.route.allowLearning && !editor.route.privateInput && (index > 0 || chosen.text.count >= 2) {
+        if confirmed && permitsLearning(in: editor) && chosen.text.count >= 2 {
             let wordToLearn = chosen.text
             let rev = desiredSchemeRevision
             let mode = state.settings.chineseMode
@@ -836,24 +919,63 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         publish()
     }
 
-    private func runEngineMutation(_ block: @escaping (MigalaCoreBridge) -> Bool) {
+    private func permitsLearning(in editor: MigalaEditorClient) -> Bool {
+        let route = editor.route
+        return route.allowLearning && !route.privateInput
+    }
+
+    private func cancelPendingCommit() {
+        pendingCommit = nil
+        queuedActions.removeAll()
+    }
+
+    private func drainActions(after commit: PendingEditorCommit) {
+        guard pendingCommit?.revision == commit.revision else { return }
+        pendingCommit = nil
+        while pendingCommit == nil && !queuedActions.isEmpty {
+            accept(queuedActions.removeFirst())
+        }
+    }
+
+    private func selectChineseCandidate(index: Int, candidate: Candidate, editor: MigalaEditorClient) {
+        let intent: MigalaLearningIntent = state.composition.candidates.first.map {
+            sameCandidate($0, candidate) ? .defaultAcceptance : .correction
+        } ?? .correction
+        runEngineMutation(commitEditor: editor) { [weak self] native in
+            guard let self, let resolved = self.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) else { return false }
+            return native.selectCandidateDeferred(resolved, intent: intent)
+        }
+    }
+
+    private func runEngineMutation(commitEditor: MigalaEditorClient? = nil, _ block: @escaping (MigalaCoreBridge) -> Bool) {
         let rev = desiredSchemeRevision
         let mode = state.settings.chineseMode
         let fuzzy = state.settings.fuzzyFlags
         let compRev = nextCompositionRevision()
-        let ctx = rollingContext
-        let allowAi = state.aiModelActive
-        let request = predictionRequest
+        let commit = commitEditor.map { editor in
+            let allowed = permitsLearning(in: editor)
+            return PendingEditorCommit(revision: compRev, anchor: EditorAnchor(editor, readContext: allowed), mayLearn: allowed)
+        }
+        if let commit { pendingCommit = commit }
+        let mayUseContext = editor.map { permitsLearning(in: $0) } ?? false
+        let ctx = mayUseContext ? rollingContext : ""
+        let allowAi = state.aiModelActive && mayUseContext
+        let request = mayUseContext ? predictionRequest : nil
 
         worker.async { [weak self] in
-            guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
-            _ = block(native)
-            guard let snap = native.snapshot() else { return }
-            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request)
+            guard let self else { return }
+            guard let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy),
+                  block(native), let snap = native.snapshot() else {
+                if let commit {
+                    self.postToMain { self.drainActions(after: commit) }
+                }
+                return
+            }
+            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request, commit: commit)
         }
     }
 
-    private func resolveNativeCandidateIndex(uiIndex: Int, candidate: Candidate) -> Int {
+    private func resolveNativeCandidateIndex(uiIndex: Int, candidate: Candidate) -> Int? {
         if uiIndex >= 0 && uiIndex < rawEngineCandidates.count && sameCandidate(rawEngineCandidates[uiIndex], candidate) {
             return uiIndex
         }
@@ -863,7 +985,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         if let byText = rawEngineCandidates.firstIndex(where: { $0.text == candidate.text && $0.consumedSyllables == candidate.consumedSyllables }) {
             return byText
         }
-        return uiIndex
+        return nil
     }
 
     private func sameCandidate(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
@@ -875,15 +997,15 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         compRev: Int64,
         context: String,
         allowAi: Bool,
-        predictionRequest: Int64? = nil
+        predictionRequest: Int64? = nil,
+        commit: PendingEditorCommit? = nil
     ) {
         rawEngineCandidates = snap.composition.candidates
         var effectiveComp = snap.composition
         var promotedText: String?
         var nextContext = context
-        if let committed = snap.committedText, !committed.isEmpty {
+        if let committed = snap.committedText, !committed.isEmpty, commit?.mayLearn == true {
             nextContext = String((nextContext + committed).suffix(Self.maxRollingContext))
-            engine?.setContext(nextContext)
         }
 
         // A partial selection can both commit a prefix and leave active input. In that case,
@@ -942,12 +1064,16 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     limit: 10,
                     syncBudgetMs: 10,
                     onAsyncLate: { [weak self] _, latePred in
-                        self?.postToMain {
-                            guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
-                            guard self.predictionRequest == predictionRequest, self.state.aiModelActive else { return }
-                            self.state.predictions = latePred.predictions
-                            self.state.aiPromotedText = latePred.promoted ? latePred.predictions.first : nil
-                            self.publish()
+                        self?.worker.async { [weak self] in
+                            self?.postToMain {
+                                guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
+                                guard self.predictionRequest == predictionRequest, self.state.aiModelActive,
+                                      self.rollingContext == expectedContext, self.pendingCommit == nil,
+                                      let editor = self.editor, self.permitsLearning(in: editor) else { return }
+                                self.state.predictions = latePred.predictions
+                                self.state.aiPromotedText = latePred.promoted ? latePred.predictions.first : nil
+                                self.publish()
+                            }
                         }
                     }
                 ) {
@@ -959,20 +1085,86 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         let committedToInsert = snap.committedText
         postToMain { [weak self] in
-            guard let self, self.compositionRevision == compRev else { return }
-            if let committedToInsert, !committedToInsert.isEmpty, let editor = self.editor {
-                editor.insertText(committedToInsert)
-                if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
-                    self.rollingContext = String((self.rollingContext + committedToInsert).suffix(Self.maxRollingContext))
+            guard let self else { return }
+            guard self.compositionRevision == compRev else {
+                if self.pendingCommit?.revision == compRev {
+                    self.invalidateComposition(clearContext: true)
                 }
+                return
+            }
+            if let commit, let committedToInsert, !committedToInsert.isEmpty {
+                guard let editor = self.editor,
+                      self.applyCandidateCommit(committedToInsert, snapshot: snap, commit: commit, editor: editor) else { return }
             }
             let showRerank = effectiveComp.active && self.state.aiModelActive && self.rollingContext == expectedContext
             self.state.composition = showRerank ? effectiveComp : snap.composition
             let showPredictions = !effectiveComp.active && predictionRequest != nil && self.predictionRequest == predictionRequest
+                && self.rollingContext == expectedContext
             self.state.predictions = showPredictions ? postCommitPredictions : []
             self.state.aiPromotedText = (showRerank || showPredictions) ? promotedText : nil
             self.publish()
+            if let commit { self.drainActions(after: commit) }
         }
+    }
+
+    private func applyCandidateCommit(
+        _ text: String, snapshot: MigalaEngineSnapshot, commit: PendingEditorCommit, editor: MigalaEditorClient
+    ) -> Bool {
+        guard pendingCommit?.revision == commit.revision else { return false }
+        let allowedBefore = permitsLearning(in: editor)
+        let before = EditorAnchor(editor, readContext: commit.mayLearn && allowedBefore)
+        guard before.document == commit.anchor.document,
+              !commit.mayLearn || !allowedBefore || before == commit.anchor else {
+            invalidateComposition(clearContext: true)
+            return false
+        }
+
+        insertCandidateText(text, editor: editor)
+        // insertText can synchronously reenter the coordinator or switch the proxy's document.
+        guard self.editor === editor, compositionRevision == commit.revision else {
+            if pendingCommit?.revision == commit.revision { invalidateComposition(clearContext: true) }
+            return false
+        }
+        let allowedAfter = commit.mayLearn && allowedBefore && permitsLearning(in: editor)
+        let after = EditorAnchor(editor, readContext: allowedAfter)
+        guard before.document == after.document else {
+            invalidateComposition(clearContext: true)
+            return false
+        }
+
+        let confirmed = allowedAfter && before.confirmsInsertion(text, observed: after)
+        let learn = confirmed && !hasUnconfirmedPrefix && (confirmedPrefixAnchor.map { $0 == before } ?? true)
+        if allowedAfter, !confirmed, before.before != nil, after.before != nil {
+            // A readable but different or unchanged editor state isn't safe to continue from.
+            invalidateComposition(clearContext: true)
+            return false
+        }
+        hasUnconfirmedPrefix = snapshot.composition.active && !learn
+        confirmedPrefixAnchor = snapshot.composition.active && learn ? after : nil
+        if allowedAfter, editor.route.allowChinese {
+            rollingContext = String((rollingContext + text).suffix(Self.maxRollingContext))
+        } else {
+            rollingContext = ""
+        }
+        let context = rollingContext
+        worker.async { [weak self] in
+            guard let native = self?.engine else { return }
+            // The native session already holds any selected prefix until the tail completes.
+            if !snapshot.composition.active || !allowedAfter {
+                native.setContext(context.isEmpty ? nil : context)
+            }
+            if learn, let phrase = snapshot.completedPhrase, let reading = snapshot.deferredReading,
+               let intent = snapshot.deferredLearningIntent {
+                native.learnMandarin(word: phrase, pinyin: reading, intent: intent)
+            }
+        }
+        return true
+    }
+
+    private func insertCandidateText(_ text: String, editor: MigalaEditorClient) {
+        insertingCandidate = true
+        defer { insertingCandidate = false }
+        editor.insertText(text)
     }
 
     private func prepareEngineOnWorker(schemeRevision: Int64, mode: MigalaInputMode, fuzzy: UInt32) -> MigalaCoreBridge? {

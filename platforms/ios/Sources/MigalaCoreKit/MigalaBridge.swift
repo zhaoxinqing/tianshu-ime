@@ -11,25 +11,33 @@ public struct MigalaPredictionResult: Equatable, Sendable {
     }
 }
 
+public enum MigalaLearningIntent: String, Decodable, Sendable {
+    case defaultAcceptance = "Default"
+    case correction = "Correction"
+}
+
 public struct MigalaEngineSnapshot: Equatable, Sendable {
     public let composition: Composition
     public let action: String
     public let committedText: String?
     public let completedPhrase: String?
     public let deferredReading: String?
+    public let deferredLearningIntent: MigalaLearningIntent?
 
     public init(
         composition: Composition,
         action: String = "NoOp",
         committedText: String? = nil,
         completedPhrase: String? = nil,
-        deferredReading: String? = nil
+        deferredReading: String? = nil,
+        deferredLearningIntent: MigalaLearningIntent? = nil
     ) {
         self.composition = composition
         self.action = action
         self.committedText = committedText
         self.completedPhrase = completedPhrase
         self.deferredReading = deferredReading
+        self.deferredLearningIntent = deferredLearningIntent
     }
 }
 
@@ -73,6 +81,7 @@ private struct RawSnapshotDTO: Decodable {
     let committed_text: String?
     let completed_phrase: String?
     let deferred_reading: String?
+    let deferred_learning_intent: MigalaLearningIntent?
 }
 
 /// Swift C-ABI wrapper over `migala_ffi.h` (`CMigalaFFI`) for iOS `KeyboardExtension` & `HostApp`.
@@ -205,6 +214,21 @@ public final class MigalaCoreBridge {
     }
 
     @discardableResult
+    public func selectCandidateDeferred(_ index: Int, intent: MigalaLearningIntent) -> Bool {
+        guard index >= 0 else { return false }
+        return migala_engine_select_candidate_deferred_with_intent(engineHandle, UInt32(index), intent == .correction) == 0
+    }
+
+    @discardableResult
+    public func learnMandarin(word: String, pinyin: String, intent: MigalaLearningIntent) -> Bool {
+        word.withCString { wPtr in
+            pinyin.withCString { pPtr in
+                migala_engine_learn_mandarin(engineHandle, wPtr, pPtr, intent == .correction) == 0
+            }
+        }
+    }
+
+    @discardableResult
     public func learn(word: String, pinyin: String) -> Bool {
         word.withCString { wPtr in
             pinyin.withCString { pPtr in
@@ -290,7 +314,8 @@ public final class MigalaCoreBridge {
             action: dto.action,
             committedText: dto.committed_text,
             completedPhrase: dto.completed_phrase,
-            deferredReading: dto.deferred_reading
+            deferredReading: dto.deferred_reading,
+            deferredLearningIntent: dto.deferred_learning_intent
         )
     }
 

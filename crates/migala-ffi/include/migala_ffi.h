@@ -30,6 +30,9 @@ int32_t migala_engine_clear(uint64_t handle);
 int32_t migala_engine_refresh_user_dict(uint64_t handle);
 int32_t migala_engine_select_candidate(uint64_t handle, uint32_t index);
 int32_t migala_engine_select_candidate_deferred(uint64_t handle, uint32_t index);
+/* correction is relative to the displayed default. Learn only after editor confirmation. */
+int32_t migala_engine_select_candidate_deferred_with_intent(uint64_t handle, uint32_t index, bool correction);
+int32_t migala_engine_learn_mandarin(uint64_t handle, const char *word, const char *pinyin, bool correction);
 int32_t migala_engine_learn(uint64_t handle, const char *word, const char *pinyin);
 int32_t migala_engine_lock_syllable(uint64_t handle, uint32_t slot, const char *syllable);
 int32_t migala_engine_pin(uint64_t handle, const char *word, const char *pinyin, bool value);
