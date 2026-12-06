@@ -88,6 +88,10 @@ jobs:
           ./scripts/build_ios_xcframework.sh --ios-required
           (cd platforms/ios && swift run -Xlinker -L../../target/release -Xlinker -lmigala_ffi MigalaVerify)
 
+      - name: Run iOS input coordinator regression tests
+        working-directory: platforms/ios
+        run: swift test -Xlinker -L../../target/release -Xlinker -lmigala_ffi --filter 'testIdleBackspace|testPartialSelection'
+
       - name: Cache sherpa-onnx v2.0.3 & ONNX Runtime 1.28.2 iOS arm64 binaries
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_sherpa_onnx == true }}
         uses: actions/cache@v4

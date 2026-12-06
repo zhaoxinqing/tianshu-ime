@@ -9,12 +9,13 @@ private final class MockEditor: MigalaEditorClient {
     var before: String = ""
     var after: String = ""
     var selection: String?
+    var exposesContext = true
 
     init(route: EditorRoute = EditorRoute()) {
         self.route = route
     }
 
-    func documentContextBeforeInput() -> String? { before }
+    func documentContextBeforeInput() -> String? { exposesContext ? before : nil }
     func documentContextAfterInput() -> String? { after }
     func selectedText() -> String? { selection }
 
@@ -51,6 +52,47 @@ private final class MockEditor: MigalaEditorClient {
         default: break
         }
     }
+}
+
+private final class TailReranker: InputSessionReranking {
+    private let afterInsert: Bool
+
+    init(afterInsert: Bool) {
+        self.afterInsert = afterInsert
+    }
+
+    func isModelReady() -> Bool { true }
+    func cancelPending() {}
+
+    func rerankWithSyncWindow(
+        committedContext: String,
+        composition: Composition,
+        syncBudgetMs: Int,
+        onAsyncLate: @escaping @Sendable (Int64, NeuralRerankerSession.RerankOutcome) -> Void
+    ) -> NeuralRerankerSession.RerankOutcome? {
+        // Only promote with the correct 32-character context, including the newly selected prefix.
+        guard committedContext == String(repeating: "甲", count: 31) + "中", composition.digits == [4, 6],
+              composition.candidates.count >= 2 else { return nil }
+        var candidates = composition.candidates
+        candidates.swapAt(0, 1)
+        let outcome = NeuralRerankerSession.RerankOutcome(
+            candidates: candidates, pinyinChoices: composition.pinyinChoices, promoted: true
+        )
+        if afterInsert {
+            // Simulate an outcome delivered immediately after the sync window expired.
+            onAsyncLate(1, outcome)
+            return nil
+        }
+        return outcome
+    }
+
+    func predictWithSyncWindow(
+        committedContext: String,
+        seeds: [String],
+        limit: Int,
+        syncBudgetMs: Int,
+        onAsyncLate: @escaping @Sendable (Int64, NeuralRerankerSession.PredictionOutcome) -> Void
+    ) -> NeuralRerankerSession.PredictionOutcome? { nil }
 }
 
 final class MigalaCoreKitTests: XCTestCase {
@@ -227,6 +269,85 @@ final class MigalaCoreKitTests: XCTestCase {
         try proc2.run()
         proc2.waitUntilExit()
         XCTAssertThrowsError(try voiceStore.importArchive(at: badZip))
+    }
+
+    func testIdleBackspaceRestoresBigramContextBeforeRetyping() throws {
+        let coord = InputSessionCoordinator(
+            engineFactory: { MigalaCoreBridge(dictPath: self.sysDictPath, userDictPath: ":memory:") },
+            onRender: { _, _ in }
+        )
+        let editor = MockEditor()
+        editor.before = "在社会，"
+        coord.start(editor: editor)
+        editor.exposesContext = false // Some document proxies cannot read the left context after a deletion.
+        coord.accept(.backspace)
+        XCTAssertEqual(editor.before, "在社会")
+
+        let retyped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            coord.state.composition.digits == [4, 1, 9, 6]
+        }, object: nil)
+        for digit in [4, 1, 9, 6] { coord.accept(.digit(digit)) }
+        wait(for: [retyped], timeout: 3)
+        XCTAssertEqual(coord.state.composition.candidates.first?.text, "工作")
+
+        let composingBackspace = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            coord.state.composition.digits == [4, 1, 9]
+        }, object: nil)
+        coord.accept(.backspace)
+        wait(for: [composingBackspace], timeout: 3)
+        XCTAssertEqual(editor.before, "在社会", "Composing backspace must not delete editor text")
+    }
+
+    func testPartialSelectionReranksTailWithinSyncWindow() throws {
+        try verifyPartialSelectionRerank(afterInsert: false)
+    }
+
+    func testPartialSelectionAppliesLateRerankAfterInsertingPrefix() throws {
+        try verifyPartialSelectionRerank(afterInsert: true)
+    }
+
+    private func verifyPartialSelectionRerank(afterInsert: Bool) throws {
+        let editor = MockEditor()
+        let initialText = String(repeating: "乙", count: 17) + String(repeating: "甲", count: 31)
+        editor.before = initialText
+        let ready = expectation(description: "Prefix candidate available")
+        let promoted = expectation(description: "Only the active tail is reranked")
+        var prefix: (offset: Int, element: Candidate)?
+        var tailPromotion: Candidate?
+        let coord = InputSessionCoordinator(
+            engineFactory: { MigalaCoreBridge(dictPath: self.sysDictPath, userDictPath: ":memory:") },
+            sessionReranker: TailReranker(afterInsert: afterInsert),
+            postToMain: { block in DispatchQueue.main.async(execute: block) },
+            onRender: { _, state in
+                if prefix == nil, state.composition.digits == [8, 1, 4, 6],
+                   let found = state.composition.candidates.enumerated().first(where: {
+                       $0.element.text == "中" && $0.element.consumedSyllables == 1
+                   }) {
+                    prefix = found
+                    ready.fulfill()
+                }
+                if tailPromotion == nil, state.composition.digits == [4, 6], let text = state.aiPromotedText {
+                    XCTAssertEqual(editor.before, initialText + "中")
+                    XCTAssertEqual(state.composition.candidates.first?.text, text)
+                    tailPromotion = state.composition.candidates.first
+                    promoted.fulfill()
+                }
+            }
+        )
+        coord.start(editor: editor)
+        for digit in [8, 1, 4, 6] { coord.accept(.digit(digit)) }
+        wait(for: [ready], timeout: 3)
+        let selected = try XCTUnwrap(prefix)
+        coord.accept(.select(index: selected.offset, candidate: selected.element))
+        wait(for: [promoted], timeout: 3)
+
+        let promotedTail = try XCTUnwrap(tailPromotion)
+        let committed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !coord.state.composition.active
+        }, object: nil)
+        coord.accept(.text(" "))
+        wait(for: [committed], timeout: 3)
+        XCTAssertEqual(editor.before, initialText + "中" + promotedTail.text, "Reordered UI index must resolve to the native candidate")
     }
 
     func testCoordinatorAndLayoutEngineParity() throws {
