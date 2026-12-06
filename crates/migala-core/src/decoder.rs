@@ -249,23 +249,23 @@ fn decode_shuangpin(
             let mut states = HashMap::new();
             for &(id, _) in &allowed[0] {
                 for (word, ids) in user_cache.get(&id).into_iter().flatten() {
-                    if ids.len() <= allowed.len()
-                        && ids
-                            .iter()
-                            .zip(allowed.iter())
-                            .all(|(wid, slot)| slot.iter().any(|(sid, _)| sid == wid))
-                    {
-                        states.insert((word.word.as_str(), ids.clone()), word);
+                    if ids.len() > allowed.len() {
+                        continue;
+                    }
+                    let penalty = ids.iter().zip(allowed).try_fold(0.0, |sum, (wid, slot)| {
+                        slot.iter()
+                            .find(|(sid, _)| sid == wid)
+                            .map(|(_, penalty)| sum + penalty)
+                    });
+                    if let Some(penalty) = penalty {
+                        states.insert(
+                            (word.word.as_str(), start + ids.len(), ids.clone()),
+                            (word, penalty, false),
+                        );
                     }
                 }
             }
-            apply_user_states(
-                &mut edges,
-                states,
-                start,
-                |ids| start + ids.len(),
-                current_time,
-            );
+            apply_user_states(&mut edges, states, dictionary, current_time);
         }
         let is_odd_tail_node = has_odd_tail && start + 1 == size;
         dedup_and_trim_shuangpin_edges(&mut edges, start == 0, size == 1, is_odd_tail_node);
@@ -336,14 +336,8 @@ fn decode_shuangpin(
     Ok((results, pinyin_candidates))
 }
 
-/// Multi-syllable Shuangpin UX enhancement:
-/// 1) Prevents 8 whole-sentence combinations from crowding out prefix words & single characters:
-///    when `size >= 3` (or when `slot == 0` is locked/focused), keeps only the top 2 whole-sentence
-///    guesses at `#1..#2` and immediately surfaces 2-char prefixes + 1st-syllable single chars at `#3+`
-///    so progressive character-by-character selection is always visible without scrolling!
-/// 2) When the user focuses or locks a non-zero syllable capsule `target_k > 0` (e.g. fixing the 2nd or
-///    3rd character of a multi-char name/phrase), synthesizes in-place single-character substitution
-///    full-sentence candidates right at `#2..#6` (e.g. `张伟人` -> `张伟仁 / 张伟任 / 张伟忍`)!
+/// Keep complete candidates first by default, but surface partial selections immediately when
+/// the first syllable is locked. Editing a later syllable still offers in-place substitutions.
 fn promote_shuangpin_per_char_selection(
     session: &InputSession,
     dictionary: &StaticDictionary,
@@ -450,16 +444,14 @@ fn promote_shuangpin_per_char_selection(
 
     let keep_full = if edited_later_slot.is_some() {
         if size == 2 {
-            8usize
+            8
         } else {
-            5usize
+            5
         }
-    } else if size == 2 && !slot0_explicit {
-        5usize
     } else if slot0_explicit {
-        2usize
+        2
     } else {
-        5usize
+        8
     };
     let mut head: Vec<Candidate> = Vec::with_capacity(results.len());
     let mut deferred_full: Vec<Candidate> = Vec::new();
@@ -493,11 +485,11 @@ fn promote_shuangpin_per_char_selection(
         let take_prefixes = prefixes.len().min(2);
         results.extend(prefixes.drain(..take_prefixes));
     } else if size == 2 {
-        // 2-char Shuangpin -> keep top 3 (or 8 if both syllables locked) 2-char words, then top 3 single chars!
+        // Two syllables: promote three first-character choices after the full-span head.
         let take_singles = singles.len().min(3);
         results.extend(singles.drain(..take_singles));
     } else {
-        // Multi-char input (3+ syllables) -> put top 2 prefix phrases + top 3 single chars right at #4..#8!
+        // Longer input: promote two prefix phrases and three first-character choices.
         let take_prefixes = prefixes.len().min(2);
         results.extend(prefixes.drain(..take_prefixes));
         let take_singles = singles.len().min(3);
@@ -542,8 +534,7 @@ fn decode_dag(
             );
             if !user_cache.is_empty() {
                 let mut seen_first = HashSet::new();
-                let mut states: HashMap<(&str, usize, Vec<SyllableId>), (&UserWord, f32, bool)> =
-                    HashMap::new();
+                let mut states = MatchedUserStates::new();
                 for &first_edge in &dag[start] {
                     for (fid, fuz_pen) in fuzzy.expand(first_edge.id) {
                         if !seen_first.insert(fid) {
@@ -578,34 +569,7 @@ fn decode_dag(
                         }
                     }
                 }
-                if !states.is_empty() {
-                    edges.retain_mut(|edge| {
-                        let Some((state, _, _)) =
-                            states.remove(&(edge.word, edge.end, edge.ids.clone()))
-                        else {
-                            return true;
-                        };
-                        let boost = state.user_boost(current_time);
-                        edge.score += boost * 2.0;
-                        edge.pinned = state.pinned;
-                        edge.user_boosted = state.frequency > 0 || state.pinned;
-                        !state.blocked
-                    });
-                    for ((word, end_pos, ids), (state, penalty, corr)) in states {
-                        if !state.blocked && (state.frequency > 0 || state.pinned) {
-                            edges.push(Edge {
-                                word,
-                                ids,
-                                end: end_pos,
-                                static_id: None,
-                                score: -13.0 + state.user_boost(current_time) * 2.0 - penalty,
-                                pinned: state.pinned,
-                                corrected: corr,
-                                user_boosted: true,
-                            });
-                        }
-                    }
-                }
+                apply_user_states(&mut edges, states, dictionary, current_time);
             }
         }
         // Inline English edges for seamless Chinese+English mixed sentences (e.g. `lianjiewifi` -> `连接WiFi`)
@@ -1327,39 +1291,93 @@ fn static_shuangpin_edges<'a>(
     }
 }
 
+type MatchedUserStates<'a> = HashMap<(&'a str, usize, Vec<SyllableId>), (&'a UserWord, f32, bool)>;
+
 fn apply_user_states<'a>(
     edges: &mut Vec<Edge<'a>>,
-    mut states: HashMap<(&'a str, Vec<SyllableId>), &'a UserWord>,
-    _start: usize,
-    end_of: impl Fn(&[SyllableId]) -> usize,
+    mut states: MatchedUserStates<'a>,
+    dictionary: &StaticDictionary,
     current_time: i64,
 ) {
     if states.is_empty() {
         return;
     }
+    // Keep the calibration sample independent of user boosts, blocked words, and insert order.
+    let mut static_buckets = HashMap::<(usize, usize), Vec<f32>>::new();
+    for edge in edges.iter() {
+        static_buckets
+            .entry((edge.end, edge.ids.len()))
+            .or_default()
+            .push(edge.score);
+    }
     edges.retain_mut(|edge| {
-        let Some(state): Option<&UserWord> = states.remove(&(edge.word, edge.ids.clone())) else {
+        let Some((state, _, _)) = states.remove(&(edge.word, edge.end, edge.ids.clone())) else {
             return true;
         };
-        edge.score += state.user_boost(current_time) * 2.0;
+        edge.score += state.mandarin_score_bonus(current_time, f32::INFINITY);
         edge.pinned = state.pinned;
         edge.user_boosted = state.frequency > 0 || state.pinned;
         !state.blocked
     });
-    for ((word, ids), state) in states {
-        if !state.blocked && (state.frequency > 0 || state.pinned) {
-            let end = end_of(&ids);
-            edges.push(Edge {
-                word,
-                ids,
-                end,
-                static_id: None,
-                score: -13.0 + state.user_boost(current_time) * 2.0,
-                pinned: state.pinned,
-                corrected: false,
-                user_boosted: true,
-            });
+    let mut priors = HashMap::new();
+    for ((word, end, ids), (state, penalty, corrected)) in states {
+        if state.blocked || (state.frequency == 0 && !state.pinned) {
+            continue;
         }
+        let len = ids.len();
+        let bonus = state.mandarin_score_bonus(current_time, f32::INFINITY);
+        // A matching static word can be absent from the lattice due to per-reading caps.
+        // Keep its real prior and ID instead of treating it as a newly composed phrase.
+        let (static_id, score) =
+            if let Some(entry) = dictionary.exact(&ids).find(|entry| entry.word == word) {
+                (
+                    Some(entry.id),
+                    calibrated_static_score(entry.frequency, len) + bonus,
+                )
+            } else {
+                let prior = priors.entry((end, len)).or_insert_with(|| {
+                    static_buckets.get_mut(&(end, len)).map(|sample| {
+                        sample.sort_unstable_by(f32::total_cmp);
+                        // Lower quartile of static edges in the same input span and syllable count.
+                        // Sparse buckets still leave headroom below the strongest word.
+                        sample[(sample.len() - 1) / 4].min(sample[sample.len() - 1] - 2.0)
+                    })
+                });
+                let base = prior.unwrap_or_else(|| {
+                    // No same-length static edges: back off to the static per-character path,
+                    // accounting for its word boundaries rather than using a length-blind constant.
+                    ids.iter()
+                        .map(|id| {
+                            dictionary
+                                .exact(&[*id])
+                                .next()
+                                .map_or(RARE_WORD_THRESHOLD, |entry| {
+                                    calibrated_static_score(entry.frequency, 1)
+                                })
+                        })
+                        .sum::<f32>()
+                        - (len - 1) as f32 * (WORD_PENALTY - BIGRAM_WEIGHT * UNSEEN_BIGRAM)
+                        - 2.0
+                });
+                // Long free-form compositions must not become high-scoring dictionary edges.
+                // Explicit pins are emitted separately and do not depend on this score.
+                let max_bonus = if len >= 3 { 1.5 } else { 3.0 };
+                (
+                    None,
+                    base + state.mandarin_score_bonus(current_time, max_bonus)
+                        - 0.6 * len.saturating_sub(3) as f32,
+                )
+            };
+        edges.push(Edge {
+            word,
+            ids,
+            end,
+            static_id,
+            score: score - penalty,
+            pinned: state.pinned,
+            corrected,
+            user_boosted: true,
+        });
     }
 }
 

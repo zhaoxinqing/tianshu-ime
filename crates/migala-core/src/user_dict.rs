@@ -7,6 +7,7 @@ use std::{
 };
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Serialize;
 
 use crate::{invalid, Result, SyllableId, MAX_SYLLABLES};
 
@@ -28,14 +29,33 @@ pub struct UserWord {
     pub last_used_at: i64,
 }
 
+/// Source of a confirmed Mandarin composition, not a signal to write before editor acceptance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum LearningIntent {
+    Default,
+    Correction,
+}
+
+const CORRECTION_WEIGHT: i64 = 8;
+const MAX_MANDARIN_EVIDENCE: i64 = 64;
+
 impl UserWord {
-    pub fn user_boost(&self, now: i64) -> f32 {
+    fn recency(&self, now: i64) -> f32 {
         let days = if self.last_used_at == 0 {
             0.0
         } else {
             now.saturating_sub(self.last_used_at).max(0) as f32 / 86_400.0
         };
-        (self.frequency.max(0) as f32).ln_1p() * (-days / 30.0).exp2()
+        (-days / 30.0).exp2()
+    }
+
+    pub fn user_boost(&self, now: i64) -> f32 {
+        (self.frequency.max(0) as f32).ln_1p() * self.recency(now)
+    }
+
+    pub(crate) fn mandarin_score_bonus(&self, now: i64, cap: f32) -> f32 {
+        (2.0 * (self.frequency.clamp(0, MAX_MANDARIN_EVIDENCE) as f32).ln_1p()).min(cap)
+            * self.recency(now)
     }
 }
 
@@ -102,6 +122,7 @@ impl UserDict {
         })
     }
 
+    /// Low-level frequency update (including English); composition uses `learn_mandarin`.
     pub fn learn(&self, word: &str, pinyin: &str, amount: i64) -> Result<()> {
         let (word, pinyin) = normalize(word, pinyin)?;
         if amount <= 0 {
@@ -110,6 +131,31 @@ impl UserDict {
         self.connection.execute("INSERT INTO words(word,pinyin,freq,last_used_at) VALUES(?1,?2,?3,?4)
             ON CONFLICT(word,pinyin) DO UPDATE SET freq=words.freq+min(excluded.freq,9223372036854775807-words.freq),last_used_at=excluded.last_used_at", params![word,pinyin,amount,now()])?;
         self.bump_version();
+        Ok(())
+    }
+
+    /// Default acceptance records one weak observation, then stops (including its timestamp).
+    /// A correction adds weighted evidence without changing the SQLite or backup schema.
+    pub fn learn_mandarin(&self, word: &str, pinyin: &str, intent: LearningIntent) -> Result<()> {
+        let (word, pinyin) = normalize(word, pinyin)?;
+        if pinyin == ENGLISH_TAG {
+            return Err(invalid("Mandarin learning requires a pinyin reading"));
+        }
+        let amount = match intent {
+            LearningIntent::Default => 1,
+            LearningIntent::Correction => CORRECTION_WEIGHT,
+        };
+        let changed = self.connection.execute(
+            "INSERT INTO words(word,pinyin,freq,last_used_at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(word,pinyin) DO UPDATE SET
+                freq=max(words.freq, min(?5, min(words.freq, ?5)+excluded.freq)),
+                last_used_at=excluded.last_used_at
+             WHERE NOT words.blocked AND (?3>1 OR words.freq<=0)",
+            params![word, pinyin, amount, now(), MAX_MANDARIN_EVIDENCE],
+        )?;
+        if changed != 0 {
+            self.bump_version();
+        }
         Ok(())
     }
 
@@ -349,4 +395,33 @@ fn read_word(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserWord> {
         blocked: row.get(4)?,
         last_used_at: row.get(5)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_do_not_refresh_evidence_and_caps_keep_the_thirty_day_half_life() {
+        let mut user = UserDict::in_memory().unwrap();
+        user.import_tsv("# migala-userdict\t2\n回忆\thui yi\t1\t0\t0\t123\n")
+            .unwrap();
+        user.learn_mandarin("回忆", "hui yi", LearningIntent::Default)
+            .unwrap();
+        let default = user.get_state("回忆", "hui yi").unwrap().unwrap();
+        assert_eq!((default.frequency, default.last_used_at), (1, 123));
+        for _ in 0..20 {
+            user.learn_mandarin("会议", "hui yi", LearningIntent::Correction)
+                .unwrap();
+        }
+        let correction = user.get_state("会议", "hui yi").unwrap().unwrap();
+        assert_eq!(correction.frequency, MAX_MANDARIN_EVIDENCE);
+        let ts = correction.last_used_at;
+        for cap in [1.5, f32::INFINITY] {
+            assert_eq!(
+                correction.mandarin_score_bonus(ts + 30 * 86400, cap),
+                correction.mandarin_score_bonus(ts, cap) / 2.0
+            );
+        }
+    }
 }

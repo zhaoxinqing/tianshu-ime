@@ -10,7 +10,7 @@ use crate::{
     fuzzy::FuzzyConfig,
     invalid,
     predict::{is_cjk_ideograph, predict_next_words},
-    user_dict::{pinyin_text, ENGLISH_TAG},
+    user_dict::{pinyin_text, LearningIntent, ENGLISH_TAG},
     DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, UserWord, MAX_SYLLABLES,
 };
 
@@ -105,6 +105,8 @@ pub struct SessionSnapshot<'a> {
     /// Reading for a deferred learning record. The editor must accept the commit first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deferred_reading: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred_learning_intent: Option<LearningIntent>,
 }
 
 pub trait CandidateFilter: Send + Sync {
@@ -144,6 +146,7 @@ pub struct InputSession {
     pub(crate) last_edited_slot: Option<usize>,
     pub(crate) fuzzy: FuzzyConfig,
     pub(crate) committed_segments: Vec<CommittedSegment>,
+    corrected_selection: bool,
 }
 
 impl InputSession {
@@ -641,6 +644,7 @@ pub struct MigalaEngine {
     committed: Option<String>,
     completed: Option<String>,
     deferred_reading: Option<String>,
+    deferred_learning_intent: Option<LearningIntent>,
     candidates: Vec<Candidate>,
     pinyin: Vec<PinyinCandidate>,
     interceptors: Vec<Box<dyn EngineInterceptor>>,
@@ -669,6 +673,7 @@ impl MigalaEngine {
             committed: None,
             completed: None,
             deferred_reading: None,
+            deferred_learning_intent: None,
             candidates: Vec::new(),
             pinyin: Vec::new(),
             interceptors: Vec::new(),
@@ -833,6 +838,7 @@ impl MigalaEngine {
             committed_text: self.committed.as_deref(),
             completed_phrase: self.completed.as_deref(),
             deferred_reading: self.deferred_reading.as_deref(),
+            deferred_learning_intent: self.deferred_learning_intent,
         }
     }
 
@@ -914,7 +920,7 @@ impl MigalaEngine {
         {
             if let Some(punctuation) = self.punctuation {
                 if let Some(index) = self.full_candidate() {
-                    self.select(index, learn)?;
+                    self.select(index, LearningIntent::Default, learn)?;
                     self.committed
                         .get_or_insert_with(String::new)
                         .push(punctuation);
@@ -927,7 +933,7 @@ impl MigalaEngine {
         match self.action {
             KeyAction::Commit => {
                 if let Some(index) = self.full_candidate() {
-                    self.select(index, learn)?;
+                    self.select(index, LearningIntent::Default, learn)?;
                 } else {
                     self.action = KeyAction::NoOp;
                 }
@@ -1092,16 +1098,35 @@ impl MigalaEngine {
 
     pub fn select_candidate(&mut self, index: usize) -> Result<()> {
         self.reset_event();
-        self.select(index, true)
+        let intent = self.selection_intent(index);
+        self.select(index, intent, true)
     }
 
     /// Advance composition and describe any completed learning record in the snapshot.
     pub fn select_candidate_deferred(&mut self, index: usize) -> Result<()> {
-        self.reset_event();
-        self.select(index, false)
+        let intent = self.selection_intent(index);
+        self.select_candidate_deferred_with_intent(index, intent)
     }
 
-    fn select(&mut self, index: usize, learn: bool) -> Result<()> {
+    /// For a host that knows its displayed default (e.g. after host-side reranking).
+    pub fn select_candidate_deferred_with_intent(
+        &mut self,
+        index: usize,
+        intent: LearningIntent,
+    ) -> Result<()> {
+        self.reset_event();
+        self.select(index, intent, false)
+    }
+
+    fn selection_intent(&self, index: usize) -> LearningIntent {
+        if Some(index) == self.full_candidate() {
+            LearningIntent::Default
+        } else {
+            LearningIntent::Correction
+        }
+    }
+
+    fn select(&mut self, index: usize, intent: LearningIntent, learn: bool) -> Result<()> {
         let candidate = self
             .candidates
             .get(index)
@@ -1140,10 +1165,16 @@ impl MigalaEngine {
                         .flat_map(|part| part.syllables.iter().copied()),
                 );
                 if !reading.is_empty() {
+                    let intent = if self.session.corrected_selection {
+                        LearningIntent::Correction
+                    } else {
+                        intent
+                    };
                     if learn {
-                        self.user.learn(&full, &reading, 1)?;
+                        self.user.learn_mandarin(&full, &reading, intent)?;
                     } else {
                         self.deferred_reading = Some(reading);
+                        self.deferred_learning_intent = Some(intent);
                     }
                 }
             }
@@ -1154,6 +1185,7 @@ impl MigalaEngine {
         } else {
             self.session.consume_units(consumed_units, syllable_count);
             self.session.committed_segments.push(segment.clone());
+            self.session.corrected_selection |= intent == LearningIntent::Correction;
         }
         self.committed = Some(segment.text);
         self.action = KeyAction::Commit;
@@ -1253,5 +1285,6 @@ impl MigalaEngine {
         self.committed = None;
         self.completed = None;
         self.deferred_reading = None;
+        self.deferred_learning_intent = None;
     }
 }
