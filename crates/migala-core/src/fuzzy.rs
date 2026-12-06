@@ -17,6 +17,7 @@ impl FuzzyConfig {
     pub const UAN_UANG: u32 = 1 << 10;
 
     pub const PENALTY: f32 = 0.85;
+    pub const SHUANGPIN_PENALTY: f32 = 2.15;
 
     pub fn is_empty(self) -> bool {
         self.0 == 0
@@ -29,6 +30,15 @@ impl FuzzyConfig {
     /// Expand a standard syllable into `(syllable, penalty)` pairs (`0.0` for exact,
     /// `PENALTY` for 1-step fuzzy variants enabled in `self`).
     pub fn expand(self, base: SyllableId) -> Vec<(SyllableId, f32)> {
+        self.expand_with_penalty(base, Self::PENALTY)
+    }
+
+    /// Expand a standard syllable with a caller-specified per-step fuzzy penalty.
+    pub fn expand_with_penalty(
+        self,
+        base: SyllableId,
+        step_penalty: f32,
+    ) -> Vec<(SyllableId, f32)> {
         if self.is_empty() {
             return vec![(base, 0.0)];
         }
@@ -77,8 +87,18 @@ impl FuzzyConfig {
             _ => {}
         }
 
-        let mut out = Vec::with_capacity(inits.len() * fins.len());
+        let mut out = Vec::with_capacity(inits.len() * fins.len() + 2);
         out.push((base, 0.0));
+        let mut upsert = |id: SyllableId, pen: f32| {
+            if let Some(existing) = out.iter_mut().find(|(eid, _)| *eid == id) {
+                if pen < existing.1 {
+                    existing.1 = pen;
+                }
+            } else {
+                out.push((id, pen));
+            }
+        };
+
         for &(i_part, i_fuz) in &inits {
             for &(f_part, f_fuz) in &fins {
                 if !i_fuz && !f_fuz {
@@ -86,13 +106,34 @@ impl FuzzyConfig {
                 }
                 let candidate = format!("{i_part}{f_part}");
                 if let Some(id) = SyllableId::parse(&candidate) {
-                    if !out.iter().any(|&(existing, _)| existing == id) {
-                        let steps = usize::from(i_fuz) + usize::from(f_fuz);
-                        out.push((id, Self::PENALTY * (steps as f32)));
-                    }
+                    let steps = usize::from(i_fuz) + usize::from(f_fuz);
+                    upsert(id, step_penalty * (steps as f32));
                 }
             }
         }
+
+        // Southern dialect u-medial labial/velar pairs (`f` <-> `hu`):
+        // symmetric `fa<->hua`, `fei<->hui`, `fen<->hun`, `fang<->huang`, `feng<->hong`.
+        if self.has(Self::F_H) {
+            if let Some(mapped) = match s {
+                "fa" => Some("hua"),
+                "hua" => Some("fa"),
+                "fei" => Some("hui"),
+                "hui" => Some("fei"),
+                "fen" => Some("hun"),
+                "hun" => Some("fen"),
+                "fang" => Some("huang"),
+                "huang" => Some("fang"),
+                "feng" => Some("hong"),
+                "hong" => Some("feng"),
+                _ => None,
+            } {
+                if let Some(id) = SyllableId::parse(mapped) {
+                    upsert(id, step_penalty);
+                }
+            }
+        }
+
         out
     }
 }

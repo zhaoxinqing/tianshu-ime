@@ -70,7 +70,7 @@ class LegacyEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
                 f.flush()
                 assertEquals("abcde中国f", edit.text.toString())
                 assertEquals(List(if (segmented) 2 else 1) { "commit" }, transport.dispatched)
-                assertEquals(listOf("中国\tzhong guo\t${if (segmented) 2 else 1}"), f.rows())
+                assertEquals(listOf("中国\tzhong guo\t${if (segmented) 9 else 1}"), f.rows())
             }
         }
     }
@@ -241,13 +241,11 @@ class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
             val transport = QueuedConnection(edit.connection(), mode)
             Fixture(transport, 5).use { f ->
                 f.typePhrase()
-                val baseline = f.rows()
                 f.select("中国")
                 f.flush()
                 assertEquals(listOf("commit"), transport.dispatched)
                 assertEquals("abcde中国f", edit.text.toString())
-                val frequency = baseline.singleOrNull()?.substringAfterLast('\t')?.toInt() ?: 0
-                assertEquals(listOf("中国\tzhong guo\t${frequency+1}"), f.rows())
+                assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
             }
         }
     }
@@ -355,8 +353,7 @@ class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
     }
 
     @Test fun explicitInsertionWinsOverAppSpanInstalledAfterDispatch() {
-        for ((index, span) in listOf(1 to 3, 5 to 6, 4 to 6).withIndex()) {
-            val (start, end) = span
+        for ((start, end) in listOf(1 to 3, 5 to 6, 4 to 6)) {
             val edit = editor()
             val real = edit.connection()
             val transport = QueuedConnection(real, Readback.Absolute)
@@ -368,7 +365,7 @@ class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
                 assertEquals(listOf("replace:5:5"), transport.dispatched)
                 assertEquals(listOf(true), transport.appResults)
                 assertEquals("abcde中国f", edit.text.toString())
-                assertEquals(listOf("中国\tzhong guo\t${index + 1}"), f.rows())
+                assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
             }
         }
     }
@@ -432,7 +429,7 @@ class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
             f.select("国")
             f.flush()
             assertEquals("abcde中国f", edit.text.toString())
-            assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
+            assertEquals(listOf("中国\tzhong guo\t8"), f.rows())
         }
     }
 

@@ -39,6 +39,59 @@ fn input(engine: &mut MigalaEngine, digits: &str) {
 }
 
 #[test]
+fn oov_initial_score_stays_below_static_alternatives_in_sparse_buckets() {
+    // The two-syllable bucket has either one high-frequency static edge or
+    // none at all. In the latter case the only static full-span result is
+    // the path made of the two single-character edges.
+    for has_full_edge in [true, false] {
+        let mut entries = vec![entry("中", "zhong", u16::MAX), entry("国", "guo", u16::MAX)];
+        if has_full_edge {
+            entries.push(entry("中国", "zhong guo", u16::MAX));
+        }
+        for intent in [LearningIntent::Default, LearningIntent::Correction] {
+            let mut e = engine(&entries, &[]);
+            input(&mut e, "8146");
+            let before = e.snapshot();
+            assert_eq!(before.candidates[0].text, "中国");
+            assert_eq!(
+                before.candidates[0].kind,
+                if has_full_edge {
+                    CandidateKind::Word
+                } else {
+                    CandidateKind::WholeSentence
+                },
+            );
+            let static_score = before.candidates[0].score;
+
+            e.user_dict()
+                .learn_mandarin("钟果", "zhong guo", intent)
+                .unwrap();
+            e.clear();
+            input(&mut e, "8146");
+            let learned = e.snapshot();
+            assert_eq!(
+                learned.candidates[0].text, "中国",
+                "has_full_edge={has_full_edge}, intent={intent:?}"
+            );
+            let oov = learned
+                .candidates
+                .iter()
+                .find(|c| c.text == "钟果")
+                .unwrap();
+            assert!(oov.user_boosted && !oov.pinned);
+            // Candidate scores for single-edge paths omit one word penalty; the
+            // composed fallback candidate includes it. Compare on the same scale.
+            let static_edge_scale = static_score + if has_full_edge { 0.0 } else { 1.25 };
+            let margin = static_edge_scale - oov.score;
+            assert!(
+                (0.45..1.0).contains(&margin),
+                "has_full_edge={has_full_edge}, intent={intent:?}, margin={margin}"
+            );
+        }
+    }
+}
+
+#[test]
 fn non_finite_probabilities_quantize_to_minimum_weight() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(quantize_log_probability(value), 0);
@@ -349,7 +402,7 @@ fn ordered_partial_commit_learning_pin_and_block() {
             .unwrap()
             .unwrap()
             .frequency,
-        1
+        8 // explicit prefix choice is retained even though the tail uses the default
     );
     e.pin("好", "hao", true).unwrap();
     e.block("哈哈", "ha ha", true).unwrap();
@@ -887,15 +940,14 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
     e.clear();
     // Type 3 syllables: 85(zhang) + 98(wei) + 43(ren)
     input(&mut e, "859843");
-    // Even before locking, top visible candidates must include single characters / prefixes (not 8 whole sentences!)
+    // Default longer input keeps eight full-span choices before partial candidates.
     assert!(
         e.snapshot()
             .candidates
             .iter()
             .take(8)
-            .any(|c| c.kind == migala_core::CandidateKind::Character
-                || c.kind == migala_core::CandidateKind::Prefix),
-        "3+ char shuangpin must surface prefix/single-char options right in the top 8"
+            .all(|c| c.consumed_syllables == 3),
+        "3+ char shuangpin must prioritize eight complete choices"
     );
     // Focus the 3rd syllable (`slot = 2`) and lock `ren` -> surfaces in-place 3rd-char replacements!
     e.focus_syllable(2).unwrap();
@@ -912,23 +964,32 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
         "focusing/locking slot 2 should synthesize in-place 3rd-char substitution candidates"
     );
 
-    // 11. Modern rime-frost lexicon & 2-char Shuangpin single-char surfacing (`哈喽`, `好哒`, `二维码`, `螺蛳粉`)
+    // 11. 2-char Shuangpin candidate layering: eight full words, then single characters;
+    //     an explicit slot-0 lock still brings the latter forward.
     e.set_mode(InputMode::T9Shuangpin);
     e.clear();
     input(&mut e, "4251"); // ha(42) + lou(51)
     let shuangpin_halou = e.snapshot().candidates;
     assert_eq!(shuangpin_halou[0].text, "哈喽");
     assert!(
-        shuangpin_halou
+        shuangpin_halou[..8]
             .iter()
-            .take(6)
+            .all(|c| c.consumed_syllables == 2),
+        "2-char Shuangpin default must preserve eight full-span words at #1..#8"
+    );
+    assert_eq!(
+        shuangpin_halou[8].kind,
+        migala_core::CandidateKind::Character,
+        "1st-syllable single characters must start right at #9 (index 8)"
+    );
+    e.lock_syllable(0, "ha").unwrap();
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(5)
             .any(|c| c.kind == migala_core::CandidateKind::Character && c.text == "哈"),
-        "2-char Shuangpin must surface 1st-syllable single char 哈 right in top 6: {:?}",
-        shuangpin_halou
-            .iter()
-            .take(6)
-            .map(|c| &c.text)
-            .collect::<Vec<_>>()
+        "locking slot 0 to ha must promote single char 哈 into front slots"
     );
 
     e.set_mode(InputMode::QwertyQuanpin);
@@ -1255,5 +1316,288 @@ fn candidate_selection_ranking_single_chars_shuangpin_lock_and_deep_grid_pool() 
     assert!(
         !zhishi_top.contains(&"知是".to_owned()),
         "synthetic splice 知是 must never pollute real 2-char words in top 6: {zhishi_top:?}"
+    );
+}
+
+#[test]
+fn heterophone_window_and_eight_complete_choices() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    e.set_mode(InputMode::T9Shuangpin);
+
+    for (code, expected_pair) in [
+        ("8484", ["只是", "知识"]),
+        ("7754", ["权利", "权力"]),
+        ("3858", ["登陆", "登录"]),
+        ("8599", ["上限", "上线"]),
+        ("3591", ["反应", "反映"]),
+    ] {
+        e.clear();
+        input(&mut e, code);
+        let cands = e.snapshot().candidates;
+        assert!(
+            cands.len() >= 9,
+            "expected rich candidate list for {code}, got {}",
+            cands.len()
+        );
+        // #1..#8 are a continuous unpinned 2-syllable slice.
+        for (i, c) in cands[..8].iter().enumerate() {
+            assert_eq!(
+                c.consumed_syllables,
+                2,
+                "{code} slot #{}: expected 2-syllable full word, got {:?} ({})",
+                i + 1,
+                c.text,
+                c.consumed_syllables
+            );
+            assert!(!c.pinned);
+        }
+        assert_eq!(
+            cands[8].kind,
+            CandidateKind::Character,
+            "{code}: single-character candidates must start at #9 (index 8)"
+        );
+        let top5_texts: Vec<&str> = cands[..5].iter().map(|c| c.text.as_str()).collect();
+        for target in expected_pair {
+            assert!(
+                top5_texts.contains(&target),
+                "{code} top 5 must include {target}, got {top5_texts:?}"
+            );
+        }
+    }
+
+    // Explicit slot-0 lock immediately elevates 1st-syllable single characters ahead of #6
+    e.clear();
+    input(&mut e, "8484");
+    e.lock_syllable(0, "zhi").unwrap();
+    let locked_cands = e.snapshot().candidates;
+    assert_eq!(locked_cands[2].kind, CandidateKind::Character);
+}
+
+#[test]
+fn p0_2_shuangpin_viterbi_predecessor_diversity_and_odd_tail_budget() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    e.set_mode(InputMode::T9Shuangpin);
+
+    // 3+1 isolated pronoun spam (`大人物我`, `肌纤维我`) must not crowd out 2+2 phrases
+    input(&mut e, "32439896");
+    let top5_3243: Vec<&str> = e.snapshot().candidates[..5]
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert!(
+        !top5_3243.contains(&"大人物我") && !top5_3243.contains(&"大人物做"),
+        "3+1 isolated pronoun splice must not appear in top 5: {top5_3243:?}"
+    );
+
+    e.clear();
+    input(&mut e, "54999896");
+    let top5_5499: Vec<&str> = e.snapshot().candidates[..5]
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert!(
+        top5_5499.contains(&"离线语音"),
+        "54999896 top 5 must include 离线语音, got {top5_5499:?}"
+    );
+    assert!(
+        !top5_5499.contains(&"肌纤维我"),
+        "3+1 isolated pronoun splice 肌纤维我 must not appear in top 5: {top5_5499:?}"
+    );
+
+    // Grammatical particles (`的`, `了`) after 3-syllable words must remain unharmed
+    e.clear();
+    let srf_de = "88483233"; // shu(88) ru(48) fa(32) de(33)
+    input(&mut e, srf_de);
+    assert!(
+        e.snapshot().candidates[..5]
+            .iter()
+            .any(|c| c.text == "输入法的"),
+        "grammatical 3+1 输入法的 must stay in top 5: {:?}",
+        e.snapshot().candidates[..5]
+            .iter()
+            .map(|c| &c.text)
+            .collect::<Vec<_>>()
+    );
+
+    // 19-digit odd half-code latency budget
+    let scheme_ref = ShuangpinSchemeLoader::builtin().unwrap();
+    let full20: String = ids("ni hao shi jie jin tian tian qi hen hao")
+        .into_iter()
+        .flat_map(|id| scheme_ref.encode(id).digits())
+        .map(|d| char::from(d + b'0'))
+        .collect();
+    let mut odd_samples = Vec::with_capacity(20);
+    for _ in 0..20 {
+        e.clear();
+        input(&mut e, &full20[..18]);
+        let t0 = Instant::now();
+        e.input_key(full20.as_bytes()[18] as char).unwrap();
+        odd_samples.push(t0.elapsed());
+    }
+    odd_samples.sort_unstable();
+    assert!(
+        odd_samples[18] < Duration::from_millis(15),
+        "19-digit odd half-code p95 {:?} exceeded CI safety ceiling",
+        odd_samples[18]
+    );
+}
+
+#[test]
+fn p0_3_fuzzy_fh_umedials_shuangpin_penalty_and_short_t9_english_guard() {
+    // 1. Verify exact symmetry and syllable validity for all 413 Mandarin syllables
+    let all_flags = FuzzyConfig::Z_ZH
+        | FuzzyConfig::C_CH
+        | FuzzyConfig::S_SH
+        | FuzzyConfig::N_L
+        | FuzzyConfig::F_H
+        | FuzzyConfig::R_L
+        | FuzzyConfig::IN_ING
+        | FuzzyConfig::EN_ENG
+        | FuzzyConfig::AN_ANG
+        | FuzzyConfig::IAN_IANG
+        | FuzzyConfig::UAN_UANG;
+    let fz = FuzzyConfig(all_flags);
+    for &sp in syllables() {
+        let a = SyllableId::parse(sp).unwrap();
+        for (b, pen_ab) in fz.expand_with_penalty(a, FuzzyConfig::SHUANGPIN_PENALTY) {
+            let rev = fz.expand_with_penalty(b, FuzzyConfig::SHUANGPIN_PENALTY);
+            let found = rev.iter().find(|&&(x, _)| x == a);
+            assert!(
+                found.is_some(),
+                "fuzzy expansion must be symmetric: {sp} -> {}, but reverse missing",
+                b.spelling()
+            );
+            assert!((found.unwrap().1 - pen_ab).abs() < 1e-5);
+        }
+    }
+
+    // 2. Verify all 5 Southern dialect f<->hu u-medial pairs
+    let fh_only = FuzzyConfig(FuzzyConfig::F_H);
+    for (lhs, rhs) in [
+        ("fa", "hua"),
+        ("fei", "hui"),
+        ("fen", "hun"),
+        ("fang", "huang"),
+        ("feng", "hong"),
+    ] {
+        let lid = SyllableId::parse(lhs).unwrap();
+        let rid = SyllableId::parse(rhs).unwrap();
+        assert!(fh_only.expand(lid).iter().any(|&(id, _)| id == rid));
+        assert!(fh_only.expand(rid).iter().any(|&(id, _)| id == lid));
+    }
+
+    // 3. Exact 7454 `司机` must remain #1 in T9Shuangpin even with all 11 fuzzy flags enabled
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut e = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    e.set_mode(InputMode::T9Shuangpin);
+    e.set_fuzzy(all_flags).unwrap();
+    input(&mut e, "7454");
+    assert_eq!(e.snapshot().candidates[0].text, "司机");
+
+    // Dialect u-medial recall in T9Shuangpin (`chu hua` 3849 -> `出发`)
+    e.clear();
+    input(&mut e, "3849");
+    assert!(
+        e.snapshot()
+            .candidates
+            .iter()
+            .take(8)
+            .any(|c| c.text == "出发"),
+        "fuzzy f=h u-medial should recall 出发 for 3849 (chu hua)"
+    );
+
+    // 4. Short 2-digit T9Shuangpin codes (`65`, `24`, `84`) must not inject English (`OK`, `AI`, `UI`),
+    //    while 4-digit `9434` injects `WiFi` no earlier than #6 (index 5).
+    e.set_fuzzy(0).unwrap();
+    for (short_code, forbidden) in [("65", "OK"), ("24", "AI"), ("84", "UI")] {
+        e.clear();
+        input(&mut e, short_code);
+        assert!(
+            !e.snapshot().candidates.iter().any(|c| c.text == forbidden),
+            "2-digit Shuangpin {short_code} must not inject {forbidden}"
+        );
+    }
+    e.clear();
+    input(&mut e, "9434");
+    let wifi_pos = e
+        .snapshot()
+        .candidates
+        .iter()
+        .position(|c| c.text == "WiFi")
+        .expect("4-digit 9434 should still offer WiFi");
+    assert!(
+        wifi_pos >= 5,
+        "T9 English WiFi in T9Shuangpin must be injected at index >= 5 (#6+), got {wifi_pos}"
+    );
+}
+
+#[test]
+fn p0_4_and_p0_5_static_bigram_floor_and_set_context_tail_id_recovery() {
+    // 1. P0-4: High-fanout predecessor where relative bigram prob p = 0.04 (ln(0.04) = -3.22 < -2.6)
+    //    must be clamped to SEEN_BIGRAM_FLOOR (-2.0) so it STILL beats an unseen equal-freq word!
+    let entries = [
+        entry("我", "wo", 65000),
+        entry("去", "qu", 58000),
+        entry("渠", "qu", 58000),
+    ];
+    let low_rel_weight = quantize_log_probability(0.04); // log_p ~ -3.22 < UNSEEN_BIGRAM (-2.6)
+    let mut synth = engine(&entries, &[(0, 1, low_rel_weight)]);
+    synth.set_context("我");
+    input(&mut synth, "78");
+    assert_eq!(
+        synth.snapshot().candidates[0].text,
+        "去",
+        "seen static bigram with p=0.04 must beat unseen equal-frequency word via SEEN_BIGRAM_FLOOR"
+    );
+
+    // 2. P0-5: Real sys_dict.bin set_context tail word ID recovery (including compound suffix fallback
+    //    and punctuation reset)
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
+    let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
+    let scheme = ShuangpinSchemeLoader::builtin().unwrap();
+    let mut real = MigalaEngine::new(scheme, dict, UserDict::in_memory().unwrap());
+    real.set_mode(InputMode::T9Shuangpin);
+
+    // Without context, `4196` #1 is not `工作` (let's verify `set_context("社会")` & `set_context("在社会")` put `工作` at #1)
+    real.set_context("社会");
+    input(&mut real, "4196");
+    assert_eq!(real.snapshot().candidates[0].text, "工作");
+
+    real.clear();
+    real.set_context("在社会");
+    input(&mut real, "4196");
+    assert_eq!(
+        real.snapshot().candidates[0].text,
+        "工作",
+        "set_context('在社会') must recover tail bigram source '社会' -> '工作'"
+    );
+
+    // Trailing punctuation resets last_committed_static_id to None
+    real.clear();
+    input(&mut real, "4196");
+    let no_ctx_top = {
+        let mut fresh = MigalaEngine::new(
+            ShuangpinSchemeLoader::builtin().unwrap(),
+            unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() },
+            UserDict::in_memory().unwrap(),
+        );
+        input(&mut fresh, "4196");
+        fresh.snapshot().candidates[0].text.clone()
+    };
+    real.clear();
+    real.set_context("社会，");
+    input(&mut real, "4196");
+    assert_eq!(
+        real.snapshot().candidates[0].text,
+        no_ctx_top,
+        "trailing punctuation in set_context must clear static bigram predecessor"
     );
 }

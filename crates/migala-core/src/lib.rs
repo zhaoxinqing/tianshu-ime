@@ -17,7 +17,7 @@ pub use session::{
     Candidate, CandidateFilter, CandidateKind, ContextualReranker, EngineInterceptor, InputMode,
     InputSession, KeyAction, MigalaEngine, PinyinCandidate, Position, SessionSnapshot,
 };
-pub use user_dict::{UserDict, UserWord, ENGLISH_TAG};
+pub use user_dict::{LearningIntent, UserDict, UserWord, ENGLISH_TAG};
 
 pub const MAX_SYLLABLES: usize = 32;
 

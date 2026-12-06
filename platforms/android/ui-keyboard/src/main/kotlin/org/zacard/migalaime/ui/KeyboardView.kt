@@ -378,7 +378,8 @@ internal class KeyboardView(
             stripOffset,
             gridOffset,
         ) {
-            text.measureText(it) + 24 * dp
+            // Layout adds mode-specific inset and touch target minimum independently of text size.
+            text.measureText(it)
         }
         invalidate()
     }

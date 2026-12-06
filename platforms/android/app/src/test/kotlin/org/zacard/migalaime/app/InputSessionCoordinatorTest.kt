@@ -115,6 +115,38 @@ class InputSessionCoordinatorTest {
         assertTrue(fixture.input.actions.isEmpty())
     }
 
+    @Test fun idleBackspaceSyncsEditorContextBeforeAnAlreadyQueuedKey() {
+        val fixture = Fixture()
+        val text = "零一二三四五六七八九".repeat(4)
+        fixture.start(value = "$text😀")
+        fixture.flush()
+
+        fixture.coordinator.accept(KeyboardAction.Backspace)
+        fixture.coordinator.accept(KeyboardAction.Digit(8))
+        fixture.flush() // Deletes from the editor; the next digit still waits on the worker.
+        assertEquals(text, fixture.input.value)
+        assertEquals(0, fixture.engine.keyCalls)
+        fixture.flush()
+        assertEquals(listOf(text.takeLast(32)), fixture.engine.contextAtKey)
+
+        val updates = fixture.engine.contextUpdates.toList()
+        fixture.coordinator.accept(KeyboardAction.Backspace) // Active preedit: only edit the engine buffer.
+        fixture.flush()
+        assertEquals(text, fixture.input.value)
+        assertEquals(updates, fixture.engine.contextUpdates)
+    }
+
+    @Test fun deletingLastEditorCharacterClearsNativeContext() {
+        val fixture = Fixture()
+        fixture.start(value = "错")
+        fixture.flush()
+        fixture.coordinator.accept(KeyboardAction.Backspace)
+        fixture.flush()
+        fixture.flush()
+        assertEquals("", fixture.input.value)
+        assertEquals(listOf("错", null), fixture.engine.contextUpdates)
+    }
+
     @Test fun abandonedEditorCannotReceiveQueuedActionsOrUseEngineInPasswordField() {
         val fixture = Fixture()
         fixture.start()
@@ -207,11 +239,11 @@ class InputSessionCoordinatorTest {
         val coordinator = InputSessionCoordinator({ opens++; engine }, worker, { ui.addLast(it) },
             { panel, next -> panels += panel; state = next }, { voiceCalls++ }, { error("Unexpected engine error") })
 
-        fun start(type: Int = InputType.TYPE_CLASS_TEXT, options: Int = 0) {
-            val next = RecordingInput()
+        fun start(type: Int = InputType.TYPE_CLASS_TEXT, options: Int = 0, value: String = "") {
+            val next = RecordingInput(value, value.length)
             input = next
             val info = EditorInfo().apply { inputType = type; imeOptions = EditorInfo.IME_ACTION_SEARCH or options }
-            coordinator.start(EditorActionBridge({ next }, EditorRoute.from(info), 0, 0))
+            coordinator.start(EditorActionBridge({ next }, EditorRoute.from(info), value.length, value.length))
         }
 
         fun flush() {
@@ -225,6 +257,9 @@ class InputSessionCoordinatorTest {
         var keyCalls = 0
         var closes = 0
         var predictionCalls = 0
+        val contextUpdates = mutableListOf<String?>()
+        val contextAtKey = mutableListOf<String?>()
+        override fun setContext(context: String?) { contextUpdates += context }
         override fun predictNext(context: String?, limit: Int): List<String> {
             predictionCalls++
             return listOf("快乐")
@@ -238,9 +273,10 @@ class InputSessionCoordinatorTest {
         }
         override fun key(digit: Int) {
             keyCalls++
+            contextAtKey += contextUpdates.lastOrNull()
             current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = listOf(whole, prefix)))
         }
-        override fun select(index: Int) {
+        override fun select(index: Int, correction: Boolean) {
             selections += index
             current = if (index == 1) EngineSnapshot(Composition("66", listOf(6, 6), candidates = listOf(tail)), "周")
             else EngineSnapshot(committed = current.composition.candidates[index].text)

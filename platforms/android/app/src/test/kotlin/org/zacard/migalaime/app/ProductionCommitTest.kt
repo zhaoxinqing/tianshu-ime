@@ -55,7 +55,7 @@ open class ProductionCommitTest {
             h.tap("国")
             assertEquals("abcde中国f", h.edit.text.toString())
             assertEquals(2, h.input.dispatched)
-            assertEquals(listOf("中国\tzhong guo\t2"), h.rows())
+            assertEquals(listOf("中国\tzhong guo\t9"), h.rows())
         }
     }
 
@@ -154,7 +154,7 @@ open class ProductionCommitTest {
             assertEquals("API ${Build.VERSION.SDK_INT}", "abcde中国中国中国f" to 3,
                 h.edit.text.toString() to h.input.dispatched)
             assertEquals(3, h.input.dispatched)
-            assertEquals(listOf("中国\tzhong guo\t3"), h.rows())
+            assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
         }
     }
 
@@ -203,7 +203,7 @@ open class ProductionCommitTest {
             h.tap("中国")
             assertEquals("abcde中国中国f", h.edit.text.toString())
             assertEquals(2, h.input.dispatched)
-            assertEquals(listOf("中国\tzhong guo\t${if (acknowledged) 4 else 2}"), h.rows())
+            assertEquals(baseline, h.rows())
         }
     }
 
@@ -238,7 +238,7 @@ open class ProductionCommitTest {
             assertEquals("abcde中国f", old.text.toString())
             assertEquals("abcde中国f", h.edit.text.toString())
             assertEquals(1, h.input.dispatched)
-            assertEquals(listOf("中国\tzhong guo\t2"), h.rows())
+            assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
         }
     }
 
