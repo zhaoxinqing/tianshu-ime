@@ -1,3 +1,5 @@
+mod frequency;
+
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -132,6 +134,7 @@ struct ModeReport {
 
 #[derive(Serialize)]
 struct BenchmarkReport {
+    high_frequency: Vec<frequency::FrequencyReport>,
     corpus_size: usize,
     modes: Vec<ModeReport>,
     dialect_fuzzy_t9_shuangpin: DialectFuzzySummary,
@@ -632,12 +635,26 @@ fn default_paths() -> (PathBuf, PathBuf) {
 
 fn main() {
     let (mut corpus_path, mut dict_path) = default_paths();
+    let mut frequency_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/wordfreq-zh.tsv");
+    let mut frequency_only = false;
+    let mut legacy_android = false;
+    let mut ranks_out = None;
     let mut json_out: Option<PathBuf> = None;
     let mut repeats: usize = 3;
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--frequency" => {
+                frequency_path = args.next().expect("missing path after --frequency").into()
+            }
+            "--frequency-only" => frequency_only = true,
+            "--legacy-android" => legacy_android = true,
+            "--frequency-ranks" => {
+                ranks_out = Some(PathBuf::from(
+                    args.next().expect("missing path after --frequency-ranks"),
+                ))
+            }
             "--corpus" => {
                 corpus_path = PathBuf::from(args.next().expect("missing path after --corpus"));
             }
@@ -658,7 +675,7 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: accuracy-bench [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
+                    "Usage: accuracy-bench [--frequency PATH] [--frequency-only] [--legacy-android] [--frequency-ranks OUT.tsv] [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
                 );
                 return;
             }
@@ -666,11 +683,23 @@ fn main() {
         }
     }
 
+    let high_frequency = frequency::run(
+        &frequency_path,
+        &dict_path,
+        ranks_out.as_deref(),
+        legacy_android,
+    );
+    if frequency_only {
+        if let Some(path) = json_out {
+            write_json(&path, &high_frequency);
+        }
+        return;
+    }
     let cases = load_corpus(&corpus_path);
     let scheme = ShuangpinSchemeLoader::builtin().expect("load migala3 scheme");
 
     println!(
-        "Tianshu IME Offline Accuracy & Latency Benchmark ({} sentences across {} dimensions, repeats={})",
+        "\n=== Secondary: sentence regression and latency ({} sentences across {} dimensions, repeats={}) ===",
         cases.len(),
         DIMENSIONS.len(),
         repeats
@@ -761,6 +790,7 @@ fn main() {
     print_diagnostic_spot_checks(&dict_path);
 
     let full_report = BenchmarkReport {
+        high_frequency,
         corpus_size: cases.len(),
         modes: mode_reports,
         dialect_fuzzy_t9_shuangpin: fuzzy_summary,
@@ -768,13 +798,17 @@ fn main() {
     };
 
     if let Some(out_path) = json_out {
-        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent).expect("create json output parent dir");
-        }
-        let serialized = serde_json::to_string_pretty(&full_report).expect("serialize JSON");
-        fs::write(&out_path, serialized).expect("write JSON report");
-        println!("\nSaved JSON benchmark report to {}", out_path.display());
+        write_json(&out_path, &full_report);
     }
+}
+
+fn write_json(path: &Path, report: &impl Serialize) {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).expect("create json output parent dir");
+    }
+    let serialized = serde_json::to_string_pretty(report).expect("serialize JSON");
+    fs::write(path, serialized).expect("write JSON report");
+    println!("\nSaved JSON benchmark report to {}", path.display());
 }
 
 #[cfg(test)]

@@ -349,7 +349,7 @@ fn ordered_partial_commit_learning_pin_and_block() {
             .unwrap()
             .unwrap()
             .frequency,
-        1
+        8 // explicit prefix choice is retained even though the tail uses the default
     );
     e.pin("好", "hao", true).unwrap();
     e.block("哈哈", "ha ha", true).unwrap();
@@ -887,15 +887,14 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
     e.clear();
     // Type 3 syllables: 85(zhang) + 98(wei) + 43(ren)
     input(&mut e, "859843");
-    // Even before locking, top visible candidates must include single characters / prefixes (not 8 whole sentences!)
+    // Default longer input keeps eight full-span choices before partial candidates.
     assert!(
         e.snapshot()
             .candidates
             .iter()
             .take(8)
-            .any(|c| c.kind == migala_core::CandidateKind::Character
-                || c.kind == migala_core::CandidateKind::Prefix),
-        "3+ char shuangpin must surface prefix/single-char options right in the top 8"
+            .all(|c| c.consumed_syllables == 3),
+        "3+ char shuangpin must prioritize eight complete choices"
     );
     // Focus the 3rd syllable (`slot = 2`) and lock `ren` -> surfaces in-place 3rd-char replacements!
     e.focus_syllable(2).unwrap();
@@ -912,23 +911,23 @@ fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
         "focusing/locking slot 2 should synthesize in-place 3rd-char substitution candidates"
     );
 
-    // 11. Modern rime-frost lexicon & 2-char Shuangpin candidate layering (`keep_full = 5` full-span
-    //     words at #1..#5, 1st-syllable single characters starting at #6, and explicit slot-0 lock promotion)
+    // 11. 2-char Shuangpin candidate layering: eight full words, then single characters;
+    //     an explicit slot-0 lock still brings the latter forward.
     e.set_mode(InputMode::T9Shuangpin);
     e.clear();
     input(&mut e, "4251"); // ha(42) + lou(51)
     let shuangpin_halou = e.snapshot().candidates;
     assert_eq!(shuangpin_halou[0].text, "哈喽");
     assert!(
-        shuangpin_halou[..5]
+        shuangpin_halou[..8]
             .iter()
             .all(|c| c.consumed_syllables == 2),
-        "2-char Shuangpin default keep_full=5 must preserve 5 full-span words at #1..#5"
+        "2-char Shuangpin default must preserve eight full-span words at #1..#8"
     );
     assert_eq!(
-        shuangpin_halou[5].kind,
+        shuangpin_halou[8].kind,
         migala_core::CandidateKind::Character,
-        "1st-syllable single characters must start right at #6 (index 5)"
+        "1st-syllable single characters must start right at #9 (index 8)"
     );
     e.lock_syllable(0, "ha").unwrap();
     assert!(
@@ -1268,7 +1267,7 @@ fn candidate_selection_ranking_single_chars_shuangpin_lock_and_deep_grid_pool() 
 }
 
 #[test]
-fn p0_1_heterophone_window_and_keep_full_5_continuous_slice() {
+fn heterophone_window_and_eight_complete_choices() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
     let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
     let scheme = ShuangpinSchemeLoader::builtin().unwrap();
@@ -1286,13 +1285,12 @@ fn p0_1_heterophone_window_and_keep_full_5_continuous_slice() {
         input(&mut e, code);
         let cands = e.snapshot().candidates;
         assert!(
-            cands.len() >= 8,
+            cands.len() >= 9,
             "expected rich candidate list for {code}, got {}",
             cands.len()
         );
-        // #1..#5 (indices 0..5) must be a continuous unpinned 2-syllable slice so Stage-2
-        // NeuralRerankerSession.competingSlice captures all 5 competing words!
-        for (i, c) in cands[..5].iter().enumerate() {
+        // #1..#8 are a continuous unpinned 2-syllable slice.
+        for (i, c) in cands[..8].iter().enumerate() {
             assert_eq!(
                 c.consumed_syllables,
                 2,
@@ -1304,9 +1302,9 @@ fn p0_1_heterophone_window_and_keep_full_5_continuous_slice() {
             assert!(!c.pinned);
         }
         assert_eq!(
-            cands[5].kind,
+            cands[8].kind,
             CandidateKind::Character,
-            "{code}: single-character candidates must start at #6 (index 5)"
+            "{code}: single-character candidates must start at #9 (index 8)"
         );
         let top5_texts: Vec<&str> = cands[..5].iter().map(|c| c.text.as_str()).collect();
         for target in expected_pair {
