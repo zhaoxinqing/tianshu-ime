@@ -9,7 +9,7 @@ use crate::{
     full_pinyin::t9_code_of,
     fuzzy::FuzzyConfig,
     invalid,
-    predict::predict_next_words,
+    predict::{is_cjk_ideograph, predict_next_words},
     user_dict::{pinyin_text, ENGLISH_TAG},
     DigitPair, Result, ShuangpinScheme, SyllableId, UserDict, UserWord, MAX_SYLLABLES,
 };
@@ -724,8 +724,38 @@ impl MigalaEngine {
         if trimmed.is_empty() {
             self.last_committed_static_id = None;
         } else {
+            self.last_committed_static_id = self.resolve_tail_static_id(&trimmed);
             self.recent_context = trimmed;
         }
+    }
+
+    fn resolve_tail_static_id(&self, context: &str) -> Option<u32> {
+        let last_ch = context.chars().last()?;
+        if !is_cjk_ideograph(last_ch) {
+            return None;
+        }
+        let tail: Vec<char> = context
+            .chars()
+            .rev()
+            .take_while(|&c| is_cjk_ideograph(c))
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let mut longest_any = None;
+        for len in (1..=tail.len()).rev() {
+            let suffix: String = tail[tail.len() - len..].iter().collect();
+            if let Some(id) = self.aux.word_id(&self.dictionary, &suffix) {
+                if longest_any.is_none() {
+                    longest_any = Some(id);
+                }
+                if self.dictionary.bigrams_from(id).next().is_some() {
+                    return Some(id);
+                }
+            }
+        }
+        longest_any
     }
 
     pub fn clear_context(&mut self) {
