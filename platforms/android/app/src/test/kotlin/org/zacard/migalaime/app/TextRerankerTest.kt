@@ -156,7 +156,7 @@ class TextRerankerTest {
         assertEquals("挂", reranked[4].text)
     }
 
-    @Test fun coordinatorReranksRemainingCompositionAfterPrefixCommitAndSpaceUsesNativeIndex() {
+    @Test fun coordinatorReranksCandidateBarAndSpaceCommitsRerankedTop() {
         val modelDir = temporary.newFolder()
         val fakeModel = TextRerankerModels.Model("id-1", "fake", "Fake", "gpt2-causal-int8", 1024, modelDir)
         val scoreCalls = AtomicInteger(0)
@@ -203,24 +203,20 @@ class TextRerankerTest {
         }
 
         try {
-            val connection = RecordingInputConnection("今天去")
+            val connection = RecordingInputConnection("今天去医院")
             val info = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
-            coordinator.start(EditorActionBridge({ connection }, EditorRoute.from(info), 3, 3))
+            coordinator.start(EditorActionBridge({ connection }, EditorRoute.from(info), 5, 5))
             drainUi()
 
+            // Type keys to enter composition with Stage-1 order [挂好 (12.2), 挂号 (11.8)]
             coordinator.accept(KeyboardAction.Digit(4))
             drainUi()
-            val prefix = stateRef.get().composition.candidates[2]
-            assertEquals("医院", prefix.text)
-            coordinator.accept(KeyboardAction.Select(2, prefix))
 
-            // This partial commit alone must rerank the remaining [挂好, 挂号] with 医院 in context.
-            // Pump UI work for either the synchronous result or a late Stage-2 callback.
+            // Wait for Stage-2 async rerank callback to post to UI queue and run it
             val deadline = System.currentTimeMillis() + 3000
             while (rerankDone.count > 0 && System.currentTimeMillis() < deadline) {
                 uiQueue.poll(50, TimeUnit.MILLISECONDS)?.run()
             }
-            assertEquals("今天去医院", connection.value)
             assertEquals("挂号", stateRef.get().composition.candidates.firstOrNull()?.text)
             assertTrue(stateRef.get().aiModelActive)
             assertEquals("挂号", stateRef.get().aiPromotedText)
@@ -328,23 +324,14 @@ class TextRerankerTest {
             lastCommit = null
             lastAction = "Composing"
             current = Composition(
-                preedit = "yi yuan gua hao",
-                syllableCount = 4,
+                preedit = "gua hao",
+                syllableCount = 2,
                 candidates = listOf(
-                    Candidate("医院挂好", "yi yuan gua hao", CandidateKind.WholeSentence, 4, score = 15f),
-                    Candidate("医院挂号", "yi yuan gua hao", CandidateKind.WholeSentence, 4, score = 14f),
-                    Candidate("医院", "yi yuan", CandidateKind.Word, 2, score = 12f),
+                    Candidate("挂好", "gua hao", CandidateKind.Word, 2, score = 12.2f),
+                    Candidate("挂号", "gua hao", CandidateKind.Word, 2, score = 11.8f),
                 ),
             )
         }
-        private fun remainingComposition() = Composition(
-            preedit = "gua hao",
-            syllableCount = 2,
-            candidates = listOf(
-                Candidate("挂好", "gua hao", CandidateKind.Word, 2, score = 12.2f),
-                Candidate("挂号", "gua hao", CandidateKind.Word, 2, score = 11.8f),
-            ),
-        )
         override fun pinyin(letter: Char) = key(4)
         override fun backspace() = clear()
         override fun clear() {
@@ -352,11 +339,11 @@ class TextRerankerTest {
             lastCommit = null
             lastAction = "Cleared"
         }
-        override fun select(index: Int, correction: Boolean) {
+        override fun select(index: Int) {
             val chosen = current.candidates[index]
             lastCommit = chosen.text
             lastAction = "Commit"
-            current = if (chosen.text == "医院") remainingComposition() else Composition()
+            current = Composition()
         }
         override fun lock(choice: org.zacard.migalaime.spi.PinyinChoice) = Unit
         override fun pin(candidate: Candidate) = Unit

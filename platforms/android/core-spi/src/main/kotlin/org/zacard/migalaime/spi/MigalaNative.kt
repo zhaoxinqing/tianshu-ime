@@ -59,8 +59,8 @@ class MigalaNative private constructor() : Closeable {
     fun refreshUserDict() = checked(refreshUserDictNative(id()))
     fun lockSyllable(slot: Int, syllable: String) = checked(lockNative(id(), slot, syllable))
     fun selectCandidate(index: Int) = checked(selectNative(id(), index))
-    fun selectCandidateDeferred(index: Int, correction: Boolean) = checked(selectDeferredNative(id(), index, correction))
-    fun learnCommittedPhrase(word: String, pinyin: String, correction: Boolean) = checked(learnNative(id(), word, pinyin, correction))
+    fun selectCandidateDeferred(index: Int) = checked(selectDeferredNative(id(), index))
+    fun learnCommittedPhrase(word: String, pinyin: String) = checked(learnNative(id(), word, pinyin))
     fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
     fun predictJson(context: String?, limit: Int = 10): String = checkNotNull(predictNative(id(), context, limit))
     fun suggestEnglishJson(prefix: String, limit: Int = 16): String = checkNotNull(suggestEnglishNative(id(), prefix, limit))
@@ -93,8 +93,8 @@ class MigalaNative private constructor() : Closeable {
     private external fun refreshUserDictNative(id: Long): Int
     private external fun lockNative(id: Long, slot: Int, value: String): Int
     private external fun selectNative(id: Long, index: Int): Int
-    private external fun selectDeferredNative(id: Long, index: Int, correction: Boolean): Int
-    private external fun learnNative(id: Long, word: String, pinyin: String, correction: Boolean): Int
+    private external fun selectDeferredNative(id: Long, index: Int): Int
+    private external fun learnNative(id: Long, word: String, pinyin: String): Int
     private external fun snapshotNative(id: Long): String?
     private external fun predictNative(id: Long, context: String?, limit: Int): String?
     private external fun suggestEnglishNative(id: Long, prefix: String, limit: Int): String?

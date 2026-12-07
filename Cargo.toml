@@ -1,10 +1,5 @@
 [workspace]
-members = [
-    "crates/migala-core",
-    "crates/dict-builder",
-    "crates/migala-ffi",
-    "crates/accuracy-bench",
-]
+members = ["crates/migala-core", "crates/dict-builder", "crates/migala-ffi"]
 resolver = "2"
 
 [workspace.package]

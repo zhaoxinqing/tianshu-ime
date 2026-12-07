@@ -298,7 +298,6 @@ internal class KeyboardLayout(
         stripOffset: Float,
         gridOffset: Float,
         gridLeft: Float = 0f,
-        compactShuangpin: Boolean = false,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty()) {
@@ -329,7 +328,7 @@ internal class KeyboardLayout(
             val strip = RectF(stripLeft, 0f, stripRight, headerHeight)
             val widths = state.predictions.mapIndexed { idx, word ->
                 val extra = if (idx == 0 && state.aiPromotedText == word) 14 * dp else 0f
-                (candidateWidth(word) + 24 * dp + extra).coerceIn(44 * dp, maxOf(44 * dp, stripRight - stripLeft))
+                (candidateWidth(word) + extra).coerceIn(44 * dp, maxOf(44 * dp, stripRight - stripLeft))
             }
             stripLimit = (widths.sum() - (stripRight - stripLeft)).coerceAtLeast(0f)
             var left = stripLeft - stripOffset.coerceIn(0f, stripLimit)
@@ -365,16 +364,11 @@ internal class KeyboardLayout(
         // full `0..headerHeight` (`50dp`) vertical touch hit-box!
         val candidates = state.composition.candidates
         if (candidates.isNotEmpty()) {
-            // A separate full-height chevron never scrolls with or competes with the words.
-            val expandWidth = (if (compactShuangpin) 48 else 42) * dp
-            val edge = (width - expandWidth).coerceAtLeast(0f)
-            val minCandidateWidth = (if (compactShuangpin) 48 else 46) * dp
-            val labelPadding = (if (compactShuangpin) 14 else 24) * dp
+            val edge = (width - 42 * dp).coerceAtLeast(0f)
             val strip = RectF(0f, 0f, edge, headerHeight)
             val widths = candidates.mapIndexed { idx, cand ->
                 val extra = if (idx == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
-                (candidateWidth(cand.text) + labelPadding + extra)
-                    .coerceIn(minCandidateWidth, maxOf(minCandidateWidth, edge))
+                (candidateWidth(cand.text) + extra).coerceIn(46 * dp, maxOf(46 * dp, edge))
             }
             stripLimit = (widths.sum() - edge).coerceAtLeast(0f)
             var left = -stripOffset.coerceIn(0f, stripLimit)
@@ -533,11 +527,7 @@ internal class KeyboardLayout(
         val sideHeight = if (expanded && composition.candidates.isNotEmpty()) row * 4 else row * 3
         sideKeys(padSideToFour(rawSide), x[1], top, sideHeight, sideOffset, 4)
 
-        if (buildChineseHeader(
-                width, height, state, expanded, stripOffset, gridOffset,
-                gridLeft = x[1], compactShuangpin = !isT9Quanpin, candidateWidth = candidateWidth,
-            )
-        ) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, gridLeft = x[1], candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)

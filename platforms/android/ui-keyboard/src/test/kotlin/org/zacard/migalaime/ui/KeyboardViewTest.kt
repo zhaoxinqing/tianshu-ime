@@ -385,56 +385,6 @@ class KeyboardViewTest {
         assertFalse(qwerty.keys.any { it.control.startsWith("preedit_slot_") })
     }
 
-    @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun shuangpinChevronKeepsEightWordsFirstAndReachesUnlockedSingleWithNoScroll() {
-        // Start from the decoder's unlocked 4694 order: eight full-span words, then characters.
-        val words = listOf(
-            "回忆" to "hui yi", "柜子" to "gui zi", "诡异" to "gui yi", "会议" to "hui yi",
-            "会以" to "hui yi", "回血" to "hui xie", "会写" to "hui xie", "果子" to "guo zi",
-        ).map { (text, reading) -> Candidate(text, reading, CandidateKind.Word, 2) }
-        val single = Candidate("会", "hui", CandidateKind.Character, 1)
-        val candidates = words + listOf(
-            single,
-            Candidate("或", "huo", CandidateKind.Character, 1),
-            Candidate("过", "guo", CandidateKind.Character, 1),
-            Candidate("麾下", "hui xia", CandidateKind.Word, 2),
-        )
-        for (width in listOf(320, 360, 390)) for (handed in org.zacard.migalaime.spi.OneHandedMode.entries) {
-            val view = keyboard()
-            val density = view.resources.displayMetrics.density
-            view.layout(0, 0, (width * density).toInt(), (266 * density).toInt())
-            view.render(KeyboardUiState(
-                composition = Composition(
-                    "4694", listOf(4, 6, 9, 4), locks = emptyMap(), candidates = candidates,
-                    pinyinChoices = listOf(PinyinChoice(0, "hui")), syllableCount = 2,
-                ),
-                settings = KeyboardSettings(haptics = false, oneHanded = handed),
-            ))
-            val chevron = view.bounds("∨")
-            assertFalse(view.keys.any { it.action == KeyboardAction.Select(8, single) })
-            assertEquals(48f * density, chevron.width(), 0.5f)
-            assertEquals(50f * density, chevron.height(), 0.5f)
-            for (key in view.keys.filter { it.gesture == Gesture.StripScroll }) {
-                assertTrue(key.bounds.width() >= 48 * density - 0.5f)
-                assertEquals(chevron.left, key.clip!!.right, 0.5f)
-            }
-            // Tap the chevron right next to a clipped word, in the visual preedit line.
-            val upperEdge = Finger(0, chevron.left + 2 * density, 5 * density)
-            view.touch(MotionEvent.ACTION_DOWN, upperEdge)
-            view.touch(MotionEvent.ACTION_UP, upperEdge)
-            assertTrue(actions.isEmpty())
-            val cells = view.keys.filter { it.gesture == Gesture.GridScroll && it.action is KeyboardAction.Select }
-            val firstNine = cells.take(9)
-            assertEquals(candidates.take(9), firstNine.map { (it.action as KeyboardAction.Select).candidate })
-            assertTrue(firstNine.all { cell -> checkNotNull(cell.clip).contains(cell.bounds) })
-            // Second tap, without locking pinyin or scrolling, hits decoder index 8.
-            view.tap(firstNine.last().bounds)
-            assertEquals(listOf(KeyboardAction.Select(8, single)), actions)
-            actions.clear()
-        }
-    }
-
     @Test fun englishShiftIsOneShotAndDoubleTapLocksCaps() {
         val view = keyboard(Panels.English)
         view.tap("⇧")

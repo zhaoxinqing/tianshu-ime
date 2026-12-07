@@ -157,11 +157,10 @@ class LocalAssetsTest {
                     repeat(25) { restore("重\tchong\t1\t0\t1\t0\n九\tjiu\t1\t0\t0\t0\n九\tjiu\t1\t0\t0\t0\n") }
                     store.restoreDictionary("# migala-userdict\t1\n重\tzhong\t5\t0\t1\n".byteInputStream())
                 }
-                repeat(25) { engine.learn(ConfirmedPhrase("重", "chong", correction = true)) }
+                repeat(25) { engine.learn(ConfirmedPhrase("重", "chong")) }
                 merge.get(5, TimeUnit.SECONDS)
                 val tsv = store.backupDictionary().decodeToString()
-                // Corrections saturate at 64 evidence; repeated restore must not overwrite that row.
-                assertTrue(tsv.contains("重\tchong\t64\t1\t0\t"))
+                assertTrue(tsv.contains("重\tchong\t32\t1\t0\t"))
                 assertTrue(tsv.contains("重\tzhong\t5\t0\t1\t0\n"))
                 assertEquals(1, tsv.lines().count { it == "九\tjiu\t1\t0\t0\t0" })
             }
