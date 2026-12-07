@@ -35,6 +35,7 @@ import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardPanelProvider
 import org.zacard.migalaime.spi.KeyboardPanelView
 import org.zacard.migalaime.spi.KeyboardUiState
+import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.Panels
 import kotlin.math.abs
@@ -89,6 +90,9 @@ internal class KeyboardView(
     private val panel: String,
     private val theme: ImeThemeTokens,
     private val onAction: (KeyboardAction) -> Unit,
+    candidateTones: (String, String, Int) -> Int = { word, pinyin, slot ->
+        MigalaNative.candidateTones(word, pinyin, slot)
+    },
 ) : KeyboardPanelView(context) {
     private val dp = resources.displayMetrics.density
     private data class CandidateLayoutKey(val label: String, val width: Int, val bold: Boolean)
@@ -104,6 +108,7 @@ internal class KeyboardView(
         expandedCandidateHeight = { label, bold, width ->
             expandedCandidateLayout(label, bold, width).height + 12 * dp
         },
+        candidateTones = candidateTones,
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -196,6 +201,7 @@ internal class KeyboardView(
     internal var keys = emptyList<Key>()
         private set
     private var expanded = false
+    private var toneFilter = ToneFilter()
     private var shift = Shift.Lower
     private var lastShift = -1L
     private var tab = 0
@@ -255,6 +261,7 @@ internal class KeyboardView(
         super.onAttachedToWindow()
         cachedSystemHapticAllowed = readSystemHapticAllowed()
         registerHapticObserver()
+        rebuild()
     }
 
     private fun registerHapticObserver() {
@@ -295,6 +302,18 @@ internal class KeyboardView(
             return
         }
         val old = previous.composition
+        if (old.digits != state.composition.digits || old.preedit != state.composition.preedit ||
+            old.locks != state.composition.locks || previous.settings.chineseMode != state.settings.chineseMode ||
+            previous.voiceStatus != state.voiceStatus || state.composition.candidates.isEmpty()) {
+            if (expanded && panel == Panels.Chinese && old.supportsToneFilter(previous.settings.chineseMode)) {
+                stopFling()
+                expanded = false
+                stripOffset = 0f
+                gridOffset = 0f
+                sideOffset = 0f
+            }
+            toneFilter = ToneFilter()
+        }
         if (old.candidates != state.composition.candidates || previous.predictions != state.predictions) {
             stopFling()
             stripOffset = 0f
@@ -377,6 +396,7 @@ internal class KeyboardView(
             sideOffset,
             stripOffset,
             gridOffset,
+            toneFilter,
         ) {
             text.measureText(it) + 24 * dp
         }
@@ -402,7 +422,7 @@ internal class KeyboardView(
             canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
         }
 
-        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
+        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() && toneFilter.tone == 0) {
             drawPreeditBar(canvas, activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
@@ -605,6 +625,11 @@ internal class KeyboardView(
                     paint.color = if (down) pressed else aiPill
                     canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
+                key.control.startsWith("tone") && (key.control != "tone_status" || key.accent) -> {
+                    bounds.inset(3 * dp, 7 * dp)
+                    paint.color = if (down) pressed else if (key.accent) accentPill else surface
+                    canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
+                }
                 down || key.accent -> {
                     val vInset = when {
                         bounds.height() >= 40 * dp -> 7 * dp
@@ -647,6 +672,7 @@ internal class KeyboardView(
             key.plain && state.voiceStatus.isNotEmpty() -> Color.WHITE
             key.mutedText -> muted
             key.control == "ai_badge" || key.aiHighlight -> aiAccent
+            key.control.startsWith("tone") && key.accent -> accent
             key.gesture == Gesture.SideScroll && key.accent -> accent
             key.plain && key.accent && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "clipboard_paste") -> accent
             else -> foreground
@@ -699,6 +725,7 @@ internal class KeyboardView(
                         else -> key.label
                     }
                     val size = when {
+                        key.control.startsWith("tone") -> 13f
                         key.control == "ai_badge" -> 10.5f
                         key.control == "clipboard_paste" -> 12f
                         key.control == "clipboard_dismiss" || key.control == "clear_predictions" -> 14f
@@ -1081,7 +1108,7 @@ internal class KeyboardView(
                         velocityTracker?.recycle()
                         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     }
-                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background")) haptic()
+                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background" && key.control != "tone_status")) haptic()
                     if (isHoldableVoiceKey(key)) {
                         onAction(KeyboardAction.VoiceDown)
                         postDelayed(voiceHold, 220)
@@ -1332,8 +1359,22 @@ internal class KeyboardView(
         when {
             key.control == "expand" -> {
                 expanded = !expanded
+                if (toneFilter.tone != 0) stripOffset = 0f
+                toneFilter = ToneFilter()
                 gridOffset = 0f
                 rebuild()
+            }
+            key.control.startsWith("tone") -> {
+                if (!expanded || panel != Panels.Chinese || state.voiceStatus.isNotEmpty() ||
+                    !state.composition.supportsToneFilter(state.settings.chineseMode)) return
+                val next = toneFilter.afterControl(key.control, state.composition.syllableCount)
+                if (next != toneFilter) {
+                    stopFling()
+                    toneFilter = next
+                    stripOffset = 0f
+                    gridOffset = 0f
+                    rebuild()
+                }
             }
             key.control == "shift" -> {
                 val now = SystemClock.uptimeMillis()
@@ -1353,6 +1394,8 @@ internal class KeyboardView(
             key.action != null -> {
                 if (key.action is KeyboardAction.Select && expanded) {
                     expanded = false
+                    if (toneFilter.tone != 0) stripOffset = 0f
+                    toneFilter = ToneFilter()
                     gridOffset = 0f
                 }
                 onAction(key.action)
@@ -1474,6 +1517,11 @@ internal class KeyboardView(
     }
 
     override fun onDetachedFromWindow() {
+        toneFilter = ToneFilter()
+        expanded = false
+        gridOffset = 0f
+        stripOffset = 0f
+        sideOffset = 0f
         unregisterHapticObserver()
         stopFling()
         recycleTracker()

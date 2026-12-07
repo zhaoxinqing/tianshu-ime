@@ -59,6 +59,41 @@ open class ProductionCommitTest {
         }
     }
 
+    @Test fun toneFilterCommitsNativeCandidateAndLeavesNextWordUnfiltered() = Harness().use { h ->
+        h.open()
+        "4694".forEach { h.tapDigit(it.digitToInt()) }
+        val meeting = h.state().composition.candidates.indexOfFirst { it.text == "会议" && it.consumedSyllables == 2 }
+        assertTrue(meeting >= 0)
+        h.tap("∨")
+        h.tap("四声")
+        assertTrue(h.keys().none { h.label(it) == "回忆" })
+        h.tap("会议") { key ->
+            val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
+            select?.index == meeting && ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
+        }
+        assertEquals("abcde会议f", h.edit.text.toString())
+        h.typePhrase()
+        assertTrue(h.keys().none { ReflectionHelpers.getField<String>(it, "control").startsWith("tone") })
+        h.tap("中国")
+        assertEquals("abcde会议中国f", h.edit.text.toString())
+    }
+
+    @Test fun firstToneKeepsPhraseWithAnUnindexedReading() = Harness().use { h ->
+        h.open()
+        "8638".forEach { h.tapDigit(it.digitToInt()) }
+        val candidates = h.state().composition.candidates
+        val rawIndex = candidates.indexOfFirst { it.text == "说服" && it.pinyin == "shui fu" }
+        assertTrue(rawIndex >= 0)
+        h.tap("∨")
+        h.tap("一声")
+        h.tap("说服") { key ->
+            val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
+            select == KeyboardAction.Select(rawIndex, candidates[rawIndex]) &&
+                ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
+        }
+        assertEquals("abcde说服f", h.edit.text.toString())
+    }
+
     @Test fun threeModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
         h.open()
         // 1. T9Shuangpin default: type 8146 + tap 空格 confirms "中国" (P0-1)

@@ -12,6 +12,9 @@ extern "C" {
 uint64_t migala_engine_open(const char *dict, const char *user, const char *scheme);
 void migala_engine_destroy(uint64_t handle);
 
+/* Bitmap of known tones 1–5 for a zero-based slot, or zero when unknown. */
+uint8_t migala_candidate_tones(const char *word, const char *pinyin, uint32_t slot);
+
 /* Mutations return 0 on success, -1 on failure. Query the snapshot after each
  * mutation and insert committed_text once per operation. completed_phrase is
  * the full learning record and may include text already inserted. */

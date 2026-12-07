@@ -1,7 +1,10 @@
 package org.zacard.migalaime.ui
 
 import android.graphics.RectF
+import org.zacard.migalaime.spi.Candidate
+import org.zacard.migalaime.spi.CandidateKind
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardUiState
@@ -32,10 +35,23 @@ const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 14
 
+internal data class ToneFilter(val slot: Int = 0, val tone: Int = 0) {
+    fun afterControl(control: String, syllables: Int): ToneFilter = when (control) {
+        "tone_slot" -> copy(slot = (slot + 1) % syllables.coerceAtLeast(1))
+        "tone_clear", "tone_clear_empty" -> ToneFilter()
+        else -> control.takeIf { it.startsWith("tone:") }?.substringAfter(':')?.toIntOrNull()?.takeIf { it in 1..5 }
+            ?.let { copy(tone = it) } ?: this
+    }
+}
+
+internal fun Composition.supportsToneFilter(mode: ChineseInputMode): Boolean =
+    mode == ChineseInputMode.T9Shuangpin && digits.size >= 2 && digits.size % 2 == 0 && syllableCount > 0
+
 internal class KeyboardLayout(
     private val dp: Float,
     private val expandedCandidateWidth: (String, Boolean) -> Float,
     private val expandedCandidateHeight: (String, Boolean, Float) -> Float,
+    private val candidateTones: (String, String, Int) -> Int,
 ) {
     private val keys = mutableListOf<Key>()
     val headerHeight = KEYBOARD_HEADER_DP * dp
@@ -46,6 +62,9 @@ internal class KeyboardLayout(
         private set
     var gridLimit = 0f
         private set
+    private var toneCandidates: List<Candidate>? = null
+    private var toneQuery: Pair<ToneFilter, Int>? = null
+    private var toneIndices = emptyList<Int>()
 
     private val t9Labels = listOf("1", "2 abc", "3 def", "4 ghi", "5 jkl", "6 mno", "7 pqrs", "8 tuv", "9 wxyz")
     private val t9QuanpinHints = listOf("分词", "", "", "", "", "", "", "", "")
@@ -101,12 +120,19 @@ internal class KeyboardLayout(
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
+        toneFilter: ToneFilter = ToneFilter(),
         candidateWidth: (String) -> Float,
     ): List<Key> {
         keys.clear()
         sideLimit = 0f
         stripLimit = 0f
         gridLimit = 0f
+        if (!expanded || toneFilter.tone == 0 || panel != Panels.Chinese ||
+            !state.composition.supportsToneFilter(state.settings.chineseMode) || state.voiceStatus.isNotEmpty()) {
+            toneCandidates = null
+            toneQuery = null
+            toneIndices = emptyList()
+        }
 
         val oneHanded = state.settings.oneHanded
         val useOneHanded = oneHanded != OneHandedMode.Off && width >= 260 * dp
@@ -117,7 +143,7 @@ internal class KeyboardLayout(
             voicePanel(activeWidth, height, state)
         } else {
             when (panel) {
-                Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, candidateWidth)
+                Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, toneFilter, candidateWidth)
                 Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, candidateWidth)
                 Panels.English -> english(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, candidateWidth)
                 Panels.Number -> number(activeWidth, height, state, sideOffset)
@@ -298,6 +324,7 @@ internal class KeyboardLayout(
         stripOffset: Float,
         gridOffset: Float,
         gridLeft: Float = 0f,
+        toneFilter: ToneFilter? = null,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty()) {
@@ -363,17 +390,22 @@ internal class KeyboardLayout(
         // thumb taps NEVER misfire `FocusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50dp`) vertical touch hit-box!
         val candidates = state.composition.candidates
+        val indices: Iterable<Int> = if (expanded && toneFilter != null && toneFilter.tone in 1..5) {
+            filteredIndices(candidates, toneFilter, state.composition.syllableCount)
+        } else candidates.indices
         if (candidates.isNotEmpty()) {
             val edge = (width - 42 * dp).coerceAtLeast(0f)
             val strip = RectF(0f, 0f, edge, headerHeight)
-            val widths = candidates.mapIndexed { idx, cand ->
-                val extra = if (idx == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
+            val widths = indices.map { index ->
+                val cand = candidates[index]
+                val extra = if (index == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
                 (candidateWidth(cand.text) + extra).coerceIn(46 * dp, maxOf(46 * dp, edge))
             }
             stripLimit = (widths.sum() - edge).coerceAtLeast(0f)
             var left = -stripOffset.coerceIn(0f, stripLimit)
-            candidates.forEachIndexed { index, candidate ->
-                val right = left + widths[index]
+            indices.forEachIndexed { displayIndex, index ->
+                val candidate = candidates[index]
+                val right = left + widths[displayIndex]
                 val promoted = index == 0 && state.aiPromotedText == candidate.text
                 if (right > 0 && left < edge) {
                     keys += Key(
@@ -381,7 +413,7 @@ internal class KeyboardLayout(
                         RectF(left, 0f, right, headerHeight),
                         KeyboardAction.Select(index, candidate),
                         gesture = Gesture.StripScroll,
-                        accent = index == 0 || candidate.pinned,
+                        accent = displayIndex == 0 || candidate.pinned,
                         plain = true,
                         aiHighlight = promoted,
                         typoHighlight = candidate.corrected,
@@ -407,7 +439,10 @@ internal class KeyboardLayout(
             )
         }
         if (expanded && candidates.isNotEmpty()) {
-            val viewport = RectF(gridLeft, headerHeight, width, height)
+            val gridTop = if (toneFilter != null) {
+                buildToneControls(gridLeft, width, toneFilter, state.composition.syllableCount)
+            } else headerHeight
+            val viewport = RectF(gridLeft, gridTop, width, height)
             val availableWidth = viewport.width().coerceAtLeast(1f)
             val minHeight = 42 * dp
             val columns = (availableWidth / (76 * dp)).toInt().coerceAtLeast(1)
@@ -416,7 +451,7 @@ internal class KeyboardLayout(
             var rowStart = 0
             var occupiedColumns = 0
             var rowHeight = minHeight
-            var rowTop = headerHeight
+            var rowTop = gridTop
 
             fun finishRow() {
                 for (index in rowStart until grid.size) grid[index].bounds.bottom = rowTop + rowHeight
@@ -426,10 +461,11 @@ internal class KeyboardLayout(
                 rowHeight = minHeight
             }
 
-            candidates.forEachIndexed { index, candidate ->
+            indices.forEachIndexed { displayIndex, index ->
+                val candidate = candidates[index]
                 val promoted = index == 0 && state.aiPromotedText == candidate.text
                 val label = if (promoted) "✦ ${candidate.text}" else candidate.text
-                val bold = index == 0 || candidate.pinned || promoted
+                val bold = displayIndex == 0 || candidate.pinned || promoted
                 val desiredWidth = expandedCandidateWidth(label, bold)
                 val span = if ('\n' in label) columns else
                     kotlin.math.ceil(desiredWidth / cellWidth).toInt().coerceIn(1, columns)
@@ -444,7 +480,7 @@ internal class KeyboardLayout(
                     RectF(left, rowTop, right, rowTop + rowHeight),
                     KeyboardAction.Select(index, candidate),
                     gesture = Gesture.GridScroll,
-                    accent = index == 0 || candidate.pinned,
+                    accent = displayIndex == 0 || candidate.pinned,
                     plain = true,
                     aiHighlight = promoted,
                     typoHighlight = candidate.corrected,
@@ -459,10 +495,75 @@ internal class KeyboardLayout(
                 key.bounds.offset(0f, -offset)
                 if (key.bounds.bottom > viewport.top && key.bounds.top < viewport.bottom) keys += key
             }
+            if (indices.none()) {
+                keys += Key(
+                    "无匹配 · 清除筛选",
+                    RectF(gridLeft, gridTop, width, minOf(height, gridTop + 48 * dp)),
+                    control = "tone_clear_empty",
+                    plain = true,
+                )
+            }
             keys += Key("", viewport, gesture = Gesture.GridScroll, control = "candidate_grid_background")
             return true
         }
         return false
+    }
+
+    private fun filteredIndices(candidates: List<Candidate>, filter: ToneFilter, syllables: Int): List<Int> {
+        val query = filter to syllables
+        if (toneCandidates === candidates && toneQuery == query) return toneIndices
+        val matched = mutableListOf<Int>()
+        val unknown = mutableListOf<Int>()
+        val mask = 1 shl (filter.tone - 1)
+        candidates.forEachIndexed { index, candidate ->
+            if (candidate.kind == CandidateKind.Extension) return@forEachIndexed
+            // A partial candidate is still an entry point for segmented input.
+            val tones = if (candidate.kind == CandidateKind.Prefix || candidate.consumedSyllables < syllables) 0
+                else candidateTones(candidate.text, candidate.pinyin, filter.slot)
+            if (tones and mask != 0) matched += index
+            else if (tones == 0) unknown += index
+        }
+        toneCandidates = candidates
+        toneQuery = query
+        toneIndices = matched + unknown
+        return toneIndices
+    }
+
+    private fun buildToneControls(left: Float, right: Float, filter: ToneFilter, syllables: Int): Float {
+        val rowHeight = 48 * dp
+        val labels = listOf("一声", "二声", "三声", "四声", "轻声")
+        fun add(label: String, start: Float, end: Float, row: Int, control: String, selected: Boolean = false) {
+            val top = headerHeight + row * rowHeight
+            keys += Key(label, RectF(start, top, end, top + rowHeight), control = control, plain = true, accent = selected)
+        }
+        val slotLabel = "第 ${filter.slot + 1} 字"
+        val slotControl = if (syllables > 1) "tone_slot" else "tone_status"
+        val cycle = if (syllables > 1) " ›" else ""
+        val selectedTone = labels.getOrNull(filter.tone - 1)
+        if (selectedTone != null) {
+            val clearLeft = left + (right - left) * 0.6f
+            add("$slotLabel · $selectedTone$cycle", left, clearLeft, 0, slotControl, selected = true)
+            add("清除筛选", clearLeft, right, 0, "tone_clear")
+            return headerHeight + rowHeight
+        }
+        val slotTitle = "声调 · $slotLabel$cycle"
+        val available = right - left
+        if (available >= rowHeight * labels.size) {
+            add(slotTitle, left, right, 0, slotControl)
+            val step = available / labels.size
+            labels.forEachIndexed { i, label ->
+                add(label, left + i * step, left + (i + 1) * step, 1, "tone:${i + 1}")
+            }
+        } else {
+            // Use the same two rows on narrow one-handed layouts while keeping each tone tappable.
+            val step = available / 3
+            add("$slotLabel$cycle", left, left + step, 0, slotControl)
+            labels.forEachIndexed { i, label ->
+                val column = (i + 1) % 3
+                add(label, left + column * step, left + (column + 1) * step, (i + 1) / 3, "tone:${i + 1}")
+            }
+        }
+        return headerHeight + rowHeight * 2
     }
 
     private data class SideItem(
@@ -495,6 +596,7 @@ internal class KeyboardLayout(
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
+        toneFilter: ToneFilter,
         candidateWidth: (String) -> Float,
     ) {
         val top = headerHeight
@@ -527,7 +629,9 @@ internal class KeyboardLayout(
         val sideHeight = if (expanded && composition.candidates.isNotEmpty()) row * 4 else row * 3
         sideKeys(padSideToFour(rawSide), x[1], top, sideHeight, sideOffset, 4)
 
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, gridLeft = x[1], candidateWidth = candidateWidth)) return
+        val visibleToneFilter = toneFilter.takeIf { composition.supportsToneFilter(state.settings.chineseMode) }
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset,
+                gridLeft = x[1], toneFilter = visibleToneFilter, candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)

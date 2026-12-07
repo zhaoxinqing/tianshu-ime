@@ -26,6 +26,26 @@ fn java_string(env: &mut JNIEnv<'_>, f: impl FnOnce() -> Result<String>) -> jstr
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_candidateTonesNative(
+    mut env: JNIEnv,
+    _: JObject,
+    word: JString,
+    pinyin: JString,
+    slot: jint,
+) -> jint {
+    guarded(|| {
+        let word = java_text(&mut env, &word)?;
+        let pinyin = java_text(&mut env, &pinyin)?;
+        Ok(i32::from(migala_core::candidate_tones(
+            &word,
+            &pinyin,
+            slot as usize,
+        )))
+    })
+    .unwrap_or(0)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_validateSchemeNative(
     mut env: JNIEnv,
     _: JObject,

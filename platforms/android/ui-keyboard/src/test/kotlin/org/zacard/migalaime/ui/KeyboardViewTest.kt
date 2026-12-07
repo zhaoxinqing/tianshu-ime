@@ -11,6 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.os.Vibrator
 import android.provider.Settings
+import android.view.View
 import android.view.MotionEvent
 import android.view.HapticFeedbackConstants
 import org.junit.Assert.assertEquals
@@ -30,10 +31,12 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowSystemVibrator
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
+import org.zacard.migalaime.spi.ChineseInputMode
 import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardSettings
 import org.zacard.migalaime.spi.KeyboardUiState
+import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.Panels
 import org.zacard.migalaime.spi.PinyinChoice
 import java.time.Duration
@@ -384,6 +387,139 @@ class KeyboardViewTest {
         assertEquals(50f * density, qwertyFirst.bounds.height(), 0.5f)
         assertFalse(qwerty.keys.any { it.control.startsWith("preedit_slot_") })
     }
+
+    @Test fun toneControlsKeepOriginalIndicesAndSegmentedInputInStripAndGrid() {
+        var lookups = 0
+        val view = KeyboardView(context, Panels.Chinese, keyboardTheme(context), actions::add) { word, _, _ ->
+            lookups++
+            when (word) {
+                "回忆", "回", "扩" -> 2
+                "会议" -> 8
+                else -> 0
+            }
+        }
+        val dp = view.resources.displayMetrics.density
+        view.layout(0, 0, (390 * dp).toInt(), (266 * dp).toInt())
+        val words = listOf(
+            Candidate("回忆", "hui yi", CandidateKind.Word, 2),
+            Candidate("会意", "hui yi", CandidateKind.Word, 2),
+            Candidate("会议", "hui yi", CandidateKind.Word, 2),
+            Candidate("回", "hui", CandidateKind.Prefix, 1),
+            Candidate("扩", "kuo", CandidateKind.Extension, 2),
+        )
+        val state = KeyboardUiState(Composition("4694", listOf(4, 6, 9, 4), candidates = words))
+        view.render(state)
+        assertFalse(view.keys.any { it.control.startsWith("tone") })
+        view.tapControl("expand")
+        assertEquals(words, view.selections(Gesture.GridScroll).map { it.candidate })
+        view.tapControl("tone:4")
+        val selected = listOf(2, 1, 3).map { KeyboardAction.Select(it, words[it]) }
+        assertEquals(selected, view.selections(Gesture.GridScroll))
+        assertEquals(selected, view.selections(Gesture.StripScroll))
+        assertEquals(3, lookups)
+        view.render(state.copy(settings = state.settings.copy(showKeyHints = false)))
+        assertEquals(3, lookups)
+        assertFalse(view.keys.any { it.control.startsWith("tone:") })
+        view.tapControl("tone_slot")
+        assertTrue(view.keys.any { it.label.startsWith("第 2 字 · 四声") })
+        view.tapControl("tone_slot")
+        assertTrue(view.keys.any { it.label.startsWith("第 1 字 · 四声") })
+        view.tapControl("tone_clear")
+        assertEquals(words, view.selections(Gesture.GridScroll).map { it.candidate })
+        view.tapControl("tone:4")
+        view.tapControl("expand")
+        view.tapControl("expand")
+        assertEquals(words, view.selections(Gesture.GridScroll).map { it.candidate })
+        view.tapControl("tone:4")
+        view.tap(view.keys.single { it.gesture == Gesture.GridScroll && it.action == selected.last() }.bounds)
+        assertEquals(listOf(selected.last()), actions)
+        assertFalse(view.keys.any { it.control.startsWith("tone") })
+    }
+
+    @Test fun toneTargetsFitAcrossKeyboardSizesAndEmptyResultClearsOnTap() {
+        for ((width, height, hand) in listOf(
+            Triple(320, 240, OneHandedMode.Off), Triple(360, 266, OneHandedMode.Off),
+            Triple(390, 212, OneHandedMode.Off), Triple(320, 212, OneHandedMode.Right),
+        )) {
+            val view = KeyboardView(context, Panels.Chinese, keyboardTheme(context), actions::add) { _, _, _ -> 4 }
+            val dp = view.resources.displayMetrics.density
+            view.layout(0, 0, (width * dp).toInt(), (height * dp).toInt())
+            val candidate = Candidate("走", "zou", CandidateKind.Character, 1)
+            view.render(KeyboardUiState(Composition("96", listOf(9, 6), candidates = listOf(candidate)),
+                settings = KeyboardSettings(oneHanded = hand)))
+            view.tapControl("expand")
+            assertFalse(view.keys.any { it.control == "tone_slot" })
+            for (distance in listOf(4f, 44f)) {
+                val tone = view.keys.single { it.control == "tone:3" }
+                assertEquals(48 * dp, tone.bounds.height(), 0.1f)
+                assertTrue(tone.bounds.width() >= 48 * dp)
+                val tap = Finger(0, tone.bounds.centerX(), tone.bounds.top + distance * dp)
+                view.touch(MotionEvent.ACTION_DOWN, tap)
+                view.touch(MotionEvent.ACTION_UP, tap)
+                assertEquals(0, view.keys.count { it.control.startsWith("tone:") })
+                assertEquals(98 * dp, view.keys.single { it.control == "candidate_grid_background" }.bounds.top, 0.1f)
+                assertEquals(listOf(KeyboardAction.Select(0, candidate)), view.selections(Gesture.GridScroll))
+                view.tapControl("tone_clear")
+            }
+            view.tapControl("tone:1")
+            assertTrue(view.selections(Gesture.GridScroll).isEmpty())
+            assertTrue(view.selections(Gesture.StripScroll).isEmpty())
+            view.tapControl("tone_clear_empty")
+            assertEquals(listOf(KeyboardAction.Select(0, candidate)), view.selections(Gesture.GridScroll))
+        }
+    }
+
+    @Test fun toneControlsOnlyAppearForCompleteT9ShuangpinAndResetWithComposition() {
+        val words = listOf(Candidate("会议", "hui yi", CandidateKind.Word, 2))
+        val composition = Composition("4694", listOf(4, 6, 9, 4), candidates = words)
+        for ((panel, mode, digits) in listOf(
+            Triple(Panels.Chinese, ChineseInputMode.T9Shuangpin, listOf(4, 6, 9)),
+            Triple(Panels.Chinese, ChineseInputMode.T9Quanpin, composition.digits),
+            Triple(Panels.FullPinyin, ChineseInputMode.QwertyQuanpin, composition.digits),
+            Triple(Panels.English, ChineseInputMode.T9Shuangpin, composition.digits),
+        )) {
+            val view = keyboard(panel)
+            view.render(KeyboardUiState(composition.copy(digits = digits), settings = KeyboardSettings(chineseMode = mode)))
+            view.tapControl("expand")
+            assertFalse(view.keys.any { it.control.startsWith("tone") })
+            assertEquals(words, view.selections(Gesture.GridScroll).map { it.candidate })
+        }
+        val initial = KeyboardUiState(composition)
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val view = KeyboardView(activity, Panels.Chinese, keyboardTheme(activity), actions::add) { _, _, _ -> 8 }
+        activity.setContentView(view)
+        val dp = view.resources.displayMetrics.density
+        view.layout(0, 0, (320 * dp).toInt(), (240 * dp).toInt())
+        for (next in listOf(initial.copy(composition = composition.copy(preedit = "469", digits = listOf(4, 6, 9))),
+            initial.copy(composition = composition.copy(locks = mapOf(0 to "hui"))),
+            initial.copy(settings = initial.settings.copy(chineseMode = ChineseInputMode.T9Quanpin)),
+            initial.copy(voiceStatus = "正在识别"), initial.copy(composition = Composition()))) {
+            view.render(initial)
+            view.tapControl("expand")
+            view.tapControl("tone:4")
+            view.render(next)
+            assertFalse(view.keys.any { it.control.startsWith("tone") })
+            view.render(initial)
+        }
+        view.tapControl("expand")
+        view.tapControl("tone:4")
+        activity.setContentView(View(activity))
+        activity.setContentView(view)
+        assertFalse(view.keys.any { it.control.startsWith("tone") })
+        view.tapControl("expand")
+        assertTrue(view.keys.any { it.label.startsWith("声调 · 第 1 字") })
+        var filter = ToneFilter(tone = 4)
+        for (slot in listOf(1, 2, 0)) {
+            filter = filter.afterControl("tone_slot", 3)
+            assertEquals(ToneFilter(slot, 4), filter)
+        }
+        assertEquals(ToneFilter(), ToneFilter(2, 4).afterControl("tone_clear", 3))
+    }
+
+    private fun KeyboardView.selections(gesture: Gesture) = keys.filter { it.gesture == gesture }
+        .mapNotNull { it.action as? KeyboardAction.Select }
+
+    private fun KeyboardView.tapControl(control: String) = tap(keys.single { it.control == control }.bounds)
 
     @Test fun englishShiftIsOneShotAndDoubleTapLocksCaps() {
         val view = keyboard(Panels.English)
