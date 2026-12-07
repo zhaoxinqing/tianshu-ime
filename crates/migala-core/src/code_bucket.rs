@@ -182,10 +182,21 @@ impl Table {
         mode: CodeBucketMode,
         code: u64,
         previous: u32,
+        legacy_previous: Option<u32>,
         units: usize,
         dict: &StaticDictionary,
         candidates: &mut [Candidate],
     ) {
+        // Preserve a first choice independently supported by the decoder's
+        // existing contextual evidence. A sparse majority must not undo a
+        // known transition (especially a context-free code prior).
+        if let Some((prev, top_id)) =
+            legacy_previous.zip(candidates.first().and_then(|c| dictionary_id(c, dict)))
+        {
+            if dict.bigram(prev, top_id).is_some() {
+                return;
+            }
+        }
         let conditional = match mode {
             CodeBucketMode::Off => return,
             CodeBucketMode::PriorOnly => None,
@@ -290,6 +301,65 @@ fn promote(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn promotion_is_stable_bounded_and_respects_existing_priorities() {
+        use crate::{
+            dictionary::{write_dict, DictEntry},
+            session::CommittedSegment,
+            CandidateKind, SyllableId,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dict.bin");
+        let syllable = SyllableId::parse("shi").unwrap();
+        let entries: Vec<_> = "是市事式士视试室世"
+            .chars()
+            .map(|c| DictEntry {
+                word: c.to_string(),
+                syllables: vec![syllable],
+                frequency: 99,
+            })
+            .collect();
+        write_dict(&path, &entries, &[]).unwrap();
+        let dict = unsafe { StaticDictionary::open(path).unwrap() };
+        let mut list: Vec<_> = dict
+            .entries()
+            .map(|entry| Candidate {
+                kind: CandidateKind::Character,
+                text: entry.word.into(),
+                pinyin: "shi".into(),
+                score: 1.0,
+                consumed_syllables: 1,
+                pinned: false,
+                corrected: false,
+                user_boosted: false,
+                segment: CommittedSegment {
+                    last_static_id: Some(entry.id),
+                    consumed_units: 2,
+                    syllables: vec![syllable],
+                    ..Default::default()
+                },
+            })
+            .collect();
+        list.insert(1, Candidate::extension("partial".into()));
+        let intact = list.clone();
+        assert!(!promote(&mut list, 2, &dict, 8, PRIOR_MAX_GAP)); // ninth full Han choice
+        assert_eq!(list, intact);
+        list[2].score = 100.0;
+        list[0].score = 104.0;
+        assert!(!promote(&mut list, 2, &dict, 1, PRIOR_MAX_GAP));
+        list[2].pinned = true;
+        assert!(!promote(&mut list, 2, &dict, 2, PRIOR_MAX_GAP));
+        list[2].pinned = false;
+        list = intact;
+        let before = list.clone();
+        assert!(promote(&mut list, 2, &dict, 2, PRIOR_MAX_GAP));
+        assert_eq!(list[0], before[3]);
+        assert_eq!(list[1], before[1]); // no movement of partial/non-Han slots
+        assert_eq!(list[2], before[0]);
+        assert_eq!(list[3], before[2]);
+        assert_eq!(list[4..], before[4..]);
+    }
 
     #[test]
     fn exact_codes_and_conservative_majority() {

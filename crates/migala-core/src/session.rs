@@ -671,10 +671,9 @@ pub struct MigalaEngine {
 impl MigalaEngine {
     pub fn new(scheme: ShuangpinScheme, dictionary: StaticDictionary, user: UserDict) -> Self {
         let aux = LexiconAux::build(&dictionary);
-        let bucket_table = code_bucket::Table::compatible(&dictionary, &scheme);
         Self {
             bucket_mode: CodeBucketMode::Off,
-            bucket_table,
+            bucket_table: None,
             bucket_previous_id: None,
             scheme,
             dictionary,
@@ -739,6 +738,8 @@ impl MigalaEngine {
             self.bucket_mode = mode;
             if mode == CodeBucketMode::Off {
                 self.invalidate_code_bucket_context();
+            } else if self.bucket_table.is_none() {
+                self.bucket_table = code_bucket::Table::compatible(&self.dictionary, &self.scheme);
             }
             if self.session.total_units() > 0 {
                 self.refresh()?;
@@ -766,7 +767,7 @@ impl MigalaEngine {
         )
     }
 
-    fn code_bucket_inputs(&self) -> Option<(&'static code_bucket::Table, u64, u32, usize)> {
+    fn code_bucket_inputs(&self) -> Option<(&'static code_bucket::Table, u32, u64, usize)> {
         if self.bucket_mode == CodeBucketMode::Off
             || self.extension_input.is_some()
             || !self.session.committed_segments.is_empty()
@@ -780,8 +781,8 @@ impl MigalaEngine {
         }
         Some((
             self.bucket_table?,
-            code_bucket::packed_code(self.session.mode, self.session.digits.iter().copied())?,
             self.bucket_previous_id?,
+            code_bucket::packed_code(self.session.mode, self.session.digits.iter().copied())?,
             self.session.total_units(),
         ))
     }
@@ -789,11 +790,12 @@ impl MigalaEngine {
     /// Benchmark the exact runtime pass against a saved uncalibrated snapshot.
     #[doc(hidden)]
     pub fn probe_code_bucket(&self, candidates: &mut [Candidate]) {
-        if let Some((table, code, previous, units)) = self.code_bucket_inputs() {
+        if let Some((table, previous, code, units)) = self.code_bucket_inputs() {
             table.apply(
                 self.bucket_mode,
                 code,
                 previous,
+                self.last_committed_static_id,
                 units,
                 &self.dictionary,
                 candidates,
@@ -1379,11 +1381,12 @@ impl MigalaEngine {
         for filter in &self.filters {
             filter.filter(&mut self.candidates);
         }
-        if let Some((table, code, previous, units)) = self.code_bucket_inputs() {
+        if let Some((table, previous, code, units)) = self.code_bucket_inputs() {
             table.apply(
                 self.bucket_mode,
                 code,
                 previous,
+                self.last_committed_static_id,
                 units,
                 &self.dictionary,
                 &mut self.candidates,
