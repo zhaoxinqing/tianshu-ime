@@ -145,7 +145,7 @@ fn exact_jni_symbol_and_signature_parity() {
         );
         matched += 1;
     }
-    assert_eq!(matched, 33);
+    assert_eq!(matched, 35);
     assert_eq!(matched, rust_exports.len());
 }
 
