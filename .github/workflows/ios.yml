@@ -5,6 +5,7 @@ on:
     branches:
       - ios
       - main
+      - test/tone-filter-ios-v1.2.8-beta.1
     tags:
       - "v*"
   pull_request:
