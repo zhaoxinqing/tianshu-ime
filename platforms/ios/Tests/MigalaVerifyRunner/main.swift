@@ -163,16 +163,16 @@ func runAllChecks() throws {
     verify(bridge.snapshot()?.committedText == "中国", "Committed text should be 中国")
 
     bridge.clear()
-    verify(bridge.setContext(nil), "Clear context for the tone probe")
+    verify(bridge.setContext(nil), "Clear context for the stroke probe")
     for ch in "4694" { bridge.inputKeyDeferred(ch) }
-    guard let meeting = bridge.snapshot()?.composition else { verify(false, "Missing tone probe composition"); return }
-    let toneLayout = KeyboardLayoutEngine()
-    func toneKeys(_ composition: Composition, filter: ToneFilter = ToneFilter(), expanded: Bool = true,
+    guard let meeting = bridge.snapshot()?.composition else { verify(false, "Missing stroke probe composition"); return }
+    let strokeLayout = KeyboardLayoutEngine()
+    func strokeKeys(_ composition: Composition, filter: StrokeFilter = StrokeFilter(), expanded: Bool = true,
                   panel: String = MigalaPanels.chinese, width: CGFloat = 320, height: CGFloat = 266,
                   settings: KeyboardSettings = KeyboardSettings(), voiceStatus: String = "") -> [LayoutKey] {
-        toneLayout.build(panel: panel, width: width, height: height,
+        strokeLayout.build(panel: panel, width: width, height: height,
                          state: KeyboardUiState(composition: composition, settings: settings, voiceStatus: voiceStatus),
-                         expanded: expanded, toneFilter: filter, candidateWidth: { _ in 56 })
+                         expanded: expanded, strokeFilter: filter, candidateWidth: { _ in 56 })
     }
     func selections(_ keys: [LayoutKey], _ gesture: KeyGestureKind = .gridScroll) -> [(Int, Candidate)] {
         keys.compactMap { key in
@@ -180,29 +180,30 @@ func runAllChecks() throws {
             return (index, candidate)
         }
     }
-    let clear = ToneFilter()
-    let fourth = clear.afterControl("tone:4", syllables: 2)
-    let second = fourth.afterControl("tone:2", syllables: 3)
-    let third = second.afterControl("tone:5", syllables: 3)
-    verify(third.tones == [4, 2, 5], "Tones accumulate at successive character positions")
-    verify(third.afterControl("tone:3", syllables: 3) == third, "The picker stops at the final character")
-    verify(third.afterControl("tone_undo", syllables: 3) == second, "Undo removes only the last tone")
-    verify(third.afterControl("tone_clear", syllables: 3) == clear, "Clear resets all tones")
-    verify(!toneKeys(meeting, filter: fourth, expanded: false).contains { $0.control.hasPrefix("tone") }, "Collapsed candidates have no tone controls")
-    verify(selections(toneKeys(meeting)).first?.1.text == "回忆", "Unfiltered list preserves rank")
-    let meetingKeys = toneKeys(meeting, filter: fourth)
+    let clear = StrokeFilter()
+    let leftFalling = clear.afterControl("stroke:3", syllables: 2)
+    let second = leftFalling.afterControl("stroke:2", syllables: 3)
+    let third = second.afterControl("stroke:5", syllables: 3)
+    verify(third.strokes == [3, 2, 5], "Strokes accumulate at successive character positions")
+    verify(third.afterControl("stroke:3", syllables: 3) == third, "The picker stops at the final character")
+    verify(third.afterControl("stroke_undo", syllables: 3) == second, "Undo removes only the last stroke")
+    verify(third.afterControl("stroke_clear", syllables: 3) == clear, "Clear resets all strokes")
+    verify(!strokeKeys(meeting, filter: leftFalling, expanded: false).contains { $0.control.hasPrefix("stroke") }, "Collapsed candidates have no stroke controls")
+    verify(selections(strokeKeys(meeting)).first?.1.text == "回忆", "Unfiltered list preserves rank")
+    let meetingKeys = strokeKeys(meeting, filter: leftFalling)
     let filtered = selections(meetingKeys)
-    verify(!filtered.contains { $0.1.text == "回忆" }, "Fourth-tone filter excludes 回忆")
+    verify(filtered.first?.1.text == "会议", "The first stroke is enough to bring 会议 to the top")
+    verify(!filtered.contains { $0.1.text == "回忆" }, "Left-falling stroke filter excludes 回忆")
     verify(selections(meetingKeys, .stripScroll).map { $0.0 } == Array(filtered.prefix(selections(meetingKeys, .stripScroll).count)).map { $0.0 },
            "Strip and grid share candidate order")
-    verify(meetingKeys.contains { $0.control == "tone_undo" && $0.label.hasPrefix("第2字") }, "First tone advances to the second character")
-    let both = fourth.afterControl("tone:4", syllables: 2)
-    let bothKeys = toneKeys(meeting, filter: both)
+    verify(meetingKeys.contains { $0.control == "stroke_undo" && $0.label.hasPrefix("第2字") }, "First stroke advances to the second character")
+    let both = leftFalling.afterControl("stroke:4", syllables: 2)
+    let bothKeys = strokeKeys(meeting, filter: both)
     let bothFiltered = selections(bothKeys)
-    verify(!bothFiltered.contains { ["柜子", "回忆"].contains($0.1.text) }, "Second tone narrows the first result without bringing back mismatches")
-    verify(!bothKeys.contains { $0.control.hasPrefix("tone:") }, "The final tone folds the picker into one row")
+    verify(!bothFiltered.contains { ["柜子", "回忆"].contains($0.1.text) }, "Second stroke narrows the first result without bringing back mismatches")
+    verify(!bothKeys.contains { $0.control.hasPrefix("stroke:") }, "The final stroke folds the picker into one row")
     guard let (meetingIndex, meetingCandidate) = bothFiltered.first(where: { $0.1.text == "会议" }) else {
-        verify(false, "Fourth-tone grid must contain 会议 at 320pt"); return
+        verify(false, "Left-falling stroke grid must contain 会议 at 320pt"); return
     }
     verify(meeting.candidates[meetingIndex] == meetingCandidate, "Filtered grid retains the raw engine index")
     verify(bridge.selectCandidate(meetingIndex), "Select filtered candidate through the native bridge")
@@ -211,7 +212,7 @@ func runAllChecks() throws {
     for ch in "96" { bridge.inputKey(ch) }
     guard let next = bridge.snapshot()?.composition else { verify(false, "Missing next composition"); return }
     verify(next.pinyinChoices.contains { $0.spelling == "xiong" }, "96 should map xiong in the next word")
-    verify(selections(toneKeys(next, expanded: false), .stripScroll).first?.1 == next.candidates.first,
+    verify(selections(strokeKeys(next, expanded: false), .stripScroll).first?.1 == next.candidates.first,
            "The next word uses the native candidate order")
     bridge.clear()
     verify(bridge.setContext(nil), "Clear context before checking 说服")
@@ -220,65 +221,69 @@ func runAllChecks() throws {
           let rawIndex = persuade.candidates.firstIndex(where: { $0.text == "说服" && $0.pinyin == "shui fu" }) else {
         verify(false, "8638 should contain 说服 with the existing dictionary reading shui fu"); return
     }
-    let first = clear.afterControl("tone:1", syllables: 2)
-    let firstToneKeys = toneKeys(persuade, filter: first)
-    let maxGridOffset = toneLayout.gridLimit
+    let dot = clear.afterControl("stroke:4", syllables: 2)
+    let persuadeFilter = dot.afterControl("stroke:3", syllables: 2)
+    let persuadeKeys = strokeKeys(persuade, filter: persuadeFilter)
+    let maxGridOffset = strokeLayout.gridLimit
     let resultIndices = [CGFloat.zero, maxGridOffset].flatMap { offset in
-        selections(toneLayout.build(panel: MigalaPanels.chinese, width: 320, height: 266,
+        selections(strokeLayout.build(panel: MigalaPanels.chinese, width: 320, height: 266,
                                     state: KeyboardUiState(composition: persuade), expanded: true, gridOffset: offset,
-                                    toneFilter: first, candidateWidth: { _ in 56 })).map { $0.0 }
+                                    strokeFilter: persuadeFilter, candidateWidth: { _ in 56 })).map { $0.0 }
     }
-    verify(firstToneKeys.contains { $0.control == "tone_clear" } && resultIndices.contains(rawIndex),
-           "A missing phrase reading stays visible with its original index under first tone")
+    verify(persuadeKeys.contains { $0.control == "stroke_clear" } && resultIndices.contains(rawIndex),
+           "Text-based filtering selects 说服 regardless of its dictionary reading")
     verify(bridge.selectCandidate(rawIndex), "Select the retained 说服 through the native bridge")
     verify(bridge.snapshot()?.committedText == "说服", "Retained phrase commits 说服")
     bridge.clear()
-    verify(bridge.setContext(nil), "Clear context after tone checks")
+    verify(bridge.setContext(nil), "Clear context after stroke checks")
 
     let known = Candidate(text: "会议", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
-    let unknown = Candidate(text: "说服", pinyin: "shui fu", kind: .word, consumedSyllables: 2)
+    let unknown = Candidate(text: "🙂议", pinyin: "yi yi", kind: .word, consumedSyllables: 2)
     let prefix = Candidate(text: "回", pinyin: "hui", kind: .prefix, consumedSyllables: 1)
     let ext = Candidate(text: "X", pinyin: "x", kind: .extension, consumedSyllables: 2)
     let words = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [unknown, prefix, ext, known])
-    let filteredWords = toneKeys(words, filter: fourth)
+    let filteredWords = strokeKeys(words, filter: leftFalling)
     verify(selections(filteredWords).map { $0.0 } == [3, 0, 1], "Matches precede unknowns and the segmented-input entry")
     verify(selections(filteredWords, .stripScroll).map { $0.0 } == [3, 0, 1], "Strip preserves the same candidate identities")
-    verify(filteredWords.contains { $0.control == "tone:4" }, "The next character can still be filtered")
-    let mom = Candidate(text: "妈妈", pinyin: "ma ma", kind: .word, consumedSyllables: 2)
-    let neutral = Composition(preedit: "6262", digits: [6, 2, 6, 2], candidates: [mom])
-    verify(selections(toneKeys(neutral, filter: first.afterControl("tone:5", syllables: 2))).first?.1 == mom, "Light tone matches 妈妈")
+    verify(filteredWords.contains { $0.control == "stroke:4" }, "The next character can still be filtered")
+    let variant = Candidate(text: "会以", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
+    let variants = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [variant])
+    for key in ["stroke:2", "stroke:5"] {
+        verify(selections(strokeKeys(variants, filter: leftFalling.afterControl(key, syllables: 2))).first?.1 == variant,
+               "Both first-stroke variants match 以")
+    }
     let only = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [known])
     for (width, height, hand) in [(CGFloat(320), CGFloat(240), OneHandedMode.off), (360, 266, .off), (390, 200, .off), (320, 200, .right)] {
         let settings = KeyboardSettings(oneHanded: hand)
-        let picker = toneKeys(only, width: width, height: height, settings: settings)
-        let buttons = picker.filter { $0.control.hasPrefix("tone:") }
-        verify(buttons.count == 5, "The picker exposes all five tones")
+        let picker = strokeKeys(only, width: width, height: height, settings: settings)
+        let buttons = picker.filter { $0.control.hasPrefix("stroke:") }
+        verify(buttons.count == 5, "The picker exposes all five strokes")
         for button in buttons {
-            verify(button.bounds.width >= 44 && button.bounds.height == 44, "Tone targets meet the 44pt touch area")
+            verify(button.bounds.width >= 44 && button.bounds.height == 44, "Stroke targets meet the 44pt touch area")
             for y in [button.bounds.minY + 4, button.bounds.maxY - 4] {
                 let point = CGPoint(x: button.bounds.midX, y: y)
                 verify(picker.reversed().first { $0.bounds.contains(point) && ($0.clip?.contains(point) ?? true) }?.control == button.control,
-                       "A tap near either edge still reaches the tone button")
+                       "A tap near either edge still reaches the stroke button")
             }
         }
-        let empty = toneKeys(only, filter: first.afterControl("tone:4", syllables: 2), width: width, height: height, settings: settings)
+        let empty = strokeKeys(only, filter: dot.afterControl("stroke:4", syllables: 2), width: width, height: height, settings: settings)
         verify(selections(empty).isEmpty && selections(empty, .stripScroll).isEmpty, "Known mismatch empties both candidate views")
         verify(empty.first { $0.control == "candidate_grid_background" }?.bounds.minY == 94, "Selected filter uses one row")
-        guard let emptyKey = empty.first(where: { $0.control == "tone_clear_empty" }) else {
+        guard let emptyKey = empty.first(where: { $0.control == "stroke_clear_empty" }) else {
             verify(false, "Empty results offer tap to clear"); return
         }
-        verify(first.afterControl(emptyKey.control, syllables: 2) == clear, "Empty results use the same clear action")
+        verify(dot.afterControl(emptyKey.control, syllables: 2) == clear, "Empty results use the same clear action")
     }
     let half = Composition(preedit: "469", digits: [4, 6, 9], candidates: [known])
-    for keys in [toneKeys(half, filter: first),
-                 toneKeys(only, filter: first, settings: KeyboardSettings(chineseMode: .t9Quanpin)),
-                 toneKeys(only, filter: first, panel: MigalaPanels.fullPinyin, settings: KeyboardSettings(chineseMode: .qwertyQuanpin)),
-                 toneKeys(only, filter: first, panel: MigalaPanels.english)] {
-        verify(!keys.contains { $0.control.hasPrefix("tone") }, "Only complete T9 Shuangpin exposes tone controls")
+    for keys in [strokeKeys(half, filter: dot),
+                 strokeKeys(only, filter: dot, settings: KeyboardSettings(chineseMode: .t9Quanpin)),
+                 strokeKeys(only, filter: dot, panel: MigalaPanels.fullPinyin, settings: KeyboardSettings(chineseMode: .qwertyQuanpin)),
+                 strokeKeys(only, filter: dot, panel: MigalaPanels.english)] {
+        verify(!keys.contains { $0.control.hasPrefix("stroke") }, "Only complete T9 Shuangpin exposes stroke controls")
         verify(selections(keys).first?.1 == known, "Disabled filtering keeps native candidate order")
     }
-    verify(!toneKeys(only, filter: first, voiceStatus: "正在识别").contains { $0.control.hasPrefix("tone") }, "Voice panel hides tone controls")
-    print("  ✓ Sequential tone picker, hit geometry, original index, segmented entry, unknown and neutral tones, and next-word order")
+    verify(!strokeKeys(only, filter: dot, voiceStatus: "正在识别").contains { $0.control.hasPrefix("stroke") }, "Voice panel hides stroke controls")
+    print("  ✓ Sequential stroke picker, hit geometry, original index, segmented entry, unknown strokes and variants, and next-word order")
 
     verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin")
     for ch in "shan" { bridge.inputPinyin(ch) }

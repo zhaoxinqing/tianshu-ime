@@ -8,7 +8,7 @@ pub mod neural_lm;
 mod predict;
 mod scheme;
 mod session;
-mod tone;
+mod stroke;
 mod user_dict;
 
 pub use fuzzy::FuzzyConfig;
@@ -18,7 +18,7 @@ pub use session::{
     Candidate, CandidateFilter, CandidateKind, ContextualReranker, EngineInterceptor, InputMode,
     InputSession, KeyAction, MigalaEngine, PinyinCandidate, Position, SessionSnapshot,
 };
-pub use tone::candidate_tones;
+pub use stroke::candidate_first_strokes;
 pub use user_dict::{UserDict, UserWord, ENGLISH_TAG};
 
 pub const MAX_SYLLABLES: usize = 32;

@@ -5,7 +5,7 @@ on:
     branches:
       - ios
       - main
-      - test/tone-filter-ios-v1.2.8-beta.2
+      - test/first-stroke-ios-v1.2.8-beta.3
     tags:
       - "v*"
   pull_request:
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.8-beta.2-build135
+  IPA_BASENAME: TianshuIME-iOS-v1.2.8-beta.3-build136
 
 jobs:
   build-ios:
@@ -202,11 +202,11 @@ jobs:
           widget = app / "PlugIns/MigalaVoiceWidgetExtension.appex"
           license_dir = pathlib.Path("shared-assets/dict_src")
           expected_notice = b"".join((license_dir / name).read_bytes() for name in (
-              "LICENSE-pinyin-data", "LICENSE-phrase-pinyin-data"
-          ))
+              "AUTHORS-rime-stroke", "LICENSE-rime-stroke"
+          )) + pathlib.Path("LICENSE").read_bytes()
           for bundle in (app, keyboard):
-              if (bundle / "ToneDataLicenses.txt").read_bytes() != expected_notice:
-                  sys.exit(f"{bundle.name}: tone data notices differ from the source notices")
+              if (bundle / "StrokeDataLicenses.txt").read_bytes() != expected_notice:
+                  sys.exit(f"{bundle.name}: stroke data notices differ from the source notices")
           for bundle, suffix in ((app, ""), (keyboard, ".keyboard"), (widget, ".voicewidget")):
               info = plistlib.loads((bundle / "Info.plist").read_bytes())
               signed = plistlib.loads(subprocess.check_output(
@@ -216,8 +216,8 @@ jobs:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
               if info.get("CFBundleShortVersionString") != "1.2.8":
                   sys.exit(f"{bundle.name}: expected version 1.2.8, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "135":
-                  sys.exit(f"{bundle.name}: expected build 135, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "136":
+                  sys.exit(f"{bundle.name}: expected build 136, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

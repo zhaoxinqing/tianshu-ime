@@ -11,7 +11,7 @@ MODE="${1:---auto}"
 mkdir -p platforms/ios/Resources
 cp -f shared-assets/dicts/sys_dict.bin platforms/ios/Resources/sys_dict.bin
 cp -f shared-assets/schemes/migala3.json platforms/ios/Resources/migala3.json
-cat shared-assets/dict_src/LICENSE-pinyin-data shared-assets/dict_src/LICENSE-phrase-pinyin-data > platforms/ios/Resources/ToneDataLicenses.txt
+cat shared-assets/dict_src/AUTHORS-rime-stroke shared-assets/dict_src/LICENSE-rime-stroke LICENSE > platforms/ios/Resources/StrokeDataLicenses.txt
 cp -f crates/migala-ffi/include/migala_ffi.h platforms/ios/Sources/CMigalaFFI/include/cmigala_ffi.h
 
 echo "[1/3] Building host static library for SwiftPM unit tests..."
