@@ -20,6 +20,10 @@ int32_t migala_engine_set_mode(uint64_t handle, int32_t mode);
 int32_t migala_engine_set_fuzzy(uint64_t handle, uint32_t flags);
 int32_t migala_engine_focus_slot(uint64_t handle, uint32_t slot);
 int32_t migala_engine_set_context(uint64_t handle, const char *context);
+/* Off by default. Opt in per current non-private editor that allows learning.
+ * Set before providing editor context; invalidate after external edits. */
+int32_t migala_engine_set_code_bucket_enabled(uint64_t handle, bool enabled);
+int32_t migala_engine_invalidate_code_bucket_context(uint64_t handle);
 int32_t migala_engine_input_key(uint64_t handle, uint32_t unicode_scalar);
 int32_t migala_engine_input_key_deferred(uint64_t handle, uint32_t unicode_scalar);
 int32_t migala_engine_input_pinyin(uint64_t handle, uint32_t unicode_scalar);

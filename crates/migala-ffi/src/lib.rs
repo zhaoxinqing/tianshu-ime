@@ -161,6 +161,27 @@ pub extern "C" fn migala_engine_set_fuzzy(id: u64, flags: u32) -> i32 {
     }))
 }
 
+/// Host opt-in for the current editor only; private/no-learning routes must pass false.
+#[no_mangle]
+pub extern "C" fn migala_engine_set_code_bucket_enabled(id: u64, enabled: bool) -> i32 {
+    use migala_core::code_bucket::CodeBucketMode;
+    status(with_engine(id, |engine| {
+        engine.set_code_bucket_mode(if enabled {
+            CodeBucketMode::PriorAndPrevious
+        } else {
+            CodeBucketMode::Off
+        })
+    }))
+}
+
+#[no_mangle]
+pub extern "C" fn migala_engine_invalidate_code_bucket_context(id: u64) -> i32 {
+    status(with_engine(id, |engine| {
+        engine.invalidate_code_bucket_context();
+        Ok(())
+    }))
+}
+
 #[no_mangle]
 pub extern "C" fn migala_engine_focus_slot(id: u64, slot: u32) -> i32 {
     status(guarded(|| {

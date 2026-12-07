@@ -639,6 +639,7 @@ fn main() {
     let mut frequency_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/wordfreq-zh.tsv");
     let mut frequency_only = false;
     let mut context_only = false;
+    let mut code_bucket_out = None;
     let mut legacy_android = false;
     let mut ranks_out = None;
     let mut json_out: Option<PathBuf> = None;
@@ -652,6 +653,11 @@ fn main() {
             }
             "--frequency-only" => frequency_only = true,
             "--context" => context_only = true,
+            "--generate-code-bucket" => {
+                code_bucket_out = Some(PathBuf::from(
+                    args.next().expect("missing table output path"),
+                ));
+            }
             "--legacy-android" => legacy_android = true,
             "--frequency-ranks" => {
                 ranks_out = Some(PathBuf::from(
@@ -678,7 +684,7 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: accuracy-bench [--frequency PATH] [--frequency-only | --context] [--legacy-android] [--frequency-ranks OUT.tsv] [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
+                    "Usage: accuracy-bench [--frequency PATH] [--frequency-only | --context | --generate-code-bucket OUT.bin] [--legacy-android] [--frequency-ranks OUT.tsv] [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
                 );
                 return;
             }
@@ -690,6 +696,14 @@ fn main() {
         !(context_only && frequency_only),
         "choose --context or --frequency-only"
     );
+    if let Some(output) = code_bucket_out {
+        assert!(
+            !frequency_only && !context_only,
+            "generator and evaluator must run separately"
+        );
+        context::generate(&dict_path, &output);
+        return;
+    }
     if context_only {
         let report = context::run(&dict_path);
         if let Some(path) = json_out {
