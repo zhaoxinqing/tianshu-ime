@@ -35,12 +35,16 @@ const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 14
 
-internal data class ToneFilter(val slot: Int = 0, val tone: Int = 0) {
+internal data class ToneFilter(val tones: List<Int> = emptyList()) {
+    val active: Boolean get() = tones.isNotEmpty()
+
     fun afterControl(control: String, syllables: Int): ToneFilter = when (control) {
-        "tone_slot" -> copy(slot = (slot + 1) % syllables.coerceAtLeast(1))
+        "tone_undo" -> ToneFilter(tones.dropLast(1))
         "tone_clear", "tone_clear_empty" -> ToneFilter()
-        else -> control.takeIf { it.startsWith("tone:") }?.substringAfter(':')?.toIntOrNull()?.takeIf { it in 1..5 }
-            ?.let { copy(tone = it) } ?: this
+        else -> {
+            val tone = control.takeIf { it.startsWith("tone:") }?.substringAfter(":")?.toIntOrNull()
+            if (tone != null && tone in 1..5 && tones.size < syllables) ToneFilter(tones + tone) else this
+        }
     }
 }
 
@@ -127,7 +131,7 @@ internal class KeyboardLayout(
         sideLimit = 0f
         stripLimit = 0f
         gridLimit = 0f
-        if (!expanded || toneFilter.tone == 0 || panel != Panels.Chinese ||
+        if (!expanded || !toneFilter.active || panel != Panels.Chinese ||
             !state.composition.supportsToneFilter(state.settings.chineseMode) || state.voiceStatus.isNotEmpty()) {
             toneCandidates = null
             toneQuery = null
@@ -390,7 +394,7 @@ internal class KeyboardLayout(
         // thumb taps NEVER misfire `FocusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50dp`) vertical touch hit-box!
         val candidates = state.composition.candidates
-        val indices: Iterable<Int> = if (expanded && toneFilter != null && toneFilter.tone in 1..5) {
+        val indices: Iterable<Int> = if (expanded && toneFilter != null && toneFilter.active) {
             filteredIndices(candidates, toneFilter, state.composition.syllableCount)
         } else candidates.indices
         if (candidates.isNotEmpty()) {
@@ -514,14 +518,21 @@ internal class KeyboardLayout(
         if (toneCandidates === candidates && toneQuery == query) return toneIndices
         val matched = mutableListOf<Int>()
         val unknown = mutableListOf<Int>()
-        val mask = 1 shl (filter.tone - 1)
+        val masks = filter.tones.map { 1 shl (it - 1) }
         candidates.forEachIndexed { index, candidate ->
             if (candidate.kind == CandidateKind.Extension) return@forEachIndexed
-            // A partial candidate is still an entry point for segmented input.
-            val tones = if (candidate.kind == CandidateKind.Prefix || candidate.consumedSyllables < syllables) 0
-                else candidateTones(candidate.text, candidate.pinyin, filter.slot)
-            if (tones and mask != 0) matched += index
-            else if (tones == 0) unknown += index
+            // Partial candidates remain available for segmented input.
+            if (candidate.kind == CandidateKind.Prefix || candidate.consumedSyllables < syllables) {
+                unknown += index
+                return@forEachIndexed
+            }
+            var allKnown = true
+            for ((slot, mask) in masks.withIndex()) {
+                val tones = candidateTones(candidate.text, candidate.pinyin, slot)
+                if (tones == 0) allKnown = false
+                else if (tones and mask == 0) return@forEachIndexed
+            }
+            if (allKnown) matched += index else unknown += index
         }
         toneCandidates = candidates
         toneQuery = query
@@ -536,28 +547,30 @@ internal class KeyboardLayout(
             val top = headerHeight + row * rowHeight
             keys += Key(label, RectF(start, top, end, top + rowHeight), control = control, plain = true, accent = selected)
         }
-        val slotLabel = "第 ${filter.slot + 1} 字"
-        val slotControl = if (syllables > 1) "tone_slot" else "tone_status"
-        val cycle = if (syllables > 1) " ›" else ""
-        val selectedTone = labels.getOrNull(filter.tone - 1)
-        if (selectedTone != null) {
-            val clearLeft = left + (right - left) * 0.6f
-            add("$slotLabel · $selectedTone$cycle", left, clearLeft, 0, slotControl, selected = true)
-            add("清除筛选", clearLeft, right, 0, "tone_clear")
+        val count = filter.tones.size
+        val summary = (if (count > 3) "…" else "") + filter.tones.takeLast(3).joinToString("") { "①②③④轻"[it - 1].toString() }
+        val available = right - left
+        val clearLeft = right - maxOf(rowHeight, available * 0.3f)
+        if (count >= syllables) {
+            add("$summary · 撤销", left, clearLeft, 0, "tone_undo", selected = true)
+            add("清除", clearLeft, right, 0, "tone_clear")
             return headerHeight + rowHeight
         }
-        val slotTitle = "声调 · $slotLabel$cycle"
-        val available = right - left
+        val slotLabel = "第${count + 1}字"
+        val status = if (filter.active) "${slotLabel} $summary ↶" else "声调 · $slotLabel"
+        val statusControl = if (filter.active) "tone_undo" else "tone_status"
         if (available >= rowHeight * labels.size) {
-            add(slotTitle, left, right, 0, slotControl)
+            add(status, left, if (filter.active) clearLeft else right, 0, statusControl, selected = filter.active)
+            if (filter.active) add("清除", clearLeft, right, 0, "tone_clear")
             val step = available / labels.size
             labels.forEachIndexed { i, label ->
                 add(label, left + i * step, left + (i + 1) * step, 1, "tone:${i + 1}")
             }
         } else {
-            // Use the same two rows on narrow one-handed layouts while keeping each tone tappable.
+            // Keep the five touch targets across two rows on narrow one-handed layouts.
             val step = available / 3
-            add("$slotLabel$cycle", left, left + step, 0, slotControl)
+            val compactStatus = if (filter.active) "$slotLabel ↶" else slotLabel
+            add(compactStatus, left, left + step, 0, statusControl, selected = filter.active)
             labels.forEachIndexed { i, label ->
                 val column = (i + 1) % 3
                 add(label, left + column * step, left + (column + 1) * step, (i + 1) / 3, "tone:${i + 1}")

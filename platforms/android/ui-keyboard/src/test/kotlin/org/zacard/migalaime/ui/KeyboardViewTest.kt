@@ -390,11 +390,12 @@ class KeyboardViewTest {
 
     @Test fun toneControlsKeepOriginalIndicesAndSegmentedInputInStripAndGrid() {
         var lookups = 0
-        val view = KeyboardView(context, Panels.Chinese, keyboardTheme(context), actions::add) { word, _, _ ->
+        val view = KeyboardView(context, Panels.Chinese, keyboardTheme(context), actions::add) { word, _, slot ->
             lookups++
             when (word) {
                 "回忆", "回", "扩" -> 2
                 "会议" -> 8
+                "会意" -> if (slot == 0) 0 else 2
                 else -> 0
             }
         }
@@ -419,11 +420,14 @@ class KeyboardViewTest {
         assertEquals(3, lookups)
         view.render(state.copy(settings = state.settings.copy(showKeyHints = false)))
         assertEquals(3, lookups)
+        assertTrue(view.keys.any { it.control == "tone_undo" && it.label.startsWith("第2字") })
+        view.tapControl("tone:4")
+        assertEquals(listOf(selected.first(), selected.last()), view.selections(Gesture.GridScroll))
+        assertEquals(listOf(selected.first(), selected.last()), view.selections(Gesture.StripScroll))
         assertFalse(view.keys.any { it.control.startsWith("tone:") })
-        view.tapControl("tone_slot")
-        assertTrue(view.keys.any { it.label.startsWith("第 2 字 · 四声") })
-        view.tapControl("tone_slot")
-        assertTrue(view.keys.any { it.label.startsWith("第 1 字 · 四声") })
+        view.tapControl("tone_undo")
+        assertEquals(selected, view.selections(Gesture.GridScroll))
+        assertTrue(view.keys.any { it.control == "tone:4" })
         view.tapControl("tone_clear")
         assertEquals(words, view.selections(Gesture.GridScroll).map { it.candidate })
         view.tapControl("tone:4")
@@ -507,13 +511,14 @@ class KeyboardViewTest {
         activity.setContentView(view)
         assertFalse(view.keys.any { it.control.startsWith("tone") })
         view.tapControl("expand")
-        assertTrue(view.keys.any { it.label.startsWith("声调 · 第 1 字") })
-        var filter = ToneFilter(tone = 4)
-        for (slot in listOf(1, 2, 0)) {
-            filter = filter.afterControl("tone_slot", 3)
-            assertEquals(ToneFilter(slot, 4), filter)
-        }
-        assertEquals(ToneFilter(), ToneFilter(2, 4).afterControl("tone_clear", 3))
+        assertTrue(view.keys.any { it.label.startsWith("声调 · 第1字") })
+        val first = ToneFilter().afterControl("tone:4", 3)
+        val second = first.afterControl("tone:2", 3)
+        val third = second.afterControl("tone:5", 3)
+        assertEquals(listOf(4, 2, 5), third.tones)
+        assertEquals(third, third.afterControl("tone:3", 3))
+        assertEquals(second, third.afterControl("tone_undo", 3))
+        assertEquals(ToneFilter(), third.afterControl("tone_clear", 3))
     }
 
     private fun KeyboardView.selections(gesture: Gesture) = keys.filter { it.gesture == gesture }

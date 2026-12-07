@@ -67,6 +67,9 @@ open class ProductionCommitTest {
         h.tap("∨")
         h.tap("四声")
         assertTrue(h.keys().none { h.label(it) == "回忆" })
+        assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
+        h.tap("四声")
+        assertTrue(h.keys().none { h.label(it) == "柜子" || h.label(it) == "回忆" })
         h.tap("会议") { key ->
             val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
             select?.index == meeting && ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"

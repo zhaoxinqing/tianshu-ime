@@ -422,7 +422,7 @@ internal class KeyboardView(
             canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
         }
 
-        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() && toneFilter.tone == 0) {
+        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() && !toneFilter.active) {
             drawPreeditBar(canvas, activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
@@ -1359,7 +1359,7 @@ internal class KeyboardView(
         when {
             key.control == "expand" -> {
                 expanded = !expanded
-                if (toneFilter.tone != 0) stripOffset = 0f
+                if (toneFilter.active) stripOffset = 0f
                 toneFilter = ToneFilter()
                 gridOffset = 0f
                 rebuild()
@@ -1394,7 +1394,7 @@ internal class KeyboardView(
             key.action != null -> {
                 if (key.action is KeyboardAction.Select && expanded) {
                     expanded = false
-                    if (toneFilter.tone != 0) stripOffset = 0f
+                    if (toneFilter.active) stripOffset = 0f
                     toneFilter = ToneFilter()
                     gridOffset = 0f
                 }
