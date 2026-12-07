@@ -61,6 +61,11 @@ impl StaticDictionary {
         Ok(Self { mmap, sections })
     }
 
+    pub(crate) fn content_checksum(&self) -> u32 {
+        // Verified on open; no scan on the keyboard path.
+        u32_at(&self.mmap, 52)
+    }
+
     pub fn mapped_len(&self) -> usize {
         self.mmap.len()
     }

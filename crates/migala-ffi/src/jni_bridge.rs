@@ -159,6 +159,25 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_focusSlotNativ
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setCodeBucketEnabledNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    enabled: jboolean,
+) -> jint {
+    migala_engine_set_code_bucket_enabled(id as u64, enabled != 0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_invalidateCodeBucketContextNative(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jint {
+    migala_engine_invalidate_code_bucket_context(id as u64)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_setContextNative(
     mut env: JNIEnv,
     _: JObject,

@@ -1,4 +1,6 @@
 mod acronym;
+#[doc(hidden)]
+pub mod code_bucket;
 mod decoder;
 pub mod dictionary;
 mod english;

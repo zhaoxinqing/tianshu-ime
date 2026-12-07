@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     acronym::LexiconAux,
+    code_bucket::{self, CodeBucketMode},
     decoder::{decode, UserCache},
     dictionary::StaticDictionary,
     digit,
@@ -48,7 +49,7 @@ pub enum CandidateKind {
     Extension,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Candidate {
     pub text: String,
     pub score: f32,
@@ -84,7 +85,7 @@ impl Candidate {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PinyinCandidate {
     pub slot: usize,
     pub spelling: &'static str,
@@ -131,7 +132,7 @@ pub trait ContextualReranker: Send + Sync {
     fn rerank(&self, committed_context: &str, top_candidates: &mut [Candidate]);
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct CommittedSegment {
     pub text: String,
     pub syllables: Vec<SyllableId>,
@@ -629,6 +630,7 @@ impl InputSession {
 }
 
 struct CompositionCheckpoint {
+    bucket_previous_id: Option<u32>,
     session: InputSession,
     candidates: Vec<Candidate>,
     pinyin: Vec<PinyinCandidate>,
@@ -638,6 +640,9 @@ struct CompositionCheckpoint {
 }
 
 pub struct MigalaEngine {
+    bucket_mode: CodeBucketMode,
+    bucket_table: Option<&'static code_bucket::Table>,
+    bucket_previous_id: Option<u32>,
     scheme: ShuangpinScheme,
     dictionary: StaticDictionary,
     aux: LexiconAux,
@@ -666,7 +671,11 @@ pub struct MigalaEngine {
 impl MigalaEngine {
     pub fn new(scheme: ShuangpinScheme, dictionary: StaticDictionary, user: UserDict) -> Self {
         let aux = LexiconAux::build(&dictionary);
+        let bucket_table = code_bucket::Table::compatible(&dictionary, &scheme);
         Self {
+            bucket_mode: CodeBucketMode::Off,
+            bucket_table,
+            bucket_previous_id: None,
             scheme,
             dictionary,
             aux,
@@ -722,6 +731,76 @@ impl MigalaEngine {
         self.punctuation = punctuation;
     }
 
+    /// Enable only for a current, non-private editor that permits learning.
+    /// Call before supplying the left context at editor attachment. This does
+    /// not learn or persist anything and does not change the legacy Bigram.
+    pub fn set_code_bucket_mode(&mut self, mode: CodeBucketMode) -> Result<()> {
+        if self.bucket_mode != mode {
+            self.bucket_mode = mode;
+            if mode == CodeBucketMode::Off {
+                self.invalidate_code_bucket_context();
+            }
+            if self.session.total_units() > 0 {
+                self.refresh()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Invalidate the ranking anchor after an external edit without altering
+    /// the existing Stage-1 context/next-word behavior.
+    pub fn invalidate_code_bucket_context(&mut self) {
+        self.bucket_previous_id = None;
+    }
+
+    #[doc(hidden)]
+    pub fn code_bucket_observation(&self, word: &str) -> (Option<u32>, Option<u32>) {
+        (
+            self.resolve_tail_ids(&self.recent_context).1,
+            code_bucket::observations(
+                &self.candidates,
+                self.session.total_units(),
+                &self.dictionary,
+                word,
+            ),
+        )
+    }
+
+    fn code_bucket_inputs(&self) -> Option<(&'static code_bucket::Table, u64, u32, usize)> {
+        if self.bucket_mode == CodeBucketMode::Off
+            || self.extension_input.is_some()
+            || !self.session.committed_segments.is_empty()
+            || !self.session.locks.is_empty()
+            || !self.session.span_locks.is_empty()
+            || !self.session.boundaries.is_empty()
+            || self.session.fuzzy.0 != 0
+            || self.session.position() != Position::EvenPos
+        {
+            return None;
+        }
+        Some((
+            self.bucket_table?,
+            code_bucket::packed_code(self.session.mode, self.session.digits.iter().copied())?,
+            self.bucket_previous_id?,
+            self.session.total_units(),
+        ))
+    }
+
+    /// Benchmark the exact runtime pass against a saved uncalibrated snapshot.
+    #[doc(hidden)]
+    pub fn probe_code_bucket(&self, candidates: &mut [Candidate]) {
+        if let Some((table, code, previous, units)) = self.code_bucket_inputs() {
+            table.apply(
+                self.bucket_mode,
+                code,
+                previous,
+                units,
+                &self.dictionary,
+                candidates,
+            );
+        }
+    }
+
     pub fn set_context(&mut self, committed_text: &str) {
         self.recent_context.clear();
         let trimmed: String = committed_text
@@ -732,18 +811,21 @@ impl MigalaEngine {
             .into_iter()
             .rev()
             .collect();
-        if trimmed.is_empty() {
-            self.last_committed_static_id = None;
+        let (legacy, longest) = self.resolve_tail_ids(&trimmed);
+        self.last_committed_static_id = legacy;
+        self.bucket_previous_id = if self.bucket_mode == CodeBucketMode::Off {
+            None
         } else {
-            self.last_committed_static_id = self.resolve_tail_static_id(&trimmed);
-            self.recent_context = trimmed;
-        }
+            longest
+        };
+        self.recent_context = trimmed;
     }
 
-    fn resolve_tail_static_id(&self, context: &str) -> Option<u32> {
-        let last_ch = context.chars().last()?;
-        if !is_cjk_ideograph(last_ch) {
-            return None;
+    // Keep the legacy Bigram resolver unchanged. For calibration, prefer the
+    // longest indexed suffix without bias towards words with Bigram edges.
+    fn resolve_tail_ids(&self, context: &str) -> (Option<u32>, Option<u32>) {
+        if !context.chars().last().is_some_and(is_cjk_ideograph) {
+            return (None, None);
         }
         let tail: Vec<char> = context
             .chars()
@@ -762,14 +844,15 @@ impl MigalaEngine {
                     longest_any = Some(id);
                 }
                 if self.dictionary.bigrams_from(id).next().is_some() {
-                    return Some(id);
+                    return (Some(id), longest_any);
                 }
             }
         }
-        longest_any
+        (longest_any, longest_any)
     }
 
     pub fn clear_context(&mut self) {
+        self.invalidate_code_bucket_context();
         self.recent_context.clear();
         self.last_committed_static_id = None;
     }
@@ -871,6 +954,7 @@ impl MigalaEngine {
             return Err(invalid("composition checkpoint already exists"));
         }
         self.checkpoint = Some(CompositionCheckpoint {
+            bucket_previous_id: self.bucket_previous_id,
             session: self.session.clone(),
             candidates: self.candidates.clone(),
             pinyin: self.pinyin.clone(),
@@ -888,6 +972,7 @@ impl MigalaEngine {
             .take()
             .ok_or_else(|| invalid("no composition checkpoint"))?;
         if !keep {
+            self.bucket_previous_id = checkpoint.bucket_previous_id;
             self.session = checkpoint.session;
             self.candidates = checkpoint.candidates;
             self.pinyin = checkpoint.pinyin;
@@ -930,6 +1015,7 @@ impl MigalaEngine {
                     self.committed
                         .get_or_insert_with(String::new)
                         .push(punctuation);
+                    self.invalidate_code_bucket_context();
                     return Ok(self.action);
                 }
             }
@@ -944,7 +1030,11 @@ impl MigalaEngine {
                     self.action = KeyAction::NoOp;
                 }
             }
-            KeyAction::Space => self.committed = Some(" ".to_owned()),
+            KeyAction::Space => {
+                self.invalidate_code_bucket_context();
+                self.committed = Some(" ".to_owned());
+            }
+            KeyAction::DirectPunctuation => self.invalidate_code_bucket_context(),
             KeyAction::Input | KeyAction::LockDelimiter => self.refresh()?,
             _ => (),
         }
@@ -1139,6 +1229,7 @@ impl MigalaEngine {
             .ok_or_else(|| invalid("candidate index out of range"))?;
         if self.extension_input.is_some() {
             let text = candidate.text.clone();
+            self.invalidate_code_bucket_context();
             self.clear_composition();
             self.committed = Some(text);
             self.action = KeyAction::Commit;
@@ -1185,6 +1276,17 @@ impl MigalaEngine {
                 }
             }
             self.last_committed_static_id = segment.last_static_id;
+            // A deferred caller must checkpoint and settle after the host edit.
+            // Partial compositions are never reranked; a rejected edit restores
+            // precisely the previous anchor with the composition.
+            self.bucket_previous_id = if self.bucket_mode != CodeBucketMode::Off
+                && (learn || self.checkpoint.is_some())
+                && segment.text.chars().all(is_cjk_ideograph)
+            {
+                segment.last_static_id
+            } else {
+                None
+            };
             self.append_recent_context(&full);
             self.completed = Some(full);
             self.session.clear();
@@ -1276,6 +1378,16 @@ impl MigalaEngine {
     fn filter_and_rerank(&mut self) {
         for filter in &self.filters {
             filter.filter(&mut self.candidates);
+        }
+        if let Some((table, code, previous, units)) = self.code_bucket_inputs() {
+            table.apply(
+                self.bucket_mode,
+                code,
+                previous,
+                units,
+                &self.dictionary,
+                &mut self.candidates,
+            );
         }
         if let Some(reranker) = &self.reranker {
             let ctx = self.committed_context();
