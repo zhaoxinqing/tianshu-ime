@@ -30,7 +30,7 @@ targets:
         INFOPLIST_FILE: Apps/MigalaHostApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaHostApp/MigalaHostApp.entitlements
         MARKETING_VERSION: 1.2.8
-        CURRENT_PROJECT_VERSION: 134
+        CURRENT_PROJECT_VERSION: 135
         SWIFT_VERSION: "5.10"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3 -lc++"
     dependencies:
@@ -67,7 +67,7 @@ targets:
         INFOPLIST_FILE: Apps/MigalaKeyboardExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements
         MARKETING_VERSION: 1.2.8
-        CURRENT_PROJECT_VERSION: 134
+        CURRENT_PROJECT_VERSION: 135
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
@@ -95,7 +95,7 @@ targets:
         INFOPLIST_FILE: Apps/MigalaVoiceWidgetExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements
         MARKETING_VERSION: 1.2.8
-        CURRENT_PROJECT_VERSION: 134
+        CURRENT_PROJECT_VERSION: 135
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"

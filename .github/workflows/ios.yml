@@ -5,7 +5,7 @@ on:
     branches:
       - ios
       - main
-      - test/tone-filter-ios-v1.2.8-beta.1
+      - test/tone-filter-ios-v1.2.8-beta.2
     tags:
       - "v*"
   pull_request:
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.8-beta.1-build134
+  IPA_BASENAME: TianshuIME-iOS-v1.2.8-beta.2-build135
 
 jobs:
   build-ios:
@@ -216,8 +216,8 @@ jobs:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
               if info.get("CFBundleShortVersionString") != "1.2.8":
                   sys.exit(f"{bundle.name}: expected version 1.2.8, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "134":
-                  sys.exit(f"{bundle.name}: expected build 134, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "135":
+                  sys.exit(f"{bundle.name}: expected build 135, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

@@ -182,14 +182,12 @@ func runAllChecks() throws {
     }
     let clear = ToneFilter()
     let fourth = clear.afterControl("tone:4", syllables: 2)
-    verify(fourth == ToneFilter(tone: 4), "Fourth tone uses the first slot by default")
-    var cycled = fourth
-    for slot in [1, 2, 0] {
-        cycled = cycled.afterControl("tone_slot", syllables: 3)
-        verify(cycled == ToneFilter(slot: slot, tone: 4), "Cycling slots keeps the chosen tone")
-    }
-    verify(fourth.afterControl("tone_slot", syllables: 1) == fourth, "Single slot stays on the first character")
-    verify(ToneFilter(slot: 1, tone: 4).afterControl("tone_clear", syllables: 2) == clear, "Clear resets tone and slot")
+    let second = fourth.afterControl("tone:2", syllables: 3)
+    let third = second.afterControl("tone:5", syllables: 3)
+    verify(third.tones == [4, 2, 5], "Tones accumulate at successive character positions")
+    verify(third.afterControl("tone:3", syllables: 3) == third, "The picker stops at the final character")
+    verify(third.afterControl("tone_undo", syllables: 3) == second, "Undo removes only the last tone")
+    verify(third.afterControl("tone_clear", syllables: 3) == clear, "Clear resets all tones")
     verify(!toneKeys(meeting, filter: fourth, expanded: false).contains { $0.control.hasPrefix("tone") }, "Collapsed candidates have no tone controls")
     verify(selections(toneKeys(meeting)).first?.1.text == "回忆", "Unfiltered list preserves rank")
     let meetingKeys = toneKeys(meeting, filter: fourth)
@@ -197,7 +195,13 @@ func runAllChecks() throws {
     verify(!filtered.contains { $0.1.text == "回忆" }, "Fourth-tone filter excludes 回忆")
     verify(selections(meetingKeys, .stripScroll).map { $0.0 } == Array(filtered.prefix(selections(meetingKeys, .stripScroll).count)).map { $0.0 },
            "Strip and grid share candidate order")
-    guard let (meetingIndex, meetingCandidate) = filtered.first(where: { $0.1.text == "会议" }) else {
+    verify(meetingKeys.contains { $0.control == "tone_undo" && $0.label.hasPrefix("第2字") }, "First tone advances to the second character")
+    let both = fourth.afterControl("tone:4", syllables: 2)
+    let bothKeys = toneKeys(meeting, filter: both)
+    let bothFiltered = selections(bothKeys)
+    verify(!bothFiltered.contains { ["柜子", "回忆"].contains($0.1.text) }, "Second tone narrows the first result without bringing back mismatches")
+    verify(!bothKeys.contains { $0.control.hasPrefix("tone:") }, "The final tone folds the picker into one row")
+    guard let (meetingIndex, meetingCandidate) = bothFiltered.first(where: { $0.1.text == "会议" }) else {
         verify(false, "Fourth-tone grid must contain 会议 at 320pt"); return
     }
     verify(meeting.candidates[meetingIndex] == meetingCandidate, "Filtered grid retains the raw engine index")
@@ -216,7 +220,7 @@ func runAllChecks() throws {
           let rawIndex = persuade.candidates.firstIndex(where: { $0.text == "说服" && $0.pinyin == "shui fu" }) else {
         verify(false, "8638 should contain 说服 with the existing dictionary reading shui fu"); return
     }
-    let first = ToneFilter(tone: 1)
+    let first = clear.afterControl("tone:1", syllables: 2)
     let firstToneKeys = toneKeys(persuade, filter: first)
     let maxGridOffset = toneLayout.gridLimit
     let resultIndices = [CGFloat.zero, maxGridOffset].flatMap { offset in
@@ -239,10 +243,10 @@ func runAllChecks() throws {
     let filteredWords = toneKeys(words, filter: fourth)
     verify(selections(filteredWords).map { $0.0 } == [3, 0, 1], "Matches precede unknowns and the segmented-input entry")
     verify(selections(filteredWords, .stripScroll).map { $0.0 } == [3, 0, 1], "Strip preserves the same candidate identities")
-    verify(!filteredWords.contains { $0.control.hasPrefix("tone:") }, "Selection folds the picker into one row")
+    verify(filteredWords.contains { $0.control == "tone:4" }, "The next character can still be filtered")
     let mom = Candidate(text: "妈妈", pinyin: "ma ma", kind: .word, consumedSyllables: 2)
     let neutral = Composition(preedit: "6262", digits: [6, 2, 6, 2], candidates: [mom])
-    verify(selections(toneKeys(neutral, filter: ToneFilter(slot: 1, tone: 5))).first?.1 == mom, "Light tone matches 妈妈")
+    verify(selections(toneKeys(neutral, filter: first.afterControl("tone:5", syllables: 2))).first?.1 == mom, "Light tone matches 妈妈")
     let only = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [known])
     for (width, height, hand) in [(CGFloat(320), CGFloat(240), OneHandedMode.off), (360, 266, .off), (390, 200, .off), (320, 200, .right)] {
         let settings = KeyboardSettings(oneHanded: hand)
@@ -257,7 +261,7 @@ func runAllChecks() throws {
                        "A tap near either edge still reaches the tone button")
             }
         }
-        let empty = toneKeys(only, filter: first, width: width, height: height, settings: settings)
+        let empty = toneKeys(only, filter: first.afterControl("tone:4", syllables: 2), width: width, height: height, settings: settings)
         verify(selections(empty).isEmpty && selections(empty, .stripScroll).isEmpty, "Known mismatch empties both candidate views")
         verify(empty.first { $0.control == "candidate_grid_background" }?.bounds.minY == 94, "Selected filter uses one row")
         guard let emptyKey = empty.first(where: { $0.control == "tone_clear_empty" }) else {
@@ -274,7 +278,7 @@ func runAllChecks() throws {
         verify(selections(keys).first?.1 == known, "Disabled filtering keeps native candidate order")
     }
     verify(!toneKeys(only, filter: first, voiceStatus: "正在识别").contains { $0.control.hasPrefix("tone") }, "Voice panel hides tone controls")
-    print("  ✓ Tone picker, hit geometry, original index, segmented entry, unknown and neutral tones, and next-word order")
+    print("  ✓ Sequential tone picker, hit geometry, original index, segmented entry, unknown and neutral tones, and next-word order")
 
     verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin")
     for ch in "shan" { bridge.inputPinyin(ch) }

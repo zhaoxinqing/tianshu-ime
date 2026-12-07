@@ -419,7 +419,7 @@ public final class KeyboardCanvasView: UIView {
         }
 
         // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty && toneFilter.tone == 0 {
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty && !toneFilter.active {
             drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
@@ -1434,7 +1434,7 @@ public final class KeyboardCanvasView: UIView {
 
         if key.control == "expand" {
             expanded.toggle()
-            if toneFilter.tone != 0 { stripOffset = 0 }
+            if toneFilter.active { stripOffset = 0 }
             toneFilter = ToneFilter()
             gridOffset = 0
             rebuildKeys()
@@ -1477,7 +1477,7 @@ public final class KeyboardCanvasView: UIView {
         if let action = key.action {
             if case .select = action, expanded {
                 expanded = false
-                if toneFilter.tone != 0 { stripOffset = 0 }
+                if toneFilter.active { stripOffset = 0 }
                 toneFilter = ToneFilter()
                 gridOffset = 0
             }
