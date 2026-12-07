@@ -155,14 +155,14 @@ func runAllChecks() throws {
         return
     }
 
-    for ch in "8146" { bridge.inputKeyDeferred(ch) }
+    for ch in "8146" { bridge.inputKey(ch) }
     guard let s1 = bridge.snapshot() else { verify(false, "Missing snapshot"); return }
     verify(s1.composition.candidates.first?.text == "中国", "8146 should decode to 中国")
     verify(bridge.focusSlot(1), "focusSlot(1) should succeed")
-    verify(bridge.selectCandidateDeferred(0, intent: .defaultAcceptance), "Deferred selection should succeed")
+    verify(bridge.selectCandidate(0), "selectCandidate(0) should succeed")
     verify(bridge.snapshot()?.committedText == "中国", "Committed text should be 中国")
 
-    for ch in "96" { bridge.inputKeyDeferred(ch) }
+    for ch in "96" { bridge.inputKey(ch) }
     verify(bridge.snapshot()?.composition.pinyinChoices.contains(where: { $0.spelling == "xiong" }) == true, "96 should map xiong")
     bridge.clear()
 
@@ -176,7 +176,7 @@ func runAllChecks() throws {
     bridge.clear()
 
     verify(bridge.setMode(.t9Shuangpin), "Switch back to T9Shuangpin")
-    for ch in "8484" { bridge.inputKeyDeferred(ch) }
+    for ch in "8484" { bridge.inputKey(ch) }
     verify(bridge.lockSyllable(slot: 0, spelling: "zhi") && bridge.lockSyllable(slot: 1, spelling: "shi"), "Lock zhi + shi on 8484")
     let zhishiTop6 = (bridge.snapshot()?.composition.candidates ?? []).prefix(6).map(\.text)
     verify(zhishiTop6.contains("知识") && zhishiTop6.contains("只是") && !zhishiTop6.contains("知是"), "Real 2-char words preserved without fake char-splice 知是")
@@ -198,7 +198,10 @@ func runAllChecks() throws {
     let container2 = AppGroupContainer(customRootURL: tmp2)
     let assetStore = LocalAssetStore(container: container2, defaultSchemeJsonProvider: { schemeJson })
 
-    try assetStore.restoreUserDictionary(tsvText: "# migala-userdict\t2\n天枢免跳转\ttian shu mian tiao zhuan\t1\t0\t0\t0\n")
+    if let learnBridge = MigalaCoreBridge(dictPath: sysDictPath, userDictPath: container2.userDictURL.path) {
+        verify(learnBridge.learn(word: "天枢免跳转", pinyin: "tian shu mian tiao zhuan"), "Learn custom phrase")
+        learnBridge.close()
+    }
     let backupBytes = try assetStore.backupUserDictionary()
     let backupText = String(data: backupBytes, encoding: .utf8) ?? ""
     verify(backupText.contains("# migala-sha256 ") && backupText.contains("天枢免跳转"), "Backup TSV contains SHA-256 & learned word")
