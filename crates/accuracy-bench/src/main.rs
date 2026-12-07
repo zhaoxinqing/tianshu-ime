@@ -261,6 +261,11 @@ fn run_mode(
         .set_fuzzy(spec.fuzzy_flags)
         .expect("set fuzzy config");
 
+    // Exercise the production opt-in in the legacy sentence regression too.
+    engine
+        .set_code_bucket_mode(migala_core::code_bucket::CodeBucketMode::PriorAndPrevious)
+        .unwrap();
+
     // Warmup decode cache / pages
     for case in cases.iter().take(20) {
         engine.clear();
@@ -273,6 +278,13 @@ fn run_mode(
         }
     }
 
+    let mut baseline = MigalaEngine::new(
+        ShuangpinSchemeLoader::builtin().unwrap(),
+        unsafe { StaticDictionary::open(dict_path).unwrap() },
+        UserDict::in_memory().unwrap(),
+    );
+    baseline.set_mode(spec.mode);
+    baseline.set_fuzzy(spec.fuzzy_flags).unwrap();
     let mut overall = BucketStats::default();
     let mut overall_latencies = Vec::with_capacity(cases.len());
     let mut by_dim: BTreeMap<String, BucketStats> = DIMENSIONS
@@ -317,8 +329,33 @@ fn run_mode(
             if r == 0 {
                 let snap = engine.snapshot();
                 rank = snap.candidates.iter().position(|c| c.text == case.expected);
+                baseline.clear();
+                baseline.set_context(&case.context);
+                for &ch in &chars {
+                    baseline.input_key_deferred(ch).unwrap();
+                }
+                let old = baseline.snapshot();
+                let old_rank = old.candidates.iter().position(|c| c.text == case.expected);
+                for limit in [1, 3, 5, 8] {
+                    assert!(
+                        !old_rank.is_some_and(|i| i < limit) || rank.is_some_and(|i| i < limit),
+                        "sentence regression ({}) at Top-{limit}: {:?}",
+                        spec.id,
+                        case.expected
+                    );
+                }
+                baseline
+                    .input_key_deferred(commit_key)
+                    .expect("baseline commit key");
+                let old_commit = baseline.snapshot().committed_text == Some(case.expected.as_str());
                 engine.input_key_deferred(commit_key).expect("commit key");
                 one_shot_hit = engine.snapshot().committed_text == Some(case.expected.as_str());
+                assert!(
+                    !old_commit || one_shot_hit,
+                    "one-shot regression ({}): {:?}",
+                    spec.id,
+                    case.expected
+                );
             }
         }
 

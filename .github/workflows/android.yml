@@ -111,6 +111,13 @@ jobs:
       - name: Run Rust workspace unit tests
         run: cargo test --workspace --release --locked
 
+      - name: Verify frozen context data, table generation and accuracy regressions
+        run: |
+          (cd crates/accuracy-bench/data && sha256sum -c context-SHA256SUMS)
+          cargo run --release --locked -p accuracy-bench -- --generate-code-bucket "$RUNNER_TEMP/context-code-bucket.bin"
+          cmp "$RUNNER_TEMP/context-code-bucket.bin" crates/migala-core/data/context-code-bucket.bin
+          cargo run --release --locked -p accuracy-bench -- --repeats 1
+
       - name: Run Android unit tests, zero-network guard & assemble Debug APK
         run: |
           ./platforms/android/gradlew -p platforms/android \
@@ -127,6 +134,11 @@ jobs:
           VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' platforms/android/app/build.gradle.kts | head -n 1)
           echo "APP_VERSION=${VERSION_NAME}" >> "$GITHUB_ENV"
           cp platforms/android/app/build/outputs/apk/debug/app-debug.apk "dist/tianshu-ime-v${VERSION_NAME}-debug.apk"
+          unzip -Z1 "dist/tianshu-ime-v${VERSION_NAME}-debug.apk" > "$RUNNER_TEMP/migala-debug-apk-contents.txt"
+          if grep -Eq '(^|/)(context-(documents|manifest|observation|holdout)\.tsv|context-LICENSE\.md|context-SHA256SUMS|README-reproduce\.md)$' "$RUNNER_TEMP/migala-debug-apk-contents.txt"; then
+            echo 'Benchmark input leaked into the APK' >&2
+            exit 1
+          fi
           (cd dist && shasum -a 256 "tianshu-ime-v${VERSION_NAME}-debug.apk" > "tianshu-ime-v${VERSION_NAME}-debug.apk.sha256")
 
       - name: Upload Debug APK artifact

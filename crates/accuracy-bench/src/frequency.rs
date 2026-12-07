@@ -1,7 +1,7 @@
 use super::{encode_keys, BucketStats, EvalCase};
 use migala_core::{
-    dictionary::StaticDictionary, Candidate, CandidateKind, InputMode, MigalaEngine,
-    ShuangpinSchemeLoader, SyllableId, UserDict,
+    code_bucket::CodeBucketMode, dictionary::StaticDictionary, Candidate, CandidateKind, InputMode,
+    MigalaEngine, ShuangpinSchemeLoader, SyllableId, UserDict,
 };
 use serde::Serialize;
 use std::{collections::HashMap, fs, path::Path};
@@ -230,6 +230,10 @@ pub(super) fn run(
             UserDict::in_memory().unwrap(),
         );
         engine.set_mode(mode);
+        // Keep the real product path enabled; empty context must bypass it.
+        engine
+            .set_code_bucket_mode(CodeBucketMode::PriorAndPrevious)
+            .unwrap();
         let mut cache = HashMap::<String, Vec<Candidate>>::new();
         let mut report = FrequencyReport {
             mode: id,
