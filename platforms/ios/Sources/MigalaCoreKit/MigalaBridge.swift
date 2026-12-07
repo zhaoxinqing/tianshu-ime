@@ -158,6 +158,11 @@ public final class MigalaCoreBridge {
         }
     }
 
+    @discardableResult
+    internal func setCodeBucketEnabled(_ enabled: Bool) -> Bool {
+        migala_engine_set_code_bucket_enabled(engineHandle, enabled) == 0
+    }
+
     // Immediate-learning C-ABI parity only. Editor input must use the deferred path.
     @discardableResult
     internal func inputKey(_ ch: Character) -> Bool {

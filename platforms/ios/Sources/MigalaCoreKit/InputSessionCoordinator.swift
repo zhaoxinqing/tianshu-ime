@@ -102,6 +102,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private var insertingCandidate = false
     private var hasUnconfirmedPrefix = false
     private var confirmedPrefixAnchor: EditorAnchor?
+    // Main queue only. This is independent of legacy rolling context, which can be speculative.
+    private var codeBucketAnchor: EditorAnchor?
+    private var codeBucketSnapshotNeedsRefresh = false
     // A preference change invalidates pending predictions without disrupting composition or commits.
     private var predictionRevision: Int64 = 0
 
@@ -164,12 +167,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         panel = route.allowChinese ? state.settings.chineseMode.panelId : route.panel
         previousPanels.removeAll()
 
-        let leftContext: String?
-        if route.allowChinese && route.allowLearning && !route.privateInput {
-            leftContext = editor.documentContextBeforeInput().map { String($0.suffix(Self.maxRollingContext)) }
-        } else {
-            leftContext = nil
-        }
+        let anchor = route.allowChinese && route.allowLearning && !route.privateInput
+            ? EditorAnchor(editor, readContext: true) : nil
+        let leftContext = anchor?.before.map { String($0.suffix(Self.maxRollingContext)) }
+        let bucketAnchor = anchor.flatMap { Self.trustedBucketAnchor($0) }
+        codeBucketAnchor = bucketAnchor
+        codeBucketSnapshotNeedsRefresh = false
         rollingContext = leftContext ?? ""
 
         let aiActive = isAiActive(for: route)
@@ -187,7 +190,6 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.aiModelActive = aiActive
         state.aiPromotedText = nil
         state.clipboardSuggestion = safeClip
-        publish()
 
         if route.allowChinese || route.allowEnglishSuggestions {
             let mode = state.settings.chineseMode
@@ -198,12 +200,18 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 guard let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
                 native.clear()
                 self.rawEngineCandidates = []
+                native.setCodeBucketEnabled(bucketAnchor != nil)
                 native.setContext(leftContext)
             }
+        } else {
+            worker.async { [weak self] in self?.engine?.setCodeBucketEnabled(false) }
         }
+        publish()
     }
 
     public func finish() {
+        codeBucketAnchor = nil
+        codeBucketSnapshotNeedsRefresh = false
         cancelPendingCommit()
         hasUnconfirmedPrefix = false
         confirmedPrefixAnchor = nil
@@ -226,11 +234,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         worker.async { [weak self] in
             self?.rawEngineCandidates = []
             self?.engine?.clear()
+            self?.engine?.setCodeBucketEnabled(false)
             self?.engine?.setContext(nil)
         }
     }
 
     public func applySettings(_ newSettings: KeyboardSettings) {
+        let bucketAnchorExpired = validateCodeBucketAnchor()
         let modeChanged = state.settings.chineseMode != newSettings.chineseMode
         let fuzzyChanged = state.settings.fuzzyFlags != newSettings.fuzzyFlags
         if !newSettings.neuralRerankEnabled {
@@ -256,17 +266,18 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             panel = newSettings.chineseMode.panelId
             invalidateComposition(clearContext: false)
         } else {
-            if modeChanged || fuzzyChanged {
+            if modeChanged || fuzzyChanged || (bucketAnchorExpired && state.composition.active && pendingCommit == nil) {
                 let rev = desiredSchemeRevision
                 let mode = newSettings.chineseMode
                 let fuzzy = newSettings.fuzzyFlags
                 let compRev = nextCompositionRevision()
                 let ctx = rollingContext
                 let allowAi = state.aiModelActive
+                let bucketAnchor = codeBucketAnchor
                 worker.async { [weak self] in
                     guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
                     if let snap = native.snapshot(), snap.composition.active {
-                        self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi)
+                        self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, bucketAnchor: bucketAnchor)
                     }
                 }
             }
@@ -275,12 +286,14 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     public func reloadScheme() {
+        dropCodeBucketAnchor()
         desiredSchemeRevision &+= 1
         state.schemeHints = schemeProvider()?.hints
         invalidateComposition(clearContext: false)
     }
 
     public func refreshUserDictionary() {
+        validateCodeBucketAnchor()
         if !englishPrefix.isEmpty && panel == MigalaPanels.english {
             worker.async { [weak self] in
                 self?.engine?.refreshUserDictionary()
@@ -291,11 +304,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let compRev = nextCompositionRevision()
         let ctx = rollingContext
         let allowAi = state.aiModelActive
+        let bucketAnchor = codeBucketAnchor
         worker.async { [weak self] in
             guard let self, let native = self.engine else { return }
             native.refreshUserDictionary()
             if let snap = native.snapshot(), snap.composition.active {
-                self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi)
+                self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, bucketAnchor: bucketAnchor)
             }
         }
     }
@@ -304,6 +318,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         guard let editor else { return }
         // UIKit may notify synchronously for our own edit. Its result is checked by readback.
         if insertingCandidate { return }
+        let bucketAnchorExpired = validateCodeBucketAnchor()
         if let pendingCommit {
             let allowed = permitsLearning(in: editor)
             if allowed == pendingCommit.mayLearn, EditorAnchor(editor, readContext: allowed) == pendingCommit.anchor {
@@ -329,6 +344,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             // Keep active internal preedit unless selection jumped to a range
             if let sel = editor.selectedText(), !sel.isEmpty {
                 invalidateComposition(clearContext: true)
+            } else if bucketAnchorExpired {
+                // Preserve preedit, but do not leave an old calibrated default on screen.
+                runEngineMutation { _ in true }
             }
             return
         }
@@ -393,6 +411,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     public func accept(_ action: KeyboardAction) {
         guard let editor else { return }
+        validateCodeBucketAnchor()
         if pendingCommit != nil {
             switch action {
             case .clear, .cursor, .editCommand, .switchPanel, .returnPanel, .togglePinyin, .setMode:
@@ -403,6 +422,15 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             default:
                 queuedActions.append(action)
                 return
+            }
+        }
+        if codeBucketSnapshotNeedsRefresh && state.composition.active && MigalaPanels.isChinese(panel) {
+            switch action {
+            case .select, .enter, .text:
+                // Do not commit a default or tap from a list ranked for a different caret.
+                runEngineMutation { _ in true }
+                return
+            default: break
             }
         }
         switch action {
@@ -424,6 +452,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .editCommand(let kind):
+            dropCodeBucketAnchor()
             if !englishPrefix.isEmpty {
                 clearEnglishComposition(publishNow: false)
             } else if MigalaPanels.isChinese(panel) && state.composition.active {
@@ -491,6 +520,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         case .cursor(let delta):
             guard delta != 0 else { return }
+            dropCodeBucketAnchor()
             if !englishPrefix.isEmpty {
                 clearEnglishComposition(publishNow: true)
             } else if state.composition.active {
@@ -555,6 +585,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         case .backspace:
             if !englishPrefix.isEmpty && panel == MigalaPanels.english {
+                dropCodeBucketAnchor()
                 englishPrefix.removeLast()
                 state.predictions = []
                 state.aiPromotedText = nil
@@ -580,15 +611,23 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 state.predictions = []
                 state.aiPromotedText = nil
                 let previousContext = rollingContext
+                let document = editor.documentIdentifier
+                dropCodeBucketAnchor()
                 editor.deleteBackward()
-                if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
+                if editor.route.allowChinese && permitsLearning(in: editor) {
                     // A selected range need not remove one character immediately before the caret.
-                    rollingContext = editor.documentContextBeforeInput().map { String($0.suffix(Self.maxRollingContext)) }
+                    let observed = EditorAnchor(editor, readContext: true)
+                    rollingContext = observed.before.map { String($0.suffix(Self.maxRollingContext)) }
                         ?? String(previousContext.dropLast())
+                    if self.editor === editor, observed.document == document {
+                        codeBucketAnchor = Self.trustedBucketAnchor(observed)
+                        codeBucketSnapshotNeedsRefresh = false
+                    }
                 } else {
                     rollingContext = ""
                 }
                 if editor.route.allowChinese {
+                    let bucketEnabled = codeBucketAnchor != nil
                     let context = rollingContext
                     let rev = desiredSchemeRevision
                     let mode = state.settings.chineseMode
@@ -596,6 +635,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     // The editor deletion is synchronous; queue its new context before the next key.
                     worker.async { [weak self] in
                         let native = self?.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy)
+                        native?.setCodeBucketEnabled(bucketEnabled)
                         native?.setContext(context.isEmpty ? nil : context)
                     }
                 }
@@ -625,6 +665,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 state.predictions = []
                 state.aiPromotedText = nil
                 rollingContext = ""
+                dropCodeBucketAnchor()
                 editor.insertText("\n")
                 publish()
             }
@@ -688,6 +729,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     private func invalidateComposition(clearContext: Bool) {
         let mustRestoreContext = pendingCommit != nil || confirmedPrefixAnchor != nil || hasUnconfirmedPrefix
+        if clearContext || mustRestoreContext { dropCodeBucketAnchor() }
+        codeBucketSnapshotNeedsRefresh = false
         cancelPendingCommit()
         hasUnconfirmedPrefix = false
         confirmedPrefixAnchor = nil
@@ -742,6 +785,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func handleEnglishWordChar(_ ch: Character, rawText: String, editor: MigalaEditorClient) {
+        dropCodeBucketAnchor()
         if englishPrefix.isEmpty {
             let seed = Self.trailingEnglishWord(in: editor.documentContextBeforeInput())
             englishPrefix = seed.count <= 31 ? (seed + String(ch)) : String(ch)
@@ -783,6 +827,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let original = EditorAnchor(editor, readContext: !editor.route.privateInput)
         var confirmed = false
         if !prefix.isEmpty && chosen.text != prefix && !editor.route.privateInput {
+            dropCodeBucketAnchor()
             if original.before?.hasSuffix(prefix) == true, original.selection?.isEmpty != false {
                 for _ in 0..<prefix.count {
                     editor.deleteBackward()
@@ -867,6 +912,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         cursorInsidePair: Bool = false,
         triggerPrediction: Bool
     ) {
+        dropCodeBucketAnchor()
         editor.insertText(value)
         if cursorInsidePair && value.count >= 2 {
             editor.adjustTextPosition(byCharacterOffset: -(value.count / 2))
@@ -927,6 +973,33 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         return route.allowLearning && !route.privateInput
     }
 
+    private static func trustedBucketAnchor(_ anchor: EditorAnchor) -> EditorAnchor? {
+        guard anchor.document != nil, anchor.selection?.isEmpty != false,
+              let last = anchor.before?.unicodeScalars.last?.value,
+              (0x3400...0x4DBF).contains(last) || (0x4E00...0x9FFF).contains(last)
+                || (0x20000...0x2A6DF).contains(last) else { return nil }
+        // The shared decoder additionally requires an indexed suffix before it can
+        // apply even the code-only prior.
+        return anchor
+    }
+
+    @discardableResult
+    private func validateCodeBucketAnchor() -> Bool {
+        guard let codeBucketAnchor else { return false }
+        if let editor, editor.route.allowChinese, permitsLearning(in: editor),
+           EditorAnchor(editor, readContext: true) == codeBucketAnchor { return false }
+        dropCodeBucketAnchor()
+        return true
+    }
+
+    private func dropCodeBucketAnchor() {
+        guard codeBucketAnchor != nil else { return }
+        codeBucketAnchor = nil
+        codeBucketSnapshotNeedsRefresh = true
+        // Turning off refreshes any active native composition without touching its legacy context.
+        worker.async { [weak self] in self?.engine?.setCodeBucketEnabled(false) }
+    }
+
     private func cancelPendingCommit() {
         pendingCommit = nil
         queuedActions.removeAll()
@@ -964,6 +1037,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let ctx = mayUseContext ? rollingContext : ""
         let allowAi = state.aiModelActive && mayUseContext
         let request = mayUseContext ? predictionRequest : nil
+        let bucketAnchor = codeBucketAnchor
 
         worker.async { [weak self] in
             guard let self else { return }
@@ -974,7 +1048,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 }
                 return
             }
-            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request, commit: commit)
+            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, bucketAnchor: bucketAnchor, predictionRequest: request, commit: commit)
         }
     }
 
@@ -1000,6 +1074,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         compRev: Int64,
         context: String,
         allowAi: Bool,
+        bucketAnchor: EditorAnchor?,
         predictionRequest: Int64? = nil,
         commit: PendingEditorCommit? = nil
     ) {
@@ -1095,6 +1170,17 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 }
                 return
             }
+            if bucketAnchor != nil { self.validateCodeBucketAnchor() }
+            if bucketAnchor != nil && self.codeBucketAnchor != bucketAnchor {
+                if commit != nil, committedToInsert?.isEmpty == false {
+                    self.invalidateComposition(clearContext: true)
+                } else {
+                    self.runEngineMutation { _ in true }
+                    if let commit { self.drainActions(after: commit) }
+                }
+                return
+            }
+            self.codeBucketSnapshotNeedsRefresh = false
             if let commit, let committedToInsert, !committedToInsert.isEmpty {
                 guard let editor = self.editor,
                       self.applyCandidateCommit(committedToInsert, snapshot: snap, commit: commit, editor: editor) else { return }
@@ -1149,9 +1235,25 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             rollingContext = ""
         }
         let context = rollingContext
+        if !snapshot.composition.active {
+            // Only a confirmed candidate may supply a new predecessor. The
+            // shared resolver examines at most four trailing Han scalars; keep
+            // the Stage-1 write but require readback to corroborate that suffix.
+            let suffix = String(context.unicodeScalars.suffix(4))
+            codeBucketAnchor = learn && editor.route.allowChinese && after.before?.hasSuffix(suffix) == true
+                ? Self.trustedBucketAnchor(after) : nil
+            codeBucketSnapshotNeedsRefresh = false
+        } else if !learn || !editor.route.allowChinese {
+            dropCodeBucketAnchor()
+        } else if codeBucketAnchor != nil {
+            // The native pass skips remaining input after a partial commit.
+            codeBucketAnchor = Self.trustedBucketAnchor(after)
+        }
+        let bucketEnabled = codeBucketAnchor != nil
         // Enqueue confirmed learning before the caller drains keys onto this same serial worker.
         worker.async { [weak self] in
             guard let native = self?.engine else { return }
+            native.setCodeBucketEnabled(bucketEnabled)
             // The native session already holds any selected prefix until the tail completes.
             if !snapshot.composition.active || !allowedAfter {
                 native.setContext(context.isEmpty ? nil : context)

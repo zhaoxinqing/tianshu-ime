@@ -406,6 +406,102 @@ final class MigalaCoreKitTests: XCTestCase {
         }
     }
 
+    func testCodeBucketNeedsTrustedPredecessorAndOnlyReorders() throws {
+        func baseline(_ context: String?) throws -> [Composition] {
+            let bridge = try XCTUnwrap(MigalaCoreBridge(dictPath: sysDictPath, userDictPath: ":memory:"))
+            XCTAssertTrue(bridge.setContext(context))
+            return try "9495".map { key in
+                XCTAssertTrue(bridge.inputKeyDeferred(key))
+                return try XCTUnwrap(bridge.snapshot()).composition
+            }
+        }
+
+        let empty = try baseline(nil)
+        let trusted = try baseline("我")
+        let boundary = try baseline("我，")
+        let callbacks = EditorCallbackQueue()
+        let coord = InputSessionCoordinator(
+            engineFactory: { MigalaCoreBridge(dictPath: self.sysDictPath, userDictPath: ":memory:") },
+            postToMain: callbacks.post,
+            onRender: { _, _ in }
+        )
+        let editor = MockEditor()
+        func snapshots() throws -> [Composition] {
+            try "9495".map { key in
+                try typeCode(String(key), into: coord, callbacks: callbacks)
+                return coord.state.composition
+            }
+        }
+
+        editor.before = "我"
+        coord.start(editor: editor)
+        let calibrated = try snapshots()
+        XCTAssertNotEqual(calibrated.last?.candidates, trusted.last?.candidates, "Fixture must really promote a candidate")
+        for (on, off) in zip(calibrated, trusted) {
+            XCTAssertEqual(on.candidates.count, off.candidates.count)
+            XCTAssertTrue(on.candidates.allSatisfy(off.candidates.contains))
+            XCTAssertEqual(on.pinyinChoices, off.pinyinChoices)
+            XCTAssertEqual(on.preedit, off.preedit)
+        }
+
+        // Reuse the same native engine: stale or banned contexts must not leak.
+        editor.documentIdentifier = UUID()
+        coord.textDidChangeExternally()
+        try callbacks.take()()
+        XCTAssertEqual(coord.state.composition, try XCTUnwrap(trusted.last))
+
+        for route in [EditorRoute(allowLearning: false), EditorRoute(privateInput: true)] {
+            editor.route = route
+            coord.start(editor: editor)
+            XCTAssertEqual(try snapshots(), empty)
+        }
+        editor.route = EditorRoute()
+        editor.exposesContext = false
+        coord.start(editor: editor)
+        XCTAssertEqual(try snapshots(), empty)
+        editor.exposesContext = true
+        editor.selection = "范围"
+        coord.start(editor: editor)
+        XCTAssertEqual(try snapshots(), trusted)
+        editor.selection = nil
+        editor.before = "我，"
+        coord.start(editor: editor)
+        XCTAssertEqual(try snapshots(), boundary)
+        editor.before = ""
+        coord.start(editor: editor)
+        XCTAssertEqual(try snapshots(), empty)
+    }
+
+    func testCodeBucketReanchorsOnlyAfterCandidateReadback() throws {
+        let bridge = try XCTUnwrap(MigalaCoreBridge(dictPath: sysDictPath, userDictPath: ":memory:"))
+        XCTAssertTrue(bridge.setContext("我"))
+        for key in "9495" { XCTAssertTrue(bridge.inputKeyDeferred(key)) }
+        let uncalibrated = try XCTUnwrap(bridge.snapshot()).composition
+
+        for readableAfter in [true, false] {
+            try withCandidateEditor { coord, editor, callbacks, rows in
+                let empty = rows()
+                try typeCode("96", into: coord, callbacks: callbacks)
+                let candidates = coord.state.composition.candidates
+                let wo = try XCTUnwrap(candidates.firstIndex { $0.text == "我" })
+                if !readableAfter { editor.didInsert = { [weak editor] in editor?.exposesContext = false } }
+                coord.accept(.select(index: wo, candidate: candidates[wo]))
+                let deliverCommit = try callbacks.take()
+                XCTAssertEqual(rows(), empty)
+                for value in [9, 4, 9, 5] { coord.accept(.digit(value)) }
+                deliverCommit()
+                for _ in 0..<4 { try callbacks.take()() }
+                XCTAssertEqual(editor.before, "我")
+                if readableAfter {
+                    XCTAssertNotEqual(coord.state.composition.candidates.first, uncalibrated.candidates.first)
+                } else {
+                    XCTAssertEqual(coord.state.composition, uncalibrated)
+                    XCTAssertEqual(rows(), empty)
+                }
+            }
+        }
+    }
+
     func testCandidateLearningOnlyAfterReadbackAndDistinguishesDefaultFromCorrection() throws {
         try withCandidateEditor { coord, editor, callbacks, rows in
             let empty = rows()
