@@ -302,6 +302,22 @@ pub(super) fn run(
     reports
 }
 
+pub(super) fn assert_cold_gate(reports: &[FrequencyReport]) {
+    for (report, expected) in reports
+        .iter()
+        .zip([[2238, 3696, 4306, 4648], [3582, 4541, 4723, 4752]])
+    {
+        let m = &report.metrics;
+        assert_eq!(m.total, 5000, "cold gate: {}", report.mode);
+        assert_eq!(
+            [m.top1, m.top3, m.top5, m.top8],
+            expected,
+            "cold gate: {}",
+            report.mode
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

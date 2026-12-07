@@ -1,3 +1,4 @@
+mod context;
 mod frequency;
 
 use std::{
@@ -637,6 +638,7 @@ fn main() {
     let (mut corpus_path, mut dict_path) = default_paths();
     let mut frequency_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/wordfreq-zh.tsv");
     let mut frequency_only = false;
+    let mut context_only = false;
     let mut legacy_android = false;
     let mut ranks_out = None;
     let mut json_out: Option<PathBuf> = None;
@@ -649,6 +651,7 @@ fn main() {
                 frequency_path = args.next().expect("missing path after --frequency").into()
             }
             "--frequency-only" => frequency_only = true,
+            "--context" => context_only = true,
             "--legacy-android" => legacy_android = true,
             "--frequency-ranks" => {
                 ranks_out = Some(PathBuf::from(
@@ -675,12 +678,24 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: accuracy-bench [--frequency PATH] [--frequency-only] [--legacy-android] [--frequency-ranks OUT.tsv] [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
+                    "Usage: accuracy-bench [--frequency PATH] [--frequency-only | --context] [--legacy-android] [--frequency-ranks OUT.tsv] [--corpus PATH] [--dict PATH] [--repeats N] [--json OUT.json]"
                 );
                 return;
             }
             other => panic!("unknown argument: {other}"),
         }
+    }
+
+    assert!(
+        !(context_only && frequency_only),
+        "choose --context or --frequency-only"
+    );
+    if context_only {
+        let report = context::run(&dict_path);
+        if let Some(path) = json_out {
+            write_json(&path, &report);
+        }
+        return;
     }
 
     let high_frequency = frequency::run(
@@ -689,6 +704,11 @@ fn main() {
         ranks_out.as_deref(),
         legacy_android,
     );
+    if frequency_path == Path::new(env!("CARGO_MANIFEST_DIR")).join("data/wordfreq-zh.tsv")
+        && dict_path == default_paths().1
+    {
+        frequency::assert_cold_gate(&high_frequency);
+    }
     if frequency_only {
         if let Some(path) = json_out {
             write_json(&path, &high_frequency);

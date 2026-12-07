@@ -63,6 +63,12 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Number of input units consumed by selecting this candidate. Compare to
+    /// the full input length, not to the candidate's displayed syllable count.
+    pub fn consumed_input_units(&self) -> usize {
+        self.segment.consumed_units
+    }
+
     pub fn extension(text: String) -> Self {
         Self {
             text,
