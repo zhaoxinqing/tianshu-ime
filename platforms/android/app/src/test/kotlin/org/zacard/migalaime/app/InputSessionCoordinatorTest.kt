@@ -54,6 +54,29 @@ class InputSessionCoordinatorTest {
         }
     }
 
+    @Test fun codeBucketTracksCurrentEditorPermissionAndPunctuationBoundary() {
+        val fixture = Fixture()
+        fixture.start(value = "周末")
+        fixture.flush()
+        assertTrue(fixture.engine.bucketEnabled)
+        fixture.coordinator.accept(KeyboardAction.Text("。"))
+        fixture.coordinator.accept(KeyboardAction.Digit(8))
+        fixture.flush()
+        assertEquals(listOf(null), fixture.engine.bucketContextAtKey)
+
+        fixture.start(options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING, value = "已有文字")
+        fixture.coordinator.accept(KeyboardAction.Digit(8))
+        fixture.flush()
+        assertFalse(fixture.engine.bucketEnabled)
+        assertEquals(null, fixture.engine.bucketContextAtKey.last())
+        assertEquals("已有文字", fixture.engine.contextAtKey.last()) // Legacy context unchanged.
+
+        fixture.start(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        fixture.flush()
+        assertFalse(fixture.engine.bucketEnabled)
+        assertEquals(1, fixture.opens)
+    }
+
     @Test fun switchingRestoresPreviousPanelsAndSettingsStayLive() {
         val fixture = Fixture()
         fixture.start()
@@ -259,7 +282,18 @@ class InputSessionCoordinatorTest {
         var predictionCalls = 0
         val contextUpdates = mutableListOf<String?>()
         val contextAtKey = mutableListOf<String?>()
-        override fun setContext(context: String?) { contextUpdates += context }
+        var bucketEnabled = false
+        private var bucketContext: String? = null
+        val bucketContextAtKey = mutableListOf<String?>()
+        override fun setCodeBucketEnabled(enabled: Boolean) {
+            bucketEnabled = enabled
+            if (!enabled) bucketContext = null
+        }
+        override fun invalidateCodeBucketContext() { bucketContext = null }
+        override fun setContext(context: String?) {
+            contextUpdates += context
+            bucketContext = context.takeIf { bucketEnabled }
+        }
         override fun predictNext(context: String?, limit: Int): List<String> {
             predictionCalls++
             return listOf("快乐")
@@ -274,6 +308,7 @@ class InputSessionCoordinatorTest {
         override fun key(digit: Int) {
             keyCalls++
             contextAtKey += contextUpdates.lastOrNull()
+            bucketContextAtKey += bucketContext
             current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = listOf(whole, prefix)))
         }
         override fun select(index: Int, correction: Boolean) {

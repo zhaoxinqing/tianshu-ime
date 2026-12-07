@@ -30,6 +30,8 @@ internal interface SessionEngine : Closeable {
     fun setMode(mode: ChineseInputMode) = Unit
     fun setFuzzy(flags: Int) = Unit
     fun focusSlot(slot: Int) = Unit
+    fun setCodeBucketEnabled(enabled: Boolean) = Unit
+    fun invalidateCodeBucketContext() = Unit
     fun setContext(context: String?) = Unit
     fun pinyin(letter: Char) = Unit
     fun key(digit: Int)
@@ -55,6 +57,8 @@ internal class NativeSessionEngine(
     override fun setMode(mode: ChineseInputMode) = native.setMode(mode.nativeCode)
     override fun setFuzzy(flags: Int) = native.setFuzzy(flags)
     override fun focusSlot(slot: Int) = native.focusSlot(slot)
+    override fun setCodeBucketEnabled(enabled: Boolean) = native.setCodeBucketEnabled(enabled)
+    override fun invalidateCodeBucketContext() = native.invalidateCodeBucketContext()
     override fun setContext(context: String?) = native.setContext(context)
     override fun pinyin(letter: Char) = native.pinyin(letter)
     override fun key(digit: Int) = native.keyDeferred('0'.code + digit)

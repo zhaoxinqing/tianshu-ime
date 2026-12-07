@@ -91,17 +91,23 @@ internal class InputSessionCoordinator(
             aiPromotedText = null,
             clipboardSuggestion = safeClip,
         )
+        val bucketAllowed = bridge.route.allowChinese && bridge.route.allowLearning && !bridge.route.privateInput
+        bucketAllowedVolatile = bucketAllowed
         publish()
-        if (bridge.route.allowChinese) {
-            submit { token ->
+        submit { token ->
+            if (bridge.route.allowChinese) {
                 val native = prepareEngine(token)
+                native.setCodeBucketEnabled(bucketAllowed)
                 pushEngineContext(native, leftContext.orEmpty())
-                Effect()
+            } else {
+                engine?.setCodeBucketEnabled(false)
             }
+            Effect()
         }
     }
 
     fun finish() {
+        bucketAllowedVolatile = false
         val token = ++generation
         englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
@@ -224,7 +230,9 @@ internal class InputSessionCoordinator(
         submit {
             engine?.let { native ->
                 native.clear()
+                native.invalidateCodeBucketContext()
                 if (clearContext) pushEngineContext(native, "")
+                native.setCodeBucketEnabled(bucketAllowedVolatile)
             }
             preferredTopCandidate = null
             englishPrefix = ""
@@ -243,7 +251,11 @@ internal class InputSessionCoordinator(
             state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
             publish()
         }
-        return value.takeIf { deliverDirect(bridge, KeyboardAction.Text(it), dictated = true) }
+        return value.takeIf {
+            deliverDirect(bridge, KeyboardAction.Text(it), dictated = true).also { committed ->
+                if (committed) invalidateBucketAfterExternalEdit()
+            }
+        }
     }
 
     fun permitsVoice() = editor?.let { it.isCurrent() && !it.route.privateInput } == true
@@ -267,7 +279,7 @@ internal class InputSessionCoordinator(
                 state = state.copy(clipboardSuggestion = null)
                 publish()
                 if (!snippet.isNullOrEmpty() && !bridge.route.privateInput) {
-                    deliverDirect(bridge, KeyboardAction.Text(snippet))
+                    if (deliverDirect(bridge, KeyboardAction.Text(snippet))) invalidateBucketAfterExternalEdit()
                 }
             }
             is KeyboardAction.EditCommand -> {
@@ -280,6 +292,7 @@ internal class InputSessionCoordinator(
                 }
                 rollingContext = ""
                 bridge.performEdit(action.kind)
+                invalidateBucketAfterExternalEdit()
             }
             is KeyboardAction.Switch -> switch(action.panelId)
             KeyboardAction.Return -> {
@@ -377,6 +390,8 @@ internal class InputSessionCoordinator(
         }
     }
 
+    @Volatile private var bucketAllowedVolatile = false
+
     private fun chinesePanel() = state.settings.chineseMode.panelId
 
     private fun switch(requested: String) {
@@ -432,6 +447,8 @@ internal class InputSessionCoordinator(
         }
         if (engineGeneration != token) {
             value.clear()
+            value.invalidateCodeBucketContext()
+            value.setCodeBucketEnabled(bucketAllowedVolatile)
             composition = Composition()
             preferredTopCandidate = null
             englishPrefix = ""
@@ -443,6 +460,12 @@ internal class InputSessionCoordinator(
 
     private fun pushEngineContext(native: SessionEngine, context: String) {
         native.setContext(context.ifEmpty { null })
+    }
+
+    // Keep legacy context untouched; invalidate only the new ranking anchor.
+    private fun invalidateBucketAfterExternalEdit() = submit {
+        engine?.invalidateCodeBucketContext()
+        Effect()
     }
 
     private fun submit(operation: (Long) -> Effect) {
@@ -467,6 +490,9 @@ internal class InputSessionCoordinator(
         if (generation != token) return
         try {
             var effect = operation(token)
+            if (!effect.candidate && (effect.direct != null || effect.englishReplace != null || effect.commit != null)) {
+                engine?.invalidateCodeBucketContext()
+            }
             val compRev = compositionRevision.incrementAndGet()
             val hints = engine?.schemeHints.takeIf { engineSchemeRevision == desiredSchemeRevision }
 
@@ -607,6 +633,10 @@ internal class InputSessionCoordinator(
         learning: ConfirmedPhrase? = null,
     ) = settleEditorAction(token) {
         if (effect.checkpoint) engine?.settle(!result.blocked)
+        if (!result.blocked && (result != EditorActionBridge.CommitResult.Confirmed ||
+                !effect.checkpoint || effect.direct != null)) {
+            engine?.invalidateCodeBucketContext()
+        }
         if (result == EditorActionBridge.CommitResult.Confirmed || result == EditorActionBridge.CommitResult.Dispatched) {
             if (!effect.checkpoint) engine?.clear()
             stage1Comp?.let { composition = it }
