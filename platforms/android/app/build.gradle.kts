@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.2.8-beta.2"
+        versionCode = 16
+        versionName = "1.2.8-beta.3"
     }
     buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {
@@ -202,8 +202,8 @@ val testNetworkPermissionGuard by tasks.registering {
 val workspace = rootProject.layout.projectDirectory.dir("../..")
 val bundleImeAssets by tasks.registering(BundleImeAssets::class) {
     assets.from(workspace.file("shared-assets/dicts/sys_dict.bin"), workspace.file("shared-assets/schemes/migala3.json"))
-    assets.from(workspace.file("shared-assets/dict_src/LICENSE-pinyin-data"),
-        workspace.file("shared-assets/dict_src/LICENSE-phrase-pinyin-data"))
+    assets.from(workspace.file("shared-assets/dict_src/LICENSE-rime-stroke"),
+        workspace.file("shared-assets/dict_src/AUTHORS-rime-stroke"), workspace.file("LICENSE"))
     destination.set(layout.buildDirectory.dir("generated/imeAssets"))
 }
 
@@ -211,7 +211,7 @@ val buildRustJni by tasks.registering(BuildRustJni::class) {
     sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"),
-        workspace.file("shared-assets/dicts/tones.bin"))
+        workspace.file("shared-assets/dicts/first_strokes.bin"))
     val version = android.ndkVersion
     ndkVersionFile.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("ndk/$version/source.properties") })
     cargoTarget.set(layout.buildDirectory.dir("rust-target"))
@@ -238,7 +238,7 @@ val buildHostJni by tasks.registering(Exec::class) {
     inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"),
-        workspace.file("shared-assets/dicts/tones.bin"))
+        workspace.file("shared-assets/dicts/first_strokes.bin"))
     outputs.dir(hostJni)
     workingDir(workspace.asFile)
     val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")

@@ -32,33 +32,18 @@ class LocalAssetsTest {
     private val store = LocalAssetStore(context)
     private val header = "# migala-userdict\t2\n"
 
-    @Test fun bundledToneIndexDistinguishesReadingsAndPreservesNativeSelectionIndex() {
-        NativeSessionEngine.open(context).use { engine ->
-            listOf(4, 6, 9, 4).forEach(engine::key)
-            val candidates = engine.snapshot().composition.candidates
-            val meeting = candidates.indexOfFirst { it.text == "会议" && it.consumedSyllables == 2 }
-            assertTrue(meeting >= 0)
-            assertEquals("回忆", candidates.first().text)
-            assertEquals(2, MigalaNative.candidateTones(candidates.first().text, candidates.first().pinyin, 0))
-            assertEquals(8, MigalaNative.candidateTones(candidates[meeting].text, candidates[meeting].pinyin, 0))
-            engine.select(meeting)
-            assertEquals("会议", engine.snapshot().committed)
-        }
-    }
-
-    @Test fun bundledToneLicensesAndUnknownPhraseReadingAreAvailable() {
-        for ((file, year) in listOf("LICENSE-pinyin-data" to "2016", "LICENSE-phrase-pinyin-data" to "2017")) {
-            val notice = context.assets.open(file).bufferedReader().use { it.readText() }
-            assertTrue(notice.contains("$year mozillazg"))
-            assertTrue(notice.contains("Permission is hereby granted"))
-        }
-        NativeSessionEngine.open(context).use { engine ->
-            listOf(8, 6, 3, 8).forEach(engine::key)
-            val persuade = engine.snapshot().composition.candidates.first { it.text == "说服" && it.pinyin == "shui fu" }
-            assertEquals(0, MigalaNative.candidateTones(persuade.text, persuade.pinyin, 0))
-            assertEquals(1, MigalaNative.candidateTones("说服", "shuo fu", 0))
-            assertEquals(16, MigalaNative.candidateTones("妈妈", "ma ma", 1))
-        }
+    @Test fun bundledFirstStrokeIndexAndLicenseAreAvailable() {
+        assertEquals(4, MigalaNative.candidateFirstStrokes("会议", 0))
+        assertEquals(8, MigalaNative.candidateFirstStrokes("会议", 1))
+        assertEquals(2, MigalaNative.candidateFirstStrokes("回忆", 0))
+        assertEquals(18, MigalaNative.candidateFirstStrokes("会以", 1))
+        assertEquals(1, MigalaNative.candidateFirstStrokes("𠀀", 0))
+        assertEquals(0, MigalaNative.candidateFirstStrokes("🙂", 0))
+        assertEquals(0, MigalaNative.candidateFirstStrokes("会", -1))
+        val notice = context.assets.open("LICENSE-rime-stroke").bufferedReader().use { it.readText() }
+        assertTrue(notice.contains("GNU LESSER GENERAL PUBLIC LICENSE"))
+        val authors = context.assets.open("AUTHORS-rime-stroke").bufferedReader().use { it.readText() }
+        assertTrue(authors.contains("CNS11643"))
     }
 
     @Test fun legacySchemeMovesZeroFinalsToEightOnReadAndImport() {

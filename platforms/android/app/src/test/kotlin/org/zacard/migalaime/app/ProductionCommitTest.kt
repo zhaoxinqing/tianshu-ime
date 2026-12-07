@@ -59,16 +59,20 @@ open class ProductionCommitTest {
         }
     }
 
-    @Test fun toneFilterCommitsNativeCandidateAndLeavesNextWordUnfiltered() = Harness().use { h ->
+    @Test fun firstStrokeFilterCommitsNativeCandidateAndLeavesNextWordUnfiltered() = Harness().use { h ->
         h.open()
         "4694".forEach { h.tapDigit(it.digitToInt()) }
         val meeting = h.state().composition.candidates.indexOfFirst { it.text == "会议" && it.consumedSyllables == 2 }
         assertTrue(meeting >= 0)
         h.tap("∨")
-        h.tap("四声")
+        h.tap("丿")
         assertTrue(h.keys().none { h.label(it) == "回忆" })
         assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
-        h.tap("四声")
+        assertEquals("会议", h.keys().first { key ->
+            ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll" &&
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") is KeyboardAction.Select
+        }.let(h::label))
+        h.tap("丶")
         assertTrue(h.keys().none { h.label(it) == "柜子" || h.label(it) == "回忆" })
         h.tap("会议") { key ->
             val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
@@ -76,19 +80,20 @@ open class ProductionCommitTest {
         }
         assertEquals("abcde会议f", h.edit.text.toString())
         h.typePhrase()
-        assertTrue(h.keys().none { ReflectionHelpers.getField<String>(it, "control").startsWith("tone") })
+        assertTrue(h.keys().none { ReflectionHelpers.getField<String>(it, "control").startsWith("stroke") })
         h.tap("中国")
         assertEquals("abcde会议中国f", h.edit.text.toString())
     }
 
-    @Test fun firstToneKeepsPhraseWithAnUnindexedReading() = Harness().use { h ->
+    @Test fun firstStrokesMatchTheTextOfDifferentDictionaryReadings() = Harness().use { h ->
         h.open()
         "8638".forEach { h.tapDigit(it.digitToInt()) }
         val candidates = h.state().composition.candidates
         val rawIndex = candidates.indexOfFirst { it.text == "说服" && it.pinyin == "shui fu" }
         assertTrue(rawIndex >= 0)
         h.tap("∨")
-        h.tap("一声")
+        h.tap("丶")
+        h.tap("丿")
         h.tap("说服") { key ->
             val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
             select == KeyboardAction.Select(rawIndex, candidates[rawIndex]) &&

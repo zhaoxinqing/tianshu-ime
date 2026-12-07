@@ -10,7 +10,7 @@ class MigalaNative private constructor() : Closeable {
         init { System.loadLibrary("migala_ffi") }
 
         fun validateScheme(json: String) = validateSchemeNative(json) == 0
-        fun candidateTones(word: String, pinyin: String, slot: Int): Int = candidateTonesNative(word, pinyin, slot)
+        fun candidateFirstStrokes(word: String, slot: Int): Int = candidateFirstStrokesNative(word, slot)
         fun backupUserDict(path: String): String = checkNotNull(backupUserDictNative(path))
         fun restoreUserDict(path: String, tsv: String) {
             check(restoreUserDictNative(path, tsv) == 0) { "Could not merge user dictionary" }
@@ -28,7 +28,7 @@ class MigalaNative private constructor() : Closeable {
             checkNotNull(predictRerankerNative(handle, context, seedsJson, limit))
 
         private external fun validateSchemeNative(json: String): Int
-        private external fun candidateTonesNative(word: String, pinyin: String, slot: Int): Int
+        private external fun candidateFirstStrokesNative(word: String, slot: Int): Int
         private external fun backupUserDictNative(path: String): String?
         private external fun restoreUserDictNative(path: String, tsv: String): Int
         private external fun openRerankerNative(modelDir: String): Long
