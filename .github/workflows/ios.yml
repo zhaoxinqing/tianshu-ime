@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.7-build133
+  IPA_BASENAME: TianshuIME-iOS-v1.2.8-beta.1-build134
 
 jobs:
   build-ios:
@@ -199,6 +199,13 @@ jobs:
           group_id = f"group.{bundle_id}"
           keyboard = app / "PlugIns/MigalaKeyboardExtension.appex"
           widget = app / "PlugIns/MigalaVoiceWidgetExtension.appex"
+          license_dir = pathlib.Path("shared-assets/dict_src")
+          expected_notice = b"".join((license_dir / name).read_bytes() for name in (
+              "LICENSE-pinyin-data", "LICENSE-phrase-pinyin-data"
+          ))
+          for bundle in (app, keyboard):
+              if (bundle / "ToneDataLicenses.txt").read_bytes() != expected_notice:
+                  sys.exit(f"{bundle.name}: tone data notices differ from the source notices")
           for bundle, suffix in ((app, ""), (keyboard, ".keyboard"), (widget, ".voicewidget")):
               info = plistlib.loads((bundle / "Info.plist").read_bytes())
               signed = plistlib.loads(subprocess.check_output(
@@ -206,10 +213,10 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleShortVersionString") != "1.2.7":
-                  sys.exit(f"{bundle.name}: expected version 1.2.7, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "133":
-                  sys.exit(f"{bundle.name}: expected build 133, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleShortVersionString") != "1.2.8":
+                  sys.exit(f"{bundle.name}: expected version 1.2.8, got {info.get('CFBundleShortVersionString')}")
+              if info.get("CFBundleVersion") != "134":
+                  sys.exit(f"{bundle.name}: expected build 134, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

@@ -12,6 +12,7 @@
 		A10000020000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* PrivacyInfo.xcprivacy */; };
 		A10000030000000000000001 /* sys_dict.bin in Resources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* sys_dict.bin */; };
 		A10000040000000000000001 /* migala3.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* migala3.json */; };
+		A100000C0000000000000001 /* ToneDataLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* ToneDataLicenses.txt */; };
 		A10000050000000000000001 /* MigalaUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000010000000000000001 /* MigalaUI */; };
 		A10000060000000000000001 /* MigalaJumpFreeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A50000020000000000000001 /* MigalaJumpFreeVoice */; };
 		A10000070000000000000001 /* MigalaCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000030000000000000001 /* MigalaCoreKit */; };
@@ -23,6 +24,7 @@
 		A10000120000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* PrivacyInfo.xcprivacy */; };
 		A10000130000000000000001 /* sys_dict.bin in Resources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* sys_dict.bin */; };
 		A10000140000000000000001 /* migala3.json in Resources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* migala3.json */; };
+		A100001C0000000000000001 /* ToneDataLicenses.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* ToneDataLicenses.txt */; };
 		A10000150000000000000001 /* MigalaUI in Frameworks */ = {isa = PBXBuildFile; productRef = A50000040000000000000001 /* MigalaUI */; };
 		A10000160000000000000001 /* MigalaJumpFreeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A50000050000000000000001 /* MigalaJumpFreeVoice */; };
 		A10000170000000000000001 /* MigalaCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000060000000000000001 /* MigalaCoreKit */; };
@@ -77,6 +79,7 @@
 		A20000060000000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Apps/MigalaVoiceWidgetExtension/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A20000100000000000000001 /* sys_dict.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = Resources/sys_dict.bin; sourceTree = "<group>"; };
 		A20000110000000000000001 /* migala3.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Resources/migala3.json; sourceTree = "<group>"; };
+		A20000130000000000000001 /* ToneDataLicenses.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Resources/ToneDataLicenses.txt; sourceTree = "<group>"; };
 		A20000120000000000000001 /* MigalaFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = MigalaFFI.xcframework; sourceTree = "<group>"; };
 		A20000200000000000000001 /* MigalaHostApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MigalaHostApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000210000000000000001 /* MigalaKeyboardExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MigalaKeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -131,6 +134,7 @@
 				A20000060000000000000001 /* PrivacyInfo.xcprivacy */,
 				A20000100000000000000001 /* sys_dict.bin */,
 				A20000110000000000000001 /* migala3.json */,
+				A20000130000000000000001 /* ToneDataLicenses.txt */,
 				A20000120000000000000001 /* MigalaFFI.xcframework */,
 				A70000020000000000000001 /* Products */,
 			);
@@ -260,6 +264,7 @@
 				A10000020000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 				A10000030000000000000001 /* sys_dict.bin in Resources */,
 				A10000040000000000000001 /* migala3.json in Resources */,
+				A100000C0000000000000001 /* ToneDataLicenses.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -270,6 +275,7 @@
 				A10000120000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 				A10000130000000000000001 /* sys_dict.bin in Resources */,
 				A10000140000000000000001 /* migala3.json in Resources */,
+				A100001C0000000000000001 /* ToneDataLicenses.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -358,10 +364,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaHostApp/MigalaHostApp.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaHostApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				OTHER_LDFLAGS = "$(inherited) -lc++ $(MIGALA_HOST_EXTRA_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -374,10 +380,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaHostApp/MigalaHostApp.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaHostApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				OTHER_LDFLAGS = "$(inherited) -lc++ $(MIGALA_HOST_EXTRA_LDFLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -390,10 +396,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaKeyboardExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.keyboard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -406,10 +412,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaKeyboardExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.keyboard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -422,11 +428,11 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaVoiceWidgetExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.voicewidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -439,11 +445,11 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements;
-				CURRENT_PROJECT_VERSION = 133;
+				CURRENT_PROJECT_VERSION = 134;
 				INFOPLIST_FILE = Apps/MigalaVoiceWidgetExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				MARKETING_VERSION = 1.2.7;
+				MARKETING_VERSION = 1.2.8;
 				PRODUCT_BUNDLE_IDENTIFIER = org.zacard.migalaime.voicewidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

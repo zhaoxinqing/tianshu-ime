@@ -162,9 +162,119 @@ func runAllChecks() throws {
     verify(bridge.selectCandidate(0), "selectCandidate(0) should succeed")
     verify(bridge.snapshot()?.committedText == "中国", "Committed text should be 中国")
 
-    for ch in "96" { bridge.inputKey(ch) }
-    verify(bridge.snapshot()?.composition.pinyinChoices.contains(where: { $0.spelling == "xiong" }) == true, "96 should map xiong")
     bridge.clear()
+    verify(bridge.setContext(nil), "Clear context for the tone probe")
+    for ch in "4694" { bridge.inputKeyDeferred(ch) }
+    guard let meeting = bridge.snapshot()?.composition else { verify(false, "Missing tone probe composition"); return }
+    let toneLayout = KeyboardLayoutEngine()
+    func toneKeys(_ composition: Composition, filter: ToneFilter = ToneFilter(), expanded: Bool = true,
+                  panel: String = MigalaPanels.chinese, width: CGFloat = 320, height: CGFloat = 266,
+                  settings: KeyboardSettings = KeyboardSettings(), voiceStatus: String = "") -> [LayoutKey] {
+        toneLayout.build(panel: panel, width: width, height: height,
+                         state: KeyboardUiState(composition: composition, settings: settings, voiceStatus: voiceStatus),
+                         expanded: expanded, toneFilter: filter, candidateWidth: { _ in 56 })
+    }
+    func selections(_ keys: [LayoutKey], _ gesture: KeyGestureKind = .gridScroll) -> [(Int, Candidate)] {
+        keys.compactMap { key in
+            guard key.gesture == gesture, case let .select(index, candidate) = key.action else { return nil }
+            return (index, candidate)
+        }
+    }
+    let clear = ToneFilter()
+    let fourth = clear.afterControl("tone:4", syllables: 2)
+    verify(fourth == ToneFilter(tone: 4), "Fourth tone uses the first slot by default")
+    var cycled = fourth
+    for slot in [1, 2, 0] {
+        cycled = cycled.afterControl("tone_slot", syllables: 3)
+        verify(cycled == ToneFilter(slot: slot, tone: 4), "Cycling slots keeps the chosen tone")
+    }
+    verify(fourth.afterControl("tone_slot", syllables: 1) == fourth, "Single slot stays on the first character")
+    verify(ToneFilter(slot: 1, tone: 4).afterControl("tone_clear", syllables: 2) == clear, "Clear resets tone and slot")
+    verify(!toneKeys(meeting, filter: fourth, expanded: false).contains { $0.control.hasPrefix("tone") }, "Collapsed candidates have no tone controls")
+    verify(selections(toneKeys(meeting)).first?.1.text == "回忆", "Unfiltered list preserves rank")
+    let meetingKeys = toneKeys(meeting, filter: fourth)
+    let filtered = selections(meetingKeys)
+    verify(!filtered.contains { $0.1.text == "回忆" }, "Fourth-tone filter excludes 回忆")
+    verify(selections(meetingKeys, .stripScroll).map { $0.0 } == Array(filtered.prefix(selections(meetingKeys, .stripScroll).count)).map { $0.0 },
+           "Strip and grid share candidate order")
+    guard let (meetingIndex, meetingCandidate) = filtered.first(where: { $0.1.text == "会议" }) else {
+        verify(false, "Fourth-tone grid must contain 会议 at 320pt"); return
+    }
+    verify(meeting.candidates[meetingIndex] == meetingCandidate, "Filtered grid retains the raw engine index")
+    verify(bridge.selectCandidate(meetingIndex), "Select filtered candidate through the native bridge")
+    verify(bridge.snapshot()?.committedText == "会议", "Filtered candidate commits 会议")
+
+    for ch in "96" { bridge.inputKey(ch) }
+    guard let next = bridge.snapshot()?.composition else { verify(false, "Missing next composition"); return }
+    verify(next.pinyinChoices.contains { $0.spelling == "xiong" }, "96 should map xiong in the next word")
+    verify(selections(toneKeys(next, expanded: false), .stripScroll).first?.1 == next.candidates.first,
+           "The next word uses the native candidate order")
+    bridge.clear()
+    verify(bridge.setContext(nil), "Clear context before checking 说服")
+    for ch in "8638" { bridge.inputKeyDeferred(ch) }
+    guard let persuade = bridge.snapshot()?.composition,
+          let rawIndex = persuade.candidates.firstIndex(where: { $0.text == "说服" && $0.pinyin == "shui fu" }) else {
+        verify(false, "8638 should contain 说服 with the existing dictionary reading shui fu"); return
+    }
+    let first = ToneFilter(tone: 1)
+    let firstToneKeys = toneKeys(persuade, filter: first)
+    let maxGridOffset = toneLayout.gridLimit
+    let resultIndices = [CGFloat.zero, maxGridOffset].flatMap { offset in
+        selections(toneLayout.build(panel: MigalaPanels.chinese, width: 320, height: 266,
+                                    state: KeyboardUiState(composition: persuade), expanded: true, gridOffset: offset,
+                                    toneFilter: first, candidateWidth: { _ in 56 })).map { $0.0 }
+    }
+    verify(firstToneKeys.contains { $0.control == "tone_clear" } && resultIndices.contains(rawIndex),
+           "A missing phrase reading stays visible with its original index under first tone")
+    verify(bridge.selectCandidate(rawIndex), "Select the retained 说服 through the native bridge")
+    verify(bridge.snapshot()?.committedText == "说服", "Retained phrase commits 说服")
+    bridge.clear()
+    verify(bridge.setContext(nil), "Clear context after tone checks")
+
+    let known = Candidate(text: "会议", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
+    let unknown = Candidate(text: "说服", pinyin: "shui fu", kind: .word, consumedSyllables: 2)
+    let prefix = Candidate(text: "回", pinyin: "hui", kind: .prefix, consumedSyllables: 1)
+    let ext = Candidate(text: "X", pinyin: "x", kind: .extension, consumedSyllables: 2)
+    let words = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [unknown, prefix, ext, known])
+    let filteredWords = toneKeys(words, filter: fourth)
+    verify(selections(filteredWords).map { $0.0 } == [3, 0, 1], "Matches precede unknowns and the segmented-input entry")
+    verify(selections(filteredWords, .stripScroll).map { $0.0 } == [3, 0, 1], "Strip preserves the same candidate identities")
+    verify(!filteredWords.contains { $0.control.hasPrefix("tone:") }, "Selection folds the picker into one row")
+    let mom = Candidate(text: "妈妈", pinyin: "ma ma", kind: .word, consumedSyllables: 2)
+    let neutral = Composition(preedit: "6262", digits: [6, 2, 6, 2], candidates: [mom])
+    verify(selections(toneKeys(neutral, filter: ToneFilter(slot: 1, tone: 5))).first?.1 == mom, "Light tone matches 妈妈")
+    let only = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [known])
+    for (width, height, hand) in [(CGFloat(320), CGFloat(240), OneHandedMode.off), (360, 266, .off), (390, 200, .off), (320, 200, .right)] {
+        let settings = KeyboardSettings(oneHanded: hand)
+        let picker = toneKeys(only, width: width, height: height, settings: settings)
+        let buttons = picker.filter { $0.control.hasPrefix("tone:") }
+        verify(buttons.count == 5, "The picker exposes all five tones")
+        for button in buttons {
+            verify(button.bounds.width >= 44 && button.bounds.height == 44, "Tone targets meet the 44pt touch area")
+            for y in [button.bounds.minY + 4, button.bounds.maxY - 4] {
+                let point = CGPoint(x: button.bounds.midX, y: y)
+                verify(picker.reversed().first { $0.bounds.contains(point) && ($0.clip?.contains(point) ?? true) }?.control == button.control,
+                       "A tap near either edge still reaches the tone button")
+            }
+        }
+        let empty = toneKeys(only, filter: first, width: width, height: height, settings: settings)
+        verify(selections(empty).isEmpty && selections(empty, .stripScroll).isEmpty, "Known mismatch empties both candidate views")
+        verify(empty.first { $0.control == "candidate_grid_background" }?.bounds.minY == 94, "Selected filter uses one row")
+        guard let emptyKey = empty.first(where: { $0.control == "tone_clear_empty" }) else {
+            verify(false, "Empty results offer tap to clear"); return
+        }
+        verify(first.afterControl(emptyKey.control, syllables: 2) == clear, "Empty results use the same clear action")
+    }
+    let half = Composition(preedit: "469", digits: [4, 6, 9], candidates: [known])
+    for keys in [toneKeys(half, filter: first),
+                 toneKeys(only, filter: first, settings: KeyboardSettings(chineseMode: .t9Quanpin)),
+                 toneKeys(only, filter: first, panel: MigalaPanels.fullPinyin, settings: KeyboardSettings(chineseMode: .qwertyQuanpin)),
+                 toneKeys(only, filter: first, panel: MigalaPanels.english)] {
+        verify(!keys.contains { $0.control.hasPrefix("tone") }, "Only complete T9 Shuangpin exposes tone controls")
+        verify(selections(keys).first?.1 == known, "Disabled filtering keeps native candidate order")
+    }
+    verify(!toneKeys(only, filter: first, voiceStatus: "正在识别").contains { $0.control.hasPrefix("tone") }, "Voice panel hides tone controls")
+    print("  ✓ Tone picker, hit geometry, original index, segmented entry, unknown and neutral tones, and next-word order")
 
     verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin")
     for ch in "shan" { bridge.inputPinyin(ch) }

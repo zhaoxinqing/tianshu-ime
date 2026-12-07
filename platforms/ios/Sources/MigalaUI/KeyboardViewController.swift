@@ -260,6 +260,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
         super.viewDidDisappear(animated)
         inKeyboardVoice.parkOnDisappear()
         voiceClient.cancelActiveSession()
+        canvasView.finishInputView()
         coordinator.finish()
         rerankerSession.trimMemory()
     }

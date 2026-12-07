@@ -121,6 +121,7 @@ public final class KeyboardCanvasView: UIView {
 
     public private(set) var keys: [LayoutKey] = []
     private var expanded = false
+    private var toneFilter = ToneFilter()
     private var shiftState: KeyboardShiftState = .lower
     private var lastShiftTapTime: TimeInterval = 0
     private var symbolTab = 0
@@ -179,7 +180,8 @@ public final class KeyboardCanvasView: UIView {
 
     public func update(panel: String, state: KeyboardUiState, darkMode: Bool) {
         let oldState = self.uiState
-        let panelChanged = self.panel != panel
+        let previousPanel = self.panel
+        let panelChanged = previousPanel != panel
         self.panel = panel
         self.uiState = state
         self.theme = ImeThemeTokens.resolve(preset: state.settings.themePreset, darkMode: darkMode)
@@ -190,6 +192,7 @@ public final class KeyboardCanvasView: UIView {
             && oldState.voiceRecording == state.voiceRecording
             && oldState.voiceError == state.voiceError
             && oldState.voiceNeedsBootstrap == state.voiceNeedsBootstrap
+            && oldState.settings == state.settings
             && oldState.composition == state.composition
             && oldState.predictions == state.predictions
             && !panelChanged
@@ -208,12 +211,37 @@ public final class KeyboardCanvasView: UIView {
             || parityChanged {
             sideOffset = 0
         }
+        if panelChanged || oldState.composition.digits != state.composition.digits
+            || oldState.composition.preedit != state.composition.preedit || oldState.composition.locks != state.composition.locks
+            || oldState.settings.chineseMode != state.settings.chineseMode || oldState.voiceStatus != state.voiceStatus
+            || state.composition.candidates.isEmpty {
+            if expanded && previousPanel == MigalaPanels.chinese
+                && oldState.composition.supportsToneFilter(in: oldState.settings.chineseMode) {
+                resetCandidateControls()
+            } else {
+                toneFilter = ToneFilter()
+            }
+        }
         if state.composition.candidates.isEmpty {
             expanded = false
         }
         recomputePreeditMetrics()
         rebuildKeys()
         setNeedsDisplay()
+    }
+
+    func finishInputView() {
+        cancelTimers()
+        activePress = nil
+        resetCandidateControls()
+    }
+
+    private func resetCandidateControls() {
+        expanded = false
+        toneFilter = ToneFilter()
+        stripOffset = 0
+        gridOffset = 0
+        sideOffset = 0
     }
 
     public override func layoutSubviews() {
@@ -258,6 +286,7 @@ public final class KeyboardCanvasView: UIView {
             stripOffset: stripOffset,
             gridOffset: gridOffset,
             preeditSlotWidths: preeditSlotWidths,
+            toneFilter: toneFilter,
             candidateWidth: { word in
                 (word as NSString).size(withAttributes: [.font: candFont]).width + 22
             }
@@ -390,7 +419,7 @@ public final class KeyboardCanvasView: UIView {
         }
 
         // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty {
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty && toneFilter.tone == 0 {
             drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
@@ -667,6 +696,11 @@ public final class KeyboardCanvasView: UIView {
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 7).fill(with: down ? p.pressed : p.aiPill)
                 keyRect = pillRect
+            } else if key.control.hasPrefix("tone") && (key.control != "tone_status" || key.accent) {
+                let pillRect = keyRect.insetBy(dx: 3, dy: 7)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 8)
+                    .fill(with: down ? p.pressed : (key.accent ? p.accentPill : p.surface))
+                keyRect = pillRect
             } else if down || key.accent {
                 let vInset: CGFloat = keyRect.height >= 40 ? 7 : 3
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
@@ -708,6 +742,8 @@ public final class KeyboardCanvasView: UIView {
         } else if key.control == "ai_badge" || key.aiHighlight {
             textColor = p.aiAccent
         } else if key.gesture == .sideScroll && key.accent {
+            textColor = p.accent
+        } else if key.control.hasPrefix("tone") && key.accent {
             textColor = p.accent
         } else if key.plain && key.accent && (isSelectCandidate || isSelectPrediction || key.control == "clipboard_paste") {
             textColor = p.accent
@@ -766,6 +802,8 @@ public final class KeyboardCanvasView: UIView {
                     fontSize = 14.5
                 } else if key.gesture == .sideScroll {
                     fontSize = key.mutedText ? 13.5 : 14.5
+                } else if key.control.hasPrefix("tone") {
+                    fontSize = 13
                 } else if key.plain && (isSelectCandidate || isSelectPrediction) && key.bounds.height >= 40 {
                     fontSize = 18
                 } else if key.plain && (isSelectCandidate || isSelectPrediction) {
@@ -1202,7 +1240,7 @@ public final class KeyboardCanvasView: UIView {
                 return
             }
 
-            if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background") {
+            if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background" && hit.control != "tone_status") {
                 triggerHaptic()
             }
             let press = ActivePress(touch: touch, key: hit, point: pt)
@@ -1396,7 +1434,22 @@ public final class KeyboardCanvasView: UIView {
 
         if key.control == "expand" {
             expanded.toggle()
+            if toneFilter.tone != 0 { stripOffset = 0 }
+            toneFilter = ToneFilter()
+            gridOffset = 0
             rebuildKeys()
+            return
+        }
+        if key.control.hasPrefix("tone") {
+            guard expanded, panel == MigalaPanels.chinese, uiState.voiceStatus.isEmpty,
+                  uiState.composition.supportsToneFilter(in: uiState.settings.chineseMode) else { return }
+            let next = toneFilter.afterControl(key.control, syllables: uiState.composition.syllableCount)
+            if next != toneFilter {
+                toneFilter = next
+                stripOffset = 0
+                gridOffset = 0
+                rebuildKeys()
+            }
             return
         }
         if key.control == "shift" {
@@ -1424,6 +1477,8 @@ public final class KeyboardCanvasView: UIView {
         if let action = key.action {
             if case .select = action, expanded {
                 expanded = false
+                if toneFilter.tone != 0 { stripOffset = 0 }
+                toneFilter = ToneFilter()
                 gridOffset = 0
             }
             onAction?(action)
