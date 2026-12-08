@@ -66,6 +66,9 @@ python3 scripts/verify_ios_zero_network.py
 
 ### 3.2 Xcode 真机 / 模拟器完整构建
 
+
+从仓库根目录运行脚本后再构建 Xcode 工程。脚本生成 `Resources/sys_dict.bin`、`Resources/migala3.json` 和 `Resources/StrokeDataLicenses.txt`，并同步 C ABI 头文件。宿主 App 和键盘扩展均打包Rime 五笔画数据的作者署名与许可文本。UIKit 画布需使用 iOS SDK 编译，点击验收需启动 iOS 模拟器。
+
 ```sh
 # 1. 构建真机 + Apple Silicon 模拟器的 MigalaFFI.xcframework
 ./scripts/build_ios_xcframework.sh --ios-required

@@ -24,6 +24,14 @@ static RERANKERS: LazyLock<Mutex<HashMap<u64, NeuralLm>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+/// # Safety
+/// Non-null inputs are NUL-terminated UTF-8 strings valid for the call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_candidate_first_strokes(word: *const c_char, slot: u32) -> u8 {
+    guarded(|| unsafe { Ok(migala_core::candidate_first_strokes(text(word)?, slot as usize)) })
+        .unwrap_or(0)
+}
+
 fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }

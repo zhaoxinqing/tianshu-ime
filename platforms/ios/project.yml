@@ -20,6 +20,8 @@ targets:
         optional: true
       - path: Resources/migala3.json
         optional: true
+      - path: Resources/StrokeDataLicenses.txt
+        optional: true
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -27,8 +29,8 @@ targets:
         PRODUCT_NAME: MigalaHostApp
         INFOPLIST_FILE: Apps/MigalaHostApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaHostApp/MigalaHostApp.entitlements
-        MARKETING_VERSION: 1.2.7
-        CURRENT_PROJECT_VERSION: 133
+        MARKETING_VERSION: 1.2.8
+        CURRENT_PROJECT_VERSION: 137
         SWIFT_VERSION: "5.10"
         OTHER_LDFLAGS: "$(inherited) -lsqlite3 -lc++"
     dependencies:
@@ -56,14 +58,16 @@ targets:
         optional: true
       - path: Resources/migala3.json
         optional: true
+      - path: Resources/StrokeDataLicenses.txt
+        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.zacard.migalaime.keyboard
         PRODUCT_NAME: MigalaKeyboardExtension
         INFOPLIST_FILE: Apps/MigalaKeyboardExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaKeyboardExtension/MigalaKeyboardExtension.entitlements
-        MARKETING_VERSION: 1.2.7
-        CURRENT_PROJECT_VERSION: 133
+        MARKETING_VERSION: 1.2.8
+        CURRENT_PROJECT_VERSION: 137
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"
@@ -90,8 +94,8 @@ targets:
         PRODUCT_NAME: MigalaVoiceWidgetExtension
         INFOPLIST_FILE: Apps/MigalaVoiceWidgetExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/MigalaVoiceWidgetExtension/MigalaVoiceWidgetExtension.entitlements
-        MARKETING_VERSION: 1.2.7
-        CURRENT_PROJECT_VERSION: 133
+        MARKETING_VERSION: 1.2.8
+        CURRENT_PROJECT_VERSION: 137
         SWIFT_VERSION: "5.10"
         APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: "$(inherited) -lsqlite3"

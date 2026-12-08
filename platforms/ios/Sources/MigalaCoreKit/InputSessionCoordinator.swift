@@ -417,8 +417,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
             guard state.composition.active else { return }
             runEngineMutation { [weak self] native in
-                let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) ?? index
-                guard resolvedIndex >= 0 else { return false }
+                guard let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) else { return false }
                 return native.selectCandidate(resolvedIndex)
             }
 
@@ -505,8 +504,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     // Spacebar commits top visible candidate (respecting AI reranker order) when composing!
                     if let topCand = state.composition.candidates.first {
                         runEngineMutation { [weak self] native in
-                            let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: 0, candidate: topCand) ?? 0
-                            return native.selectCandidate(max(0, resolvedIndex))
+                            guard let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: 0, candidate: topCand) else { return false }
+                            return native.selectCandidate(resolvedIndex)
                         }
                         return
                     } else {
@@ -793,23 +792,19 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         worker.async { [weak self] in
             guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
-            _ = block(native)
+            let applied = block(native)
             guard let snap = native.snapshot() else { return }
-            self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request)
+            // A failed operation can still supersede a pending render. Publish the current composition without replaying its last commit.
+            let result = applied ? snap : MigalaEngineSnapshot(composition: snap.composition)
+            self.deliverSnapshotFromWorker(result, compRev: compRev, context: ctx, allowAi: allowAi, predictionRequest: request)
         }
     }
 
-    private func resolveNativeCandidateIndex(uiIndex: Int, candidate: Candidate) -> Int {
+    private func resolveNativeCandidateIndex(uiIndex: Int, candidate: Candidate) -> Int? {
         if uiIndex >= 0 && uiIndex < rawEngineCandidates.count && sameCandidate(rawEngineCandidates[uiIndex], candidate) {
             return uiIndex
         }
-        if let exact = rawEngineCandidates.firstIndex(where: { sameCandidate($0, candidate) }) {
-            return exact
-        }
-        if let byText = rawEngineCandidates.firstIndex(where: { $0.text == candidate.text && $0.consumedSyllables == candidate.consumedSyllables }) {
-            return byText
-        }
-        return uiIndex
+        return rawEngineCandidates.firstIndex { sameCandidate($0, candidate) }
     }
 
     private func sameCandidate(_ lhs: Candidate, _ rhs: Candidate) -> Bool {

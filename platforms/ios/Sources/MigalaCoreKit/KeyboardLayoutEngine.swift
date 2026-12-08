@@ -65,6 +65,42 @@ public struct LayoutKey: Equatable, Sendable {
     }
 }
 
+public struct StrokeFilter: Equatable, Sendable {
+    public private(set) var strokes: [Int] = []
+    public var active: Bool { !strokes.isEmpty }
+
+    public init() {}
+
+    public func afterControl(_ control: String, syllables: Int) -> StrokeFilter {
+        var next = self
+        switch control {
+        case "stroke_undo":
+            if !next.strokes.isEmpty { next.strokes.removeLast() }
+        case "stroke_clear", "stroke_clear_empty":
+            return StrokeFilter()
+        default:
+            guard control.hasPrefix("stroke:"), let selected = Int(control.dropFirst("stroke:".count)),
+                  (1...5).contains(selected), next.strokes.count < syllables else { return self }
+            next.strokes.append(selected)
+        }
+        return next
+    }
+}
+
+public extension Composition {
+    func supportsStrokeFilter(in mode: MigalaInputMode) -> Bool {
+        mode == .t9Shuangpin && digits.count >= 2 && digits.count.isMultiple(of: 2) && syllableCount > 0
+    }
+
+    /// A digit queued before expanding may finish decoding after the grid opens.
+    /// Keep the grid and selected strokes when the existing digit pairs are still a prefix.
+    func preservesStrokeFilter(from previous: Composition) -> Bool {
+        guard !candidates.isEmpty, locks == previous.locks else { return false }
+        return (digits == previous.digits && preedit == previous.preedit)
+            || (digits.count > previous.digits.count && digits.starts(with: previous.digits))
+    }
+}
+
 /// Cross-platform pure CoreGraphics layout engine matching v1.2.2 `IosMinimal` geometry:
 /// - T9 Chinese (`t9_cn` — Shuangpin & Quanpin), 26-key Chinese (`qwerty_cn`), 26-key English (`qwerty_en`),
 ///   9-key Number (`num_pad`), 4-tab Symbols (`symbol_basic`), Edit Pad (`edit_pad`), Quick Phrases (`quick_phrases`),
@@ -90,6 +126,10 @@ public final class KeyboardLayoutEngine {
     public private(set) var gridLimit: CGFloat = 0
 
     private var keys: [LayoutKey] = []
+    private var strokeCandidates: [Candidate] = []
+    private var strokeQuery: StrokeFilter?
+    private var strokeSyllables = 0
+    private var strokeIndices: [Int] = []
     private let expandedCandidateWidth: ((String, Bool) -> CGFloat)?
     private let expandedCandidateHeight: (String, Bool, CGFloat) -> CGFloat
 
@@ -168,12 +208,19 @@ public final class KeyboardLayoutEngine {
         stripOffset: CGFloat = 0,
         gridOffset: CGFloat = 0,
         preeditSlotWidths: [CGFloat] = [],
+        strokeFilter: StrokeFilter? = nil,
         candidateWidth: (String) -> CGFloat
     ) -> [LayoutKey] {
         keys.removeAll(keepingCapacity: true)
         sideLimit = 0
         stripLimit = 0
         gridLimit = 0
+        if !expanded || strokeFilter?.active != true || panel != MigalaPanels.chinese
+            || !state.composition.supportsStrokeFilter(in: state.settings.chineseMode) || !state.voiceStatus.isEmpty {
+            strokeCandidates = []
+            strokeQuery = nil
+            strokeIndices = []
+        }
 
         let oneHanded = state.settings.oneHanded
         let useOneHanded = oneHanded != .off && width >= 260 * pt
@@ -188,7 +235,7 @@ public final class KeyboardLayoutEngine {
                 buildChineseT9(
                     width: activeWidth, height: height, state: state, expanded: expanded,
                     sideOffset: sideOffset, stripOffset: stripOffset, gridOffset: gridOffset,
-                    preeditSlotWidths: preeditSlotWidths, candidateWidth: candidateWidth
+                    preeditSlotWidths: preeditSlotWidths, strokeFilter: strokeFilter, candidateWidth: candidateWidth
                 )
             case MigalaPanels.fullPinyin:
                 buildFullPinyin(
@@ -435,6 +482,7 @@ public final class KeyboardLayoutEngine {
         preeditSlotWidths: [CGFloat],
         showPreedit: Bool = false,
         gridLeft: CGFloat,
+        strokeFilter: StrokeFilter? = nil,
         candidateWidth: (String) -> CGFloat
     ) -> Bool {
         if !state.composition.active && state.composition.candidates.isEmpty {
@@ -488,18 +536,23 @@ public final class KeyboardLayoutEngine {
         // thumb taps NEVER misfire `focusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50pt`) vertical touch hit-box!
         let candidates = state.composition.candidates
+        let indices = (expanded ? strokeFilter : nil).flatMap { filter in
+            filter.active ? filteredIndices(candidates, filter: filter, syllables: state.composition.syllableCount) : nil
+        } ?? Array(candidates.indices)
         if !candidates.isEmpty {
             let edge = max(0, width - 42 * pt)
             let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
-            let widths = candidates.enumerated().map { idx, cand -> CGFloat in
-                let extra: CGFloat = (idx == 0 && state.aiPromotedText == cand.text) ? 14 * pt : 0
+            let widths = indices.map { index -> CGFloat in
+                let cand = candidates[index]
+                let extra: CGFloat = (index == 0 && state.aiPromotedText == cand.text) ? 14 * pt : 0
                 return min(max(candidateWidth(cand.text) + extra, 46 * pt), max(46 * pt, edge))
             }
             stripLimit = max(0, widths.reduce(0, +) - edge)
             let clamped = min(max(stripOffset, 0), stripLimit)
             var left = -clamped
-            for (index, cand) in candidates.enumerated() {
-                let w = widths[index]
+            for (displayIndex, index) in indices.enumerated() {
+                let cand = candidates[index]
+                let w = widths[displayIndex]
                 let right = left + w
                 let promoted = index == 0 && state.aiPromotedText == cand.text
                 if right > 0 && left < edge {
@@ -508,7 +561,7 @@ public final class KeyboardLayoutEngine {
                         bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
                         action: .select(index: index, candidate: cand),
                         gesture: .stripScroll,
-                        accent: index == 0 || cand.pinned,
+                        accent: displayIndex == 0 || cand.pinned,
                         plain: true,
                         aiHighlight: promoted,
                         typoHighlight: cand.corrected,
@@ -534,7 +587,8 @@ public final class KeyboardLayoutEngine {
         }
 
         if expanded && !candidates.isEmpty {
-            let viewport = CGRect(x: gridLeft, y: headerHeight, width: width - gridLeft, height: height - headerHeight)
+            let gridTop = strokeFilter.map { buildStrokeControls(left: gridLeft, right: width, filter: $0, syllables: state.composition.syllableCount) } ?? headerHeight
+            let viewport = CGRect(x: gridLeft, y: gridTop, width: width - gridLeft, height: height - gridTop)
             let availableWidth = max(1, viewport.width)
             let minHeight = 42 * pt
             let columns = max(1, Int(availableWidth / (76 * pt)))
@@ -543,7 +597,7 @@ public final class KeyboardLayoutEngine {
             var rowStart = 0
             var occupiedColumns = 0
             var rowHeight = minHeight
-            var rowTop = headerHeight
+            var rowTop = gridTop
 
             func finishRow() {
                 for index in rowStart..<cells.count { cells[index].size.height = rowHeight }
@@ -553,10 +607,11 @@ public final class KeyboardLayoutEngine {
                 rowHeight = minHeight
             }
 
-            for (index, candidate) in candidates.enumerated() {
+            for (displayIndex, index) in indices.enumerated() {
+                let candidate = candidates[index]
                 let promoted = index == 0 && state.aiPromotedText == candidate.text
                 let label = promoted ? "✦ \(candidate.text)" : candidate.text
-                let bold = index == 0 || candidate.pinned || promoted
+                let bold = displayIndex == 0 || candidate.pinned || promoted
                 let desiredWidth = expandedCandidateWidth?(label, bold) ?? candidateWidth(label)
                 let span = label.contains(where: \.isNewline) ? columns :
                     min(columns, max(1, Int(ceil(desiredWidth / cellWidth))))
@@ -574,7 +629,7 @@ public final class KeyboardLayoutEngine {
             let offset = min(max(gridOffset, 0), gridLimit)
             // Flush the drag region underneath the candidate cells, including unused row space.
             keys.append(LayoutKey(label: "", bounds: viewport, gesture: .gridScroll, control: "candidate_grid_background"))
-            for (index, cell) in cells.enumerated() {
+            for (displayIndex, (index, cell)) in zip(indices, cells).enumerated() {
                 let bounds = cell.offsetBy(dx: 0, dy: -offset)
                 guard bounds.maxY > viewport.minY, bounds.minY < viewport.maxY else { continue }
                 let candidate = candidates[index]
@@ -583,16 +638,96 @@ public final class KeyboardLayoutEngine {
                     bounds: bounds,
                     action: .select(index: index, candidate: candidate),
                     gesture: .gridScroll,
-                    accent: index == 0 || candidate.pinned,
+                    accent: displayIndex == 0 || candidate.pinned,
                     plain: true,
                     aiHighlight: index == 0 && state.aiPromotedText == candidate.text,
                     typoHighlight: candidate.corrected,
                     clip: viewport
                 ))
             }
+            if indices.isEmpty {
+                keys.append(LayoutKey(
+                    label: "无匹配 · 清除筛选",
+                    bounds: CGRect(x: gridLeft, y: gridTop, width: width - gridLeft, height: min(height - gridTop, 44 * pt)),
+                    control: "stroke_clear_empty",
+                    plain: true
+                ))
+            }
             return true
         }
         return false
+    }
+
+    private func filteredIndices(_ candidates: [Candidate], filter: StrokeFilter, syllables: Int) -> [Int] {
+        if strokeQuery == filter && strokeSyllables == syllables && strokeCandidates == candidates { return strokeIndices }
+        let masks = filter.strokes.map { UInt8(1 << ($0 - 1)) }
+        var matched: [Int] = []
+        var unknown: [Int] = []
+        var segmented: [Int] = []
+        candidateLoop: for (index, candidate) in candidates.enumerated() {
+            guard candidate.kind != .extension else { continue }
+            // Partial candidates remain available for segmented input.
+            if candidate.kind == .prefix || candidate.consumedSyllables < syllables {
+                segmented.append(index)
+                continue
+            }
+            // A full-span candidate can still have a reading that does not map one-to-one to its text.
+            if candidate.consumedSyllables != syllables || candidate.text.unicodeScalars.count != syllables {
+                unknown.append(index)
+                continue
+            }
+            var allKnown = true
+            for (slot, mask) in masks.enumerated() {
+                let strokes = MigalaCoreBridge.candidateFirstStrokes(candidate, slot: slot)
+                if strokes == 0 { allKnown = false }
+                else if strokes & mask == 0 { continue candidateLoop }
+            }
+            if allKnown { matched.append(index) }
+            else { unknown.append(index) }
+        }
+        strokeCandidates = candidates
+        strokeQuery = filter
+        strokeSyllables = syllables
+        strokeIndices = matched + unknown + segmented
+        return strokeIndices
+    }
+
+    private func buildStrokeControls(left: CGFloat, right: CGFloat, filter: StrokeFilter, syllables: Int) -> CGFloat {
+        let rowHeight = 44 * pt
+        let labels = ["㇐", "丨", "丿", "丶", "𠃍"]
+        func add(_ label: String, _ start: CGFloat, _ end: CGFloat, row: Int, control: String, selected: Bool = false) {
+            keys.append(LayoutKey(label: label, bounds: CGRect(x: start, y: headerHeight + CGFloat(row) * rowHeight, width: end - start, height: rowHeight), control: control, accent: selected, plain: true))
+        }
+        let count = filter.strokes.count
+        let summary = (count > 3 ? "…" : "") + filter.strokes.suffix(3).map { labels[$0 - 1] }.joined()
+        let available = right - left
+        let clearLeft = right - max(rowHeight, available * 0.3)
+        if count >= syllables {
+            add("\(summary) · 撤销", left, clearLeft, row: 0, control: "stroke_undo", selected: true)
+            add("清除", clearLeft, right, row: 0, control: "stroke_clear")
+            return headerHeight + rowHeight
+        }
+        let slotLabel = "第\(count + 1)字"
+        let status = filter.active ? "\(slotLabel) \(summary) ↶" : "首笔 · \(slotLabel)"
+        let statusControl = filter.active ? "stroke_undo" : "stroke_status"
+        if available >= rowHeight * CGFloat(labels.count) {
+            add(status, left, filter.active ? clearLeft : right, row: 0, control: statusControl, selected: filter.active)
+            if filter.active { add("清除", clearLeft, right, row: 0, control: "stroke_clear") }
+            let step = available / CGFloat(labels.count)
+            for (index, label) in labels.enumerated() {
+                add(label, left + CGFloat(index) * step, left + CGFloat(index + 1) * step, row: 1, control: "stroke:\(index + 1)")
+            }
+        } else {
+            // Keep the five touch targets across two rows on narrow one-handed layouts.
+            let step = available / 3
+            let compactStatus = filter.active ? "\(slotLabel) ↶" : slotLabel
+            add(compactStatus, left, left + step, row: 0, control: statusControl, selected: filter.active)
+            for (index, label) in labels.enumerated() {
+                let column = CGFloat((index + 1) % 3)
+                add(label, left + column * step, left + (column + 1) * step, row: (index + 1) / 3, control: "stroke:\(index + 1)")
+            }
+        }
+        return headerHeight + rowHeight * 2
     }
 
     // MARK: - T9 Chinese (`t9_cn`)
@@ -653,6 +788,7 @@ public final class KeyboardLayoutEngine {
         stripOffset: CGFloat,
         gridOffset: CGFloat,
         preeditSlotWidths: [CGFloat],
+        strokeFilter: StrokeFilter? = nil,
         candidateWidth: (String) -> CGFloat
     ) {
         let top = headerHeight
@@ -680,10 +816,11 @@ public final class KeyboardLayoutEngine {
         let sideRows: CGFloat = (expanded && !comp.candidates.isEmpty) ? 4.0 : 3.0
         buildSideColumn(padSideToFour(rawSide), width: x[1], top: top, height: row * sideRows, offset: sideOffset, visibleSlots: 4)
 
+        let visibleStrokeFilter = comp.supportsStrokeFilter(in: state.settings.chineseMode) ? strokeFilter : nil
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: x[1], candidateWidth: candidateWidth
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: x[1], strokeFilter: visibleStrokeFilter, candidateWidth: candidateWidth
         ) {
             return
         }

@@ -121,6 +121,7 @@ public final class KeyboardCanvasView: UIView {
 
     public private(set) var keys: [LayoutKey] = []
     private var expanded = false
+    private var strokeFilter = StrokeFilter()
     private var shiftState: KeyboardShiftState = .lower
     private var lastShiftTapTime: TimeInterval = 0
     private var symbolTab = 0
@@ -179,7 +180,8 @@ public final class KeyboardCanvasView: UIView {
 
     public func update(panel: String, state: KeyboardUiState, darkMode: Bool) {
         let oldState = self.uiState
-        let panelChanged = self.panel != panel
+        let previousPanel = self.panel
+        let panelChanged = previousPanel != panel
         self.panel = panel
         self.uiState = state
         self.theme = ImeThemeTokens.resolve(preset: state.settings.themePreset, darkMode: darkMode)
@@ -190,6 +192,7 @@ public final class KeyboardCanvasView: UIView {
             && oldState.voiceRecording == state.voiceRecording
             && oldState.voiceError == state.voiceError
             && oldState.voiceNeedsBootstrap == state.voiceNeedsBootstrap
+            && oldState.settings == state.settings
             && oldState.composition == state.composition
             && oldState.predictions == state.predictions
             && !panelChanged
@@ -208,12 +211,35 @@ public final class KeyboardCanvasView: UIView {
             || parityChanged {
             sideOffset = 0
         }
+        if panelChanged || oldState.settings.chineseMode != state.settings.chineseMode || oldState.voiceStatus != state.voiceStatus
+            || !state.composition.preservesStrokeFilter(from: oldState.composition) {
+            if expanded && previousPanel == MigalaPanels.chinese
+                && (oldState.composition.supportsStrokeFilter(in: oldState.settings.chineseMode) || strokeFilter.active) {
+                resetCandidateControls()
+            } else {
+                strokeFilter = StrokeFilter()
+            }
+        }
         if state.composition.candidates.isEmpty {
             expanded = false
         }
         recomputePreeditMetrics()
         rebuildKeys()
         setNeedsDisplay()
+    }
+
+    func finishInputView() {
+        cancelTimers()
+        activePress = nil
+        resetCandidateControls()
+    }
+
+    private func resetCandidateControls() {
+        expanded = false
+        strokeFilter = StrokeFilter()
+        stripOffset = 0
+        gridOffset = 0
+        sideOffset = 0
     }
 
     public override func layoutSubviews() {
@@ -258,6 +284,7 @@ public final class KeyboardCanvasView: UIView {
             stripOffset: stripOffset,
             gridOffset: gridOffset,
             preeditSlotWidths: preeditSlotWidths,
+            strokeFilter: strokeFilter,
             candidateWidth: { word in
                 (word as NSString).size(withAttributes: [.font: candFont]).width + 22
             }
@@ -390,7 +417,8 @@ public final class KeyboardCanvasView: UIView {
         }
 
         // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty {
+        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty
+            && !(strokeFilter.active && uiState.composition.supportsStrokeFilter(in: uiState.settings.chineseMode)) {
             drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
@@ -667,6 +695,11 @@ public final class KeyboardCanvasView: UIView {
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 7).fill(with: down ? p.pressed : p.aiPill)
                 keyRect = pillRect
+            } else if key.control.hasPrefix("stroke") && (key.control != "stroke_status" || key.accent) {
+                let pillRect = keyRect.insetBy(dx: 3, dy: 7)
+                UIBezierPath(roundedRect: pillRect, cornerRadius: 8)
+                    .fill(with: down ? p.pressed : (key.accent ? p.accentPill : p.surface))
+                keyRect = pillRect
             } else if down || key.accent {
                 let vInset: CGFloat = keyRect.height >= 40 ? 7 : 3
                 let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
@@ -709,6 +742,8 @@ public final class KeyboardCanvasView: UIView {
             textColor = p.aiAccent
         } else if key.gesture == .sideScroll && key.accent {
             textColor = p.accent
+        } else if key.control.hasPrefix("stroke") && key.accent {
+            textColor = p.accent
         } else if key.plain && key.accent && (isSelectCandidate || isSelectPrediction || key.control == "clipboard_paste") {
             textColor = p.accent
         } else {
@@ -724,6 +759,10 @@ public final class KeyboardCanvasView: UIView {
                     let scale: CGFloat = key.plain ? 0.82 : 1.0
                     drawMicrophone(ctx: ctx, bounds: keyRect, scale: scale, color: scale < 1.0 ? p.muted : p.foreground)
                 }
+            } else if key.control.hasPrefix("stroke:"), let stroke = Int(key.control.dropFirst("stroke:".count)) {
+                drawStrokeIcon(ctx: ctx, stroke: stroke, center: CGPoint(x: keyRect.midX, y: keyRect.midY), size: 8, color: textColor)
+            } else if key.control == "stroke_undo" {
+                drawStrokeStatus(key.label, ctx: ctx, bounds: keyRect, color: textColor)
             } else if key.control == "mode_icon" {
                 drawInputModeIcon(ctx: ctx, bounds: key.bounds, mode: uiState.settings.chineseMode, color: p.accent)
             } else if key.control == "tool_phrases" {
@@ -766,6 +805,8 @@ public final class KeyboardCanvasView: UIView {
                     fontSize = 14.5
                 } else if key.gesture == .sideScroll {
                     fontSize = key.mutedText ? 13.5 : 14.5
+                } else if key.control.hasPrefix("stroke") {
+                    fontSize = 13
                 } else if key.plain && (isSelectCandidate || isSelectPrediction) && key.bounds.height >= 40 {
                     fontSize = 18
                 } else if key.plain && (isSelectCandidate || isSelectPrediction) {
@@ -1041,6 +1082,71 @@ public final class KeyboardCanvasView: UIView {
         ctx.strokePath()
     }
 
+    private func drawStrokeIcon(ctx: CGContext, stroke: Int, center: CGPoint, size: CGFloat, color: UIColor) {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: center.x + x * size, y: center.y + y * size)
+        }
+        let path = CGMutablePath()
+        switch stroke {
+        case 1:
+            path.move(to: point(-1, 0))
+            path.addLine(to: point(1, 0))
+        case 2:
+            path.move(to: point(0, -1))
+            path.addLine(to: point(0, 1))
+        case 3:
+            path.move(to: point(0.65, -1))
+            path.addQuadCurve(to: point(-0.85, 1), control: point(0.20, 0.40))
+        case 4:
+            path.move(to: point(-0.36, -0.40))
+            path.addLine(to: point(0.38, 0.38))
+        case 5:
+            path.move(to: point(-1, -0.70))
+            path.addLine(to: point(0.65, -0.70))
+            path.addLine(to: point(0.57, 1))
+        default:
+            return
+        }
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(2.5 * size / 8)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private func drawStrokeStatus(_ label: String, ctx: CGContext, bounds: CGRect, color: UIColor) {
+        let glyphs = ["㇐", "丨", "丿", "丶", "𠃍"]
+        let strokes = strokeFilter.strokes.suffix(3)
+        let summary = strokes.map { glyphs[$0 - 1] }.joined()
+        guard !summary.isEmpty, let range = label.range(of: summary) else {
+            drawLabel(label, in: bounds, size: 13, color: color, bold: true, shrink: true)
+            return
+        }
+        let before = String(label[..<range.lowerBound]) as NSString
+        let after = String(label[range.upperBound...]) as NSString
+        let font = UIFont.boldSystemFont(ofSize: 13 * theme.fontScale)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let beforeSize = before.size(withAttributes: attributes)
+        let afterSize = after.size(withAttributes: attributes)
+        let step: CGFloat = 13
+        let groupWidth = beforeSize.width + CGFloat(strokes.count) * step + afterSize.width
+        let scale = min(1, max(0, bounds.width - 6) / groupWidth)
+        ctx.saveGState()
+        ctx.translateBy(x: bounds.midX, y: bounds.midY)
+        ctx.scaleBy(x: scale, y: scale)
+        let start = -groupWidth / 2
+        before.draw(at: CGPoint(x: start, y: -beforeSize.height / 2), withAttributes: attributes)
+        for (index, stroke) in strokes.enumerated() {
+            let x = start + beforeSize.width + (CGFloat(index) + 0.5) * step
+            drawStrokeIcon(ctx: ctx, stroke: stroke, center: CGPoint(x: x, y: 0), size: 4.5, color: color)
+        }
+        after.draw(at: CGPoint(x: start + beforeSize.width + CGFloat(strokes.count) * step, y: -afterSize.height / 2), withAttributes: attributes)
+        ctx.restoreGState()
+    }
+
     private func drawBackspaceIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
         let cx = bounds.midX
         let cy = bounds.midY
@@ -1202,7 +1308,7 @@ public final class KeyboardCanvasView: UIView {
                 return
             }
 
-            if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background") {
+            if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background" && hit.control != "stroke_status") {
                 triggerHaptic()
             }
             let press = ActivePress(touch: touch, key: hit, point: pt)
@@ -1396,7 +1502,22 @@ public final class KeyboardCanvasView: UIView {
 
         if key.control == "expand" {
             expanded.toggle()
+            if strokeFilter.active { stripOffset = 0 }
+            strokeFilter = StrokeFilter()
+            gridOffset = 0
             rebuildKeys()
+            return
+        }
+        if key.control.hasPrefix("stroke") {
+            guard expanded, panel == MigalaPanels.chinese, uiState.voiceStatus.isEmpty,
+                  uiState.composition.supportsStrokeFilter(in: uiState.settings.chineseMode) else { return }
+            let next = strokeFilter.afterControl(key.control, syllables: uiState.composition.syllableCount)
+            if next != strokeFilter {
+                strokeFilter = next
+                stripOffset = 0
+                gridOffset = 0
+                rebuildKeys()
+            }
             return
         }
         if key.control == "shift" {
@@ -1424,6 +1545,8 @@ public final class KeyboardCanvasView: UIView {
         if let action = key.action {
             if case .select = action, expanded {
                 expanded = false
+                if strokeFilter.active { stripOffset = 0 }
+                strokeFilter = StrokeFilter()
                 gridOffset = 0
             }
             onAction?(action)

@@ -162,9 +162,214 @@ func runAllChecks() throws {
     verify(bridge.selectCandidate(0), "selectCandidate(0) should succeed")
     verify(bridge.snapshot()?.committedText == "中国", "Committed text should be 中国")
 
-    for ch in "96" { bridge.inputKey(ch) }
-    verify(bridge.snapshot()?.composition.pinyinChoices.contains(where: { $0.spelling == "xiong" }) == true, "96 should map xiong")
     bridge.clear()
+    verify(bridge.setContext(nil), "Clear context for the stroke probe")
+    for ch in "4694" { bridge.inputKeyDeferred(ch) }
+    guard let meeting = bridge.snapshot()?.composition else { verify(false, "Missing stroke probe composition"); return }
+    let strokeLayout = KeyboardLayoutEngine()
+    func strokeKeys(_ composition: Composition, filter: StrokeFilter = StrokeFilter(), expanded: Bool = true,
+                  panel: String = MigalaPanels.chinese, width: CGFloat = 320, height: CGFloat = 266,
+                  settings: KeyboardSettings = KeyboardSettings(), voiceStatus: String = "") -> [LayoutKey] {
+        strokeLayout.build(panel: panel, width: width, height: height,
+                         state: KeyboardUiState(composition: composition, settings: settings, voiceStatus: voiceStatus),
+                         expanded: expanded, strokeFilter: filter, candidateWidth: { _ in 56 })
+    }
+    func selections(_ keys: [LayoutKey], _ gesture: KeyGestureKind = .gridScroll) -> [(Int, Candidate)] {
+        keys.compactMap { key in
+            guard key.gesture == gesture, case let .select(index, candidate) = key.action else { return nil }
+            return (index, candidate)
+        }
+    }
+    let clear = StrokeFilter()
+    let leftFalling = clear.afterControl("stroke:3", syllables: 2)
+    let second = leftFalling.afterControl("stroke:2", syllables: 3)
+    let third = second.afterControl("stroke:5", syllables: 3)
+    verify(third.strokes == [3, 2, 5], "Strokes accumulate at successive character positions")
+    verify(third.afterControl("stroke:3", syllables: 3) == third, "The picker stops at the final character")
+    verify(third.afterControl("stroke_undo", syllables: 3) == second, "Undo removes only the last stroke")
+    verify(third.afterControl("stroke_clear", syllables: 3) == clear, "Clear resets all strokes")
+    verify(!strokeKeys(meeting, filter: leftFalling, expanded: false).contains { $0.control.hasPrefix("stroke") }, "Collapsed candidates have no stroke controls")
+    verify(selections(strokeKeys(meeting)).first?.1.text == "回忆", "Unfiltered list preserves rank")
+    let meetingKeys = strokeKeys(meeting, filter: leftFalling)
+    let filtered = selections(meetingKeys)
+    verify(filtered.first?.1.text == "会议", "The first stroke is enough to bring 会议 to the top")
+    verify(!filtered.contains { $0.1.text == "回忆" }, "Left-falling stroke filter excludes 回忆")
+    verify(selections(meetingKeys, .stripScroll).map { $0.0 } == Array(filtered.prefix(selections(meetingKeys, .stripScroll).count)).map { $0.0 },
+           "Strip and grid share candidate order")
+    verify(meetingKeys.contains { $0.control == "stroke_undo" && $0.label.hasPrefix("第2字") }, "First stroke advances to the second character")
+    let both = leftFalling.afterControl("stroke:4", syllables: 2)
+    let bothKeys = strokeKeys(meeting, filter: both)
+    let bothFiltered = selections(bothKeys)
+    verify(!bothFiltered.contains { ["柜子", "回忆"].contains($0.1.text) }, "Second stroke narrows the first result without bringing back mismatches")
+    verify(!bothKeys.contains { $0.control.hasPrefix("stroke:") }, "The final stroke folds the picker into one row")
+    guard let (meetingIndex, meetingCandidate) = bothFiltered.first(where: { $0.1.text == "会议" }) else {
+        verify(false, "Left-falling stroke grid must contain 会议 at 320pt"); return
+    }
+    verify(meeting.candidates[meetingIndex] == meetingCandidate, "Filtered grid retains the raw engine index")
+    verify(bridge.selectCandidate(meetingIndex), "Select filtered candidate through the native bridge")
+    verify(bridge.snapshot()?.committedText == "会议", "Filtered candidate commits 会议")
+
+    for ch in "96" { bridge.inputKey(ch) }
+    guard let next = bridge.snapshot()?.composition else { verify(false, "Missing next composition"); return }
+    verify(next.pinyinChoices.contains { $0.spelling == "xiong" }, "96 should map xiong in the next word")
+    verify(selections(strokeKeys(next, expanded: false), .stripScroll).first?.1 == next.candidates.first,
+           "The next word uses the native candidate order")
+    bridge.clear()
+    verify(bridge.setContext(nil), "Clear context before checking 说服")
+    for ch in "8638" { bridge.inputKeyDeferred(ch) }
+    guard let persuade = bridge.snapshot()?.composition,
+          let rawIndex = persuade.candidates.firstIndex(where: { $0.text == "说服" && $0.pinyin == "shui fu" }) else {
+        verify(false, "8638 should contain 说服 with the existing dictionary reading shui fu"); return
+    }
+    let dot = clear.afterControl("stroke:4", syllables: 2)
+    let persuadeFilter = dot.afterControl("stroke:3", syllables: 2)
+    let persuadeKeys = strokeKeys(persuade, filter: persuadeFilter)
+    let maxGridOffset = strokeLayout.gridLimit
+    let resultIndices = [CGFloat.zero, maxGridOffset].flatMap { offset in
+        selections(strokeLayout.build(panel: MigalaPanels.chinese, width: 320, height: 266,
+                                    state: KeyboardUiState(composition: persuade), expanded: true, gridOffset: offset,
+                                    strokeFilter: persuadeFilter, candidateWidth: { _ in 56 })).map { $0.0 }
+    }
+    verify(persuadeKeys.contains { $0.control == "stroke_clear" } && resultIndices.contains(rawIndex),
+           "Text-based filtering selects 说服 regardless of its dictionary reading")
+    verify(bridge.selectCandidate(rawIndex), "Select the retained 说服 through the native bridge")
+    verify(bridge.snapshot()?.committedText == "说服", "Retained phrase commits 说服")
+    bridge.clear()
+    verify(bridge.setContext(nil), "Clear context after stroke checks")
+
+    let known = Candidate(text: "会议", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
+    let unknown = Candidate(text: "🙂议", pinyin: "yi yi", kind: .word, consumedSyllables: 2)
+    let prefix = Candidate(text: "回", pinyin: "hui", kind: .prefix, consumedSyllables: 1)
+    let ext = Candidate(text: "X", pinyin: "x", kind: .extension, consumedSyllables: 2)
+    let unaligned = Candidate(text: "回忆录", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
+    let words = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [unknown, prefix, ext, known, unaligned])
+    let filteredWords = strokeKeys(words, filter: leftFalling)
+    verify(selections(filteredWords).map { $0.0 } == [3, 0, 4, 1], "Matches precede unknowns, unaligned text and segmented entries")
+    verify(selections(filteredWords, .stripScroll).map { $0.0 } == [3, 0, 4, 1], "Strip preserves the same candidate identities")
+    verify(filteredWords.contains { $0.control == "stroke:4" }, "The next character can still be filtered")
+    let variant = Candidate(text: "会以", pinyin: "hui yi", kind: .word, consumedSyllables: 2)
+    let variants = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [variant])
+    for key in ["stroke:2", "stroke:5"] {
+        verify(selections(strokeKeys(variants, filter: leftFalling.afterControl(key, syllables: 2))).first?.1 == variant,
+               "Both first-stroke variants match 以")
+    }
+    let only = Composition(preedit: "4694", digits: [4, 6, 9, 4], candidates: [known])
+    for (width, height, hand) in [(CGFloat(320), CGFloat(240), OneHandedMode.off), (360, 266, .off), (390, 200, .off), (320, 200, .right)] {
+        let settings = KeyboardSettings(oneHanded: hand)
+        let picker = strokeKeys(only, width: width, height: height, settings: settings)
+        let buttons = picker.filter { $0.control.hasPrefix("stroke:") }
+        verify(buttons.count == 5, "The picker exposes all five strokes")
+        for button in buttons {
+            verify(button.bounds.width >= 44 && button.bounds.height == 44, "Stroke targets meet the 44pt touch area")
+            for y in [button.bounds.minY + 4, button.bounds.maxY - 4] {
+                let point = CGPoint(x: button.bounds.midX, y: y)
+                verify(picker.reversed().first { $0.bounds.contains(point) && ($0.clip?.contains(point) ?? true) }?.control == button.control,
+                       "A tap near either edge still reaches the stroke button")
+            }
+        }
+        let empty = strokeKeys(only, filter: dot.afterControl("stroke:4", syllables: 2), width: width, height: height, settings: settings)
+        verify(selections(empty).isEmpty && selections(empty, .stripScroll).isEmpty, "Known mismatch empties both candidate views")
+        verify(empty.first { $0.control == "candidate_grid_background" }?.bounds.minY == 94, "Selected filter uses one row")
+        guard let emptyKey = empty.first(where: { $0.control == "stroke_clear_empty" }) else {
+            verify(false, "Empty results offer tap to clear"); return
+        }
+        verify(dot.afterControl(emptyKey.control, syllables: 2) == clear, "Empty results use the same clear action")
+    }
+    let half = Composition(preedit: "469", digits: [4, 6, 9], candidates: [known])
+    for keys in [strokeKeys(half, filter: dot),
+                 strokeKeys(only, filter: dot, settings: KeyboardSettings(chineseMode: .t9Quanpin)),
+                 strokeKeys(only, filter: dot, panel: MigalaPanels.fullPinyin, settings: KeyboardSettings(chineseMode: .qwertyQuanpin)),
+                 strokeKeys(only, filter: dot, panel: MigalaPanels.english)] {
+        verify(!keys.contains { $0.control.hasPrefix("stroke") }, "Only complete T9 Shuangpin exposes stroke controls")
+        verify(selections(keys).first?.1 == known, "Disabled filtering keeps native candidate order")
+    }
+    verify(!strokeKeys(only, filter: dot, voiceStatus: "正在识别").contains { $0.control.hasPrefix("stroke") }, "Voice panel hides stroke controls")
+
+    for ch in "8146814681" { verify(bridge.inputKeyDeferred(ch), "Enter the five-slot composition") }
+    guard let five = bridge.snapshot()?.composition else { verify(false, "Missing five-slot composition"); return }
+    verify(bridge.inputKeyDeferred("4"), "Enter the first key of slot six")
+    guard let halfSix = bridge.snapshot()?.composition else { verify(false, "Missing half-code for slot six"); return }
+    verify(bridge.inputKeyDeferred("6"), "Enter the second key of slot six")
+    guard let six = bridge.snapshot()?.composition else { verify(false, "Missing six-slot composition"); return }
+    let retained = StrokeFilter().afterControl("stroke:2", syllables: five.syllableCount)
+    verify(halfSix.preservesStrokeFilter(from: five) && six.preservesStrokeFilter(from: halfSix) && six.preservesStrokeFilter(from: five),
+           "Delayed digit updates keep an expanded picker whether the half-code snapshot is rendered or skipped")
+    verify(!strokeKeys(halfSix, filter: retained).contains { $0.control.hasPrefix("stroke") }
+           && strokeKeys(six, filter: retained).contains { $0.control == "stroke_undo" && $0.label.contains("第2字") },
+           "The retained stroke becomes visible again when slot six is complete")
+
+    let strokeLabels = ["㇐", "丨", "丿", "丶", "𠃍"]
+    let rightHanded = KeyboardSettings(oneHanded: .right)
+    let probes = [
+        ("8146469458", "中国回忆录", [2, 2, 2, 4, 5]),
+        ("814646945891", "中国回忆具有", [2, 2, 2, 4, 2, 1]),
+        ("81464694589129", "中国回忆录右边", [2, 2, 2, 4, 5, 1, 5]),
+        (String(repeating: "8146", count: 15) + "4694", String(repeating: "中国", count: 15) + "回忆",
+         Array(repeating: 2, count: 31) + [4]),
+    ]
+    for (code, expected, strokes) in probes {
+        let length = expected.count
+        verify(bridge.clear() && bridge.setContext(nil), "Start a fresh \(length)-slot composition")
+        for ch in code.dropLast() { verify(bridge.inputKeyDeferred(ch), "Enter MiGaLa3 digit \(ch)") }
+        guard let pending = bridge.snapshot()?.composition, let last = code.last else {
+            verify(false, "Missing half-code before slot \(length)"); return
+        }
+        verify(!strokeKeys(pending, settings: rightHanded).contains { $0.control.hasPrefix("stroke") },
+               "A pending half-code does not expose stroke controls")
+        verify(bridge.inputKeyDeferred(last), "Complete slot \(length)")
+        if length == 32 { verify(bridge.inputKeyDeferred("8"), "Probe the first digit beyond the limit") }
+        guard let complete = bridge.snapshot()?.composition else { verify(false, "Missing complete composition"); return }
+        guard let raw = complete.candidates.enumerated().first(where: { $0.element.text == expected }) else {
+            verify(false, "Missing \(expected) for \(code); got \(complete.candidates.prefix(8).map(\.text))"); return
+        }
+        verify(complete.preservesStrokeFilter(from: pending) && !pending.preservesStrokeFilter(from: complete)
+               && !Composition().preservesStrokeFilter(from: complete) && complete.digits == code.compactMap(\.wholeNumberValue)
+               && complete.syllableCount == length && raw.element.consumedSyllables == length,
+               "Native digit count and candidate consumption agree at \(length) slots")
+        var filter = StrokeFilter()
+        for slot in 0..<length {
+            let keys = strokeKeys(complete, filter: filter, settings: rightHanded)
+            let buttons = keys.filter { $0.control.hasPrefix("stroke:") }
+            verify(buttons.map(\.label) == strokeLabels, "All five strokes appear at slot \(slot + 1) of \(length)")
+            verify(keys.contains { $0.label.contains("第\(slot + 1)字") }, "Picker identifies the current character")
+            let stroke = buttons[strokes[slot] - 1]
+            let point = CGPoint(x: stroke.bounds.midX, y: stroke.bounds.midY)
+            verify(keys.reversed().first { $0.bounds.contains(point) && ($0.clip?.contains(point) ?? true) }?.control == stroke.control,
+                   "The narrow layout routes the tap to the stroke button")
+            filter = filter.afterControl(stroke.control, syllables: complete.syllableCount)
+        }
+        let selected = strokeKeys(complete, filter: filter, settings: rightHanded)
+        verify(!selected.contains { $0.control.hasPrefix("stroke:") } && selected.contains { $0.control == "stroke_clear" },
+               "Only the completed selection folds the picker")
+        verify(selections(selected).contains { $0.0 == raw.offset && $0.1 == raw.element }, "Filtering preserves the original engine index")
+        let wrongStroke = strokes[0] == 1 ? 2 : 1
+        let rejected = strokeKeys(complete, filter: StrokeFilter().afterControl("stroke:\(wrongStroke)", syllables: length),
+                                  height: 6_000, settings: rightHanded)
+        verify(!selections(rejected).contains { $0.0 == raw.offset }, "A known mismatch removes the full-span candidate")
+        verify(bridge.selectCandidateDeferred(raw.offset) && bridge.snapshot()?.committedText == raw.element.text
+               && bridge.snapshot()?.composition.digits.isEmpty == true, "Selecting the full-span candidate consumes exactly the buffer")
+        for ch in "81" { verify(bridge.inputKeyDeferred(ch), "Start the next word") }
+        guard let nextComposition = bridge.snapshot()?.composition else { verify(false, "Missing next composition"); return }
+        verify(strokeKeys(nextComposition, settings: rightHanded).contains { $0.label.contains("第1字") },
+               "The next composition starts at its first character")
+    }
+    verify(bridge.clear() && bridge.setContext(nil), "Clear the long stroke probe")
+    for ch in "8146814681468146" { verify(bridge.inputKeyDeferred(ch), "Enter the eight-slot composition") }
+    guard let long = bridge.snapshot()?.composition,
+          let segment = long.candidates.enumerated().first(where: { $0.element.text == "中国" && $0.element.consumedSyllables == 2 }) else {
+        verify(false, "Missing segmented entry for the long composition"); return
+    }
+    let longFilter = StrokeFilter().afterControl("stroke:3", syllables: long.syllableCount)
+    verify(selections(strokeKeys(long, filter: longFilter, height: 6_000)).contains { $0.0 == segment.offset && $0.1 == segment.element },
+           "Filtering keeps two-slot segmented selection")
+    verify(bridge.selectCandidate(segment.offset) && bridge.snapshot()?.committedText == "中国", "Segment commits its own text")
+    guard let remaining = bridge.snapshot()?.composition else { verify(false, "Missing remaining composition"); return }
+    verify(remaining.syllableCount == 6 && remaining.digits.elementsEqual(long.digits.dropFirst(4)),
+           "Selecting a two-slot segment leaves six slots")
+    verify(!remaining.preservesStrokeFilter(from: long) && strokeKeys(remaining).contains { $0.label.contains("第1字") },
+           "Segmented selection resets the picker on the remaining digits")
+    verify(bridge.clear() && bridge.setContext(nil), "Clear the segmented stroke probe")
+    print("  ✓ Stroke picker at 5, 6, 7 and 32 slots, hit geometry, original index, segmented entry, unknown strokes and variants")
 
     verify(bridge.setMode(.qwertyQuanpin), "Switch to QwertyQuanpin")
     for ch in "shan" { bridge.inputPinyin(ch) }
@@ -255,6 +460,13 @@ func runAllChecks() throws {
     for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
     waitUntil { latestState.composition.active && !latestState.composition.candidates.isEmpty }
     verify(latestState.composition.active, "Composition active for 8146")
+    let staleCandidate = Candidate(text: "中国", pinyin: "zhong huo", kind: .word, consumedSyllables: 2)
+    coord.accept(.select(index: 0, candidate: staleCandidate))
+    // Selecting the pinyin focus next gives the serial worker a visible completion marker.
+    coord.accept(.focusSlot(1))
+    waitUntil { !latestState.composition.active || latestState.composition.focusSlot == 1 }
+    verify(latestState.composition.focusSlot == 1 && editor.before.isEmpty,
+           "A stale candidate tap cannot commit the same text with a different native reading or consume the buffer")
 
     let preeditSegs = PreeditFormatter.buildSegments(for: latestState)
     verify(!preeditSegs.isEmpty, "Preedit segments built")
