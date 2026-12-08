@@ -59,6 +59,125 @@ open class ProductionCommitTest {
         }
     }
 
+    @Test fun firstStrokeFilterCommitsNativeCandidateAndLeavesNextWordUnfiltered() = Harness().use { h ->
+        h.open()
+        "4694".forEach { h.tapDigit(it.digitToInt()) }
+        val meeting = h.state().composition.candidates.indexOfFirst { it.text == "会议" && it.consumedSyllables == 2 }
+        assertTrue(meeting >= 0)
+        h.tap("∨")
+        h.tap("丿")
+        assertTrue(h.keys().none { h.label(it) == "回忆" })
+        assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
+        assertEquals("会议", h.keys().first { key ->
+            ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll" &&
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") is KeyboardAction.Select
+        }.let(h::label))
+        h.tap("丶")
+        assertTrue(h.keys().none { h.label(it) == "柜子" || h.label(it) == "回忆" })
+        h.tap("会议") { key ->
+            val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
+            select?.index == meeting && ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
+        }
+        assertEquals("abcde会议f", h.edit.text.toString())
+        h.typePhrase()
+        assertTrue(h.keys().none { ReflectionHelpers.getField<String>(it, "control").startsWith("stroke") })
+        h.tap("中国")
+        assertEquals("abcde会议中国f", h.edit.text.toString())
+    }
+
+    @Test fun firstStrokesMatchTheTextOfDifferentDictionaryReadings() = Harness().use { h ->
+        h.open()
+        "8638".forEach { h.tapDigit(it.digitToInt()) }
+        val candidates = h.state().composition.candidates
+        val rawIndex = candidates.indexOfFirst { it.text == "说服" && it.pinyin == "shui fu" }
+        assertTrue(rawIndex >= 0)
+        h.tap("∨")
+        h.tap("丶")
+        h.tap("丿")
+        h.tap("说服") { key ->
+            val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
+            select == KeyboardAction.Select(rawIndex, candidates[rawIndex]) &&
+                ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
+        }
+        assertEquals("abcde说服f", h.edit.text.toString())
+    }
+
+    @Test fun expandingBeforeTheLastDigitUpdatesKeepsTheStrokePickerOpen() = Harness().use { h ->
+        h.open(widthDp = 320)
+        "8146814681".forEach { h.tapDigit(it.digitToInt()) }
+        assertEquals(5, h.state().composition.syllableCount)
+        h.tap("4 ghi", awaitUpdate = false)
+        h.tap("6 mno", awaitUpdate = false)
+        h.tap("∨", awaitUpdate = false)
+        h.tap("丨", awaitUpdate = false)
+        h.drain()
+
+        assertEquals(6, h.state().composition.syllableCount)
+        assertTrue(h.keys().any { h.label(it) == "∧" })
+        assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
+        assertEquals(listOf("㇐", "丨", "丿", "丶", "𠃍"), h.strokeLabels())
+    }
+
+    @Test fun strokePickerReachesEveryCompleteSlotAndResetsAfterSelection() {
+        val labels = listOf("㇐", "丨", "丿", "丶", "𠃍")
+        for ((code, word, strokes) in listOf(
+            Triple("8146469458", "中国回忆录", listOf(2, 2, 2, 4, 5)),
+            Triple("814646945891", "中国回忆具有", listOf(2, 2, 2, 4, 2, 1)),
+            Triple("81464694589129", "中国回忆录右边", listOf(2, 2, 2, 4, 5, 1, 5)),
+            Triple("8146".repeat(15) + "4694", "中国".repeat(15) + "回忆", List(31) { 2 } + 4),
+        )) Harness().use { h ->
+            h.open(widthDp = 320, learn = false)
+            val length = word.length
+            code.dropLast(1).forEach { h.tapDigit(it.digitToInt()) }
+            h.tap("∨")
+            assertTrue(h.strokeLabels().isEmpty())
+            h.tap("∧")
+            h.tapDigit(code.last().digitToInt())
+            if (length == 32) h.tapDigit(8)
+            val composition = h.state().composition
+            assertEquals(code, composition.digits.joinToString(""))
+            assertEquals(length, composition.syllableCount)
+            val target = checkNotNull(composition.candidates.withIndex().firstOrNull { (_, item) ->
+                item.consumedSyllables == length && item.text == word
+            }) { "Missing $word for $code, got ${composition.candidates.take(8).map { it.text }}" }
+            h.tap("∨")
+            assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
+            for ((slot, stroke) in strokes.withIndex()) {
+                assertEquals(labels, h.strokeLabels())
+                val mask = MigalaNative.candidateFirstStrokes(target.value.text, slot)
+                assertTrue(mask and (1 shl (stroke - 1)) != 0)
+                h.tap(labels[stroke - 1])
+                if (slot + 1 < length) assertTrue(h.keys().any { h.label(it).startsWith("第${slot + 2}字") })
+            }
+            assertTrue(h.strokeLabels().isEmpty())
+            h.tap(target.value.text) { key ->
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(target.index, target.value)
+            }
+            assertEquals("abcde${target.value.text}f", h.edit.text.toString())
+            assertTrue(h.state().composition.digits.isEmpty())
+            assertTrue(h.strokeLabels().isEmpty())
+            h.typePhrase()
+            h.tap("∨")
+            assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
+        }
+    }
+
+    @Test fun segmentedSelectionRestartsStrokeSlotsOnTheUnconsumedDigits() = Harness().use { h ->
+        h.open(widthDp = 320)
+        "8146".repeat(4).forEach { h.tapDigit(it.digitToInt()) }
+        val segment = h.state().composition.candidates.withIndex().first { it.value.text == "中国" && it.value.consumedSyllables == 2 }
+        h.tap("∨")
+        h.tap("丿")
+        h.tap(segment.value.text) { key ->
+            ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(segment.index, segment.value)
+        }
+        assertEquals("abcde中国f", h.edit.text.toString())
+        assertEquals("8146".repeat(3), h.state().composition.digits.joinToString(""))
+        assertTrue(h.strokeLabels().isEmpty())
+        h.tap("∨")
+        assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
+    }
+
     @Test fun threeModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
         h.open()
         // 1. T9Shuangpin default: type 8146 + tap 空格 confirms "中国" (P0-1)
@@ -266,7 +385,7 @@ open class ProductionCommitTest {
         lateinit var edit: EditText
         lateinit var input: CountingConnection
 
-        fun open(limit: Int? = null) {
+        fun open(limit: Int? = null, widthDp: Int = 400, learn: Boolean = true) {
             val info = EditorInfo()
             edit = EditText(app).apply {
                 inputType = InputType.TYPE_CLASS_TEXT
@@ -276,13 +395,14 @@ open class ProductionCommitTest {
             }
             val real = checkNotNull(edit.onCreateInputConnection(info))
             assertTrue(info.extras == null || info.extras.isEmpty)
+            if (!learn) info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             info.initialSelStart = 5
             info.initialSelEnd = 5
             input = CountingConnection(real)
             ReflectionHelpers.setField(service, "mStartedInputConnection", input)
             service.onStartInput(info, false)
             service.onStartInputView(info, false)
-            val width = (400 * app.resources.displayMetrics.density).toInt()
+            val width = (widthDp * app.resources.displayMetrics.density).toInt()
             view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             view.layout(0, 0, width, view.measuredHeight)
@@ -309,10 +429,13 @@ open class ProductionCommitTest {
 
         fun keys(): List<Any> = ReflectionHelpers.getField(view.getChildAt(0), "keys")
         fun label(key: Any): String = ReflectionHelpers.getField(key, "label")
+        fun strokeLabels(): List<String> = keys().filter {
+            ReflectionHelpers.getField<String>(it, "control").startsWith("stroke:")
+        }.map(::label)
 
         fun state(): KeyboardUiState = ReflectionHelpers.getField(coordinator, "state")
 
-        fun tap(label: String, matches: (Any) -> Boolean = { true }) {
+        fun tap(label: String, awaitUpdate: Boolean = true, matches: (Any) -> Boolean = { true }) {
             val child = view.getChildAt(0)
             fun visibleKey() = keys().firstOrNull { key ->
                 if (label(key) != label || !matches(key)) return@firstOrNull false
@@ -346,7 +469,7 @@ open class ProductionCommitTest {
                 val event = MotionEvent.obtain(time, time, action, bounds.centerX(), bounds.centerY(), 0)
                 try { assertTrue(child.dispatchTouchEvent(event)) } finally { event.recycle() }
             }
-            drain()
+            if (awaitUpdate) drain()
         }
 
         fun drain() {

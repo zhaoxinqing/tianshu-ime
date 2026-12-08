@@ -13,21 +13,21 @@
 
 ## 主要功能
 
-- **中文输入**　支持九宫格天枢双拼（兼容米旮旯 3 键位）、九宫格全拼和 26 键全拼，可整句输入、使用简拼和逐字改音。
+- **中文输入**　支持九宫格天枢双拼（兼容米旮旯 3 键位）、九宫格全拼和 26 键全拼，可整句输入、使用简拼和逐字改音。九宫格双拼输完完整编码后，展开候选可逐字按首笔筛选。
 - **中英混输**　支持英文补全和常见拼写纠错。用户词库在本机学习，可手动备份和导入。
 - **端侧文字重排**　使用上下文调整候选顺序。导入可选的文字重排模型后即可启用，基础打字可直接使用内置词库。
 - **按需离线语音**　Android 使用本地导入的语音模型，iOS 使用系统离线中文语音包。
 
 ## 下载
 
-当前版本为 **[v1.2.6](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.6)**。
+当前版本为 **[v1.2.8](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.8)**。
 
 | 文件 | 用途 |
 | --- | --- |
-| [Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.6/tianshu-ime-v1.2.6-release.apk) | 正式签名安装包，适用于 Android 8.0 及以上 |
-| [iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.6/TianshuIME-iOS-v1.2.6-build131.ipa) | Build 131，适用于 iOS 16.0 及以上 |
-| [文字重排模型 ZIP](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.6/tianshu-qwen3-distil-q4.zip) | 双端通用，按需导入，约 19 MiB |
-| [SHA256SUMS.txt](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.6/SHA256SUMS.txt) | APK、IPA 和模型 ZIP 的 SHA-256 校验值 |
+| [Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.8/tianshu-ime-v1.2.8-release.apk) | 正式签名安装包，适用于 Android 8.0 及以上 |
+| [iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.8/TianshuIME-iOS-v1.2.8-build137.ipa) | Build 137，适用于 iOS 16.0 及以上，需用 SideStore 等工具重签安装 |
+| [文字重排模型 ZIP](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.8/tianshu-qwen3-distil-q4.zip) | 双端通用，按需导入，约 19 MiB |
+| [SHA256SUMS.txt](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.8/SHA256SUMS.txt) | APK、IPA 和模型 ZIP 的 SHA-256 校验值 |
 
 ## 快速开始
 
