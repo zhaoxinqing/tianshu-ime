@@ -22,6 +22,7 @@ internal class ImePreferences(context: Context) {
         val phrases = parsePhrases(preferences.getString(QuickPhrasesKey, null))
         return KeyboardSettings(
             showKeyHints = preferences.getBoolean(ShowKeyHints, true),
+            shuangpinHints = preferences.getBoolean(ShuangpinHints, true),
             haptics = preferences.getBoolean(Haptics, true),
             hapticStrength = preferences.getInt(HapticStrength, 2).coerceIn(1, 3),
             heightPercent = preferences.getInt(HeightPercent, 100).coerceIn(75, 130),
@@ -38,9 +39,19 @@ internal class ImePreferences(context: Context) {
 
     fun setChineseMode(mode: ChineseInputMode) {
         preferences.edit()
+            .apply { if (mode.isShuangpin26) putInt(LastShuangpin, mode.nativeCode) }
             .putInt(ChineseMode, mode.nativeCode)
             .putBoolean(FullPinyin, mode == ChineseInputMode.QwertyQuanpin)
             .apply()
+    }
+
+    fun cycleChineseMode() {
+        val last = ChineseInputMode.fromCode(preferences.getInt(LastShuangpin, ChineseInputMode.Xiaohe.nativeCode))
+        setChineseMode(settings().chineseMode.next(last))
+    }
+
+    fun toggleShuangpinHints() {
+        preferences.edit().putBoolean(ShuangpinHints, !settings().shuangpinHints).apply()
     }
 
     fun setThemePreset(preset: ImeThemePreset) {
@@ -76,6 +87,8 @@ internal class ImePreferences(context: Context) {
 
     companion object {
         const val ChineseMode = "chineseMode"
+        const val ShuangpinHints = "shuangpinHints"
+        private const val LastShuangpin = "lastShuangpin"
         const val FullPinyin = "fullPinyin"
         const val NeuralRerank = "neuralRerankEnabled"
         const val NextWordPrediction = "nextWordPredictionEnabled"

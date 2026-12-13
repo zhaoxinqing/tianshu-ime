@@ -1,6 +1,7 @@
 package org.zacard.migalaime.ui
 
 import android.graphics.RectF
+import org.json.JSONObject
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.CandidateKind
 import org.zacard.migalaime.spi.ChineseInputMode
@@ -8,6 +9,7 @@ import org.zacard.migalaime.spi.Composition
 import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardUiState
+import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.Panels
 
@@ -58,6 +60,8 @@ internal class KeyboardLayout(
     private val candidateStrokes: (String, Int) -> Int,
 ) {
     private val keys = mutableListOf<Key>()
+    private var hintMode: ChineseInputMode? = null
+    private var qwertyHints = JSONObject()
     val headerHeight = KEYBOARD_HEADER_DP * dp
     val preeditHeight = PREEDIT_DP * dp
     var sideLimit = 0f
@@ -729,23 +733,41 @@ internal class KeyboardLayout(
         val top = headerHeight
         val row = (height - top).coerceAtLeast(0f) / 4f
         val unit = width / 10f
-        listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { line, letters ->
+        val mode = state.settings.chineseMode
+        val double = mode.isShuangpin26
+        if (double && hintMode != mode) {
+            qwertyHints = JSONObject(MigalaNative.qwertyHints(mode))
+            hintMode = mode
+        }
+        val raw = state.composition.preedit.replace("'", "")
+        val pending = double && raw.length % 2 == 1
+        val show = double && state.settings.shuangpinHints
+        val hints = if (show) qwertyHints.optJSONObject(if (pending) raw.takeLast(1) else "") else null
+        val middle = if (double && qwertyHints.optJSONObject("")?.has(";") == true) "asdfghjkl;" else "asdfghjkl"
+        listOf("qwertyuiop", middle, "zxcvbnm").forEachIndexed { line, letters ->
             val start = (width - letters.length * unit) / 2f
             letters.forEachIndexed { index, letter ->
-                val ch = if (shift == Shift.Lower) letter else letter.uppercaseChar()
+                val ch = if (double || shift == Shift.Lower) letter else letter.uppercaseChar()
                 val sec = qwertyRowSecondary.getOrNull(line)?.getOrNull(index)
+                val hint = hints?.optString(letter.toString()).orEmpty()
                 keys += Key(
                     ch.toString(),
                     RectF(start + index * unit, top + line * row, start + (index + 1) * unit, top + (line + 1) * row),
                     KeyboardAction.Pinyin(ch),
                     secondaryAction = sec?.let { KeyboardAction.Text(it) },
-                    cornerHint = if (state.settings.showKeyHints && line == 0) sec.orEmpty() else "",
+                    hint = hint,
+                    cornerHint = if (!show && state.settings.showKeyHints && line == 0) sec.orEmpty() else "",
+                    control = if (show) "sp_letter" else "",
+                    accent = pending && hint.isNotEmpty(),
                 )
             }
         }
         // Seamless Chinese+English mixed input: when idle or shifted, expose iOS Shift (`⇧`) so user can type
         // capitalized English (`iPhone`, `WiFi`, `OK`) directly; when composing lowercase Chinese, expose `分词` (`'`).
-        if (!state.composition.active || shift != Shift.Lower) {
+        if (double && (pending || !state.composition.active)) {
+            keys += Key("助记", RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row),
+                KeyboardAction.ToggleShuangpinHints, accent = show)
+        } else if (!double && (!state.composition.active || shift != Shift.Lower)) {
             keys += Key(
                 if (shift == Shift.Caps) "⇪" else "⇧",
                 RectF(0f, top + 2 * row, unit * 1.5f, top + 3 * row),

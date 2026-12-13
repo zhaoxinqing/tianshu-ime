@@ -87,7 +87,7 @@ pub(crate) fn decode(
             last_committed_static_id.map_or(PreviousWord::Start, |id| PreviousWord::Word(Some(id)))
         });
     match session.mode {
-        InputMode::T9Shuangpin => {
+        InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
             decode_shuangpin(session, scheme, dictionary, user_cache, previous)
         }
         InputMode::T9Quanpin => {
@@ -184,26 +184,21 @@ fn decode_shuangpin(
     user_cache: &UserCache,
     previous: PreviousWord,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
-    let size = session.digits.len().div_ceil(2);
+    let size = session.total_units().div_ceil(2);
     if size == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
-    let slots: Vec<Vec<(SyllableId, f32)>> = session
-        .digits
-        .chunks(2)
-        .enumerate()
-        .map(|(slot, pair)| {
+    let slots: Vec<Vec<(SyllableId, f32)>> = (0..size)
+        .map(|slot| {
             if let Some(&(_, id)) = session.locks.iter().find(|(index, _)| *index == slot) {
                 return vec![(id, 0.0)];
             }
-            let base = session
-                .pair(slot)
-                .map_or_else(|| scheme.prefix(pair[0]), |pair| scheme.decode(pair));
+            let base = session.shuangpin_options(scheme, slot);
             expand_slot_syllables(base, session.fuzzy)
         })
         .collect();
 
-    let completed = session.digits.len() / 2;
+    let completed = session.total_units() / 2;
     // Never return None when completed >= 1: even when all slots are locked, keep the
     // focused or last completed slot active so the left pinyin column never disappears
     // and the user can always re-select/change a locked syllable!
@@ -269,10 +264,8 @@ fn decode_shuangpin(
             .find(|(idx, _)| *idx == slot)
             .map(|&(_, id)| id);
         // Always enumerate ALL valid syllables for `slot` (even if locked) so user can re-pick!
-        let all_for_slot = session
-            .pair(slot)
-            .map(|p| expand_slot_syllables(scheme.decode(p), session.fuzzy))
-            .unwrap_or_else(|| slots[slot].clone());
+        let all_for_slot =
+            expand_slot_syllables(session.shuangpin_options(scheme, slot), session.fuzzy);
         let mut ranked: Vec<_> = all_for_slot
             .iter()
             .map(|&(id, fuz_pen)| {
@@ -319,10 +312,12 @@ fn decode_shuangpin(
         ranked
     });
     let mut results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
-        (node_end * 2).min(session.digits.len())
+        (node_end * 2).min(session.total_units())
     });
     promote_shuangpin_per_char_selection(session, dictionary, user_cache, size, &mut results);
-    inject_t9_english(&session.digits, &mut results);
+    if session.mode == InputMode::T9Shuangpin {
+        inject_t9_english(&session.digits, &mut results);
+    }
     Ok((results, pinyin_candidates))
 }
 
@@ -344,7 +339,7 @@ fn promote_shuangpin_per_char_selection(
     if size < 2 || results.is_empty() {
         return;
     }
-    let total_units = session.digits.len();
+    let total_units = session.total_units();
     let completed = total_units / 2;
 
     // Part A: If user actively focused or locked a non-zero completed slot `k > 0` on a 3+ syllable

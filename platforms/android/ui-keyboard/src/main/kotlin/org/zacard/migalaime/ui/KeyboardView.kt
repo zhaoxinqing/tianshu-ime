@@ -158,6 +158,7 @@ internal class KeyboardView(
     private val pressed = Color.parseColor(if (dark) "#636366" else "#BCC1CC")
     private val selected = Color.parseColor(if (dark) "#3A3A3C" else "#E2E6EE")
     private val accentPill = Color.argb(if (dark) 56 else 34, Color.red(accent), Color.green(accent), Color.blue(accent))
+    private val shuangpinInk = Color.parseColor(if (dark) "#E0E0E6" else "#424752")
     private val aiPill = Color.parseColor(if (dark) "#2E234E" else "#EDE9FE")
     private val aiAccent = Color.parseColor(if (dark) "#C4B5FD" else "#6D28D9")
     private val typoOrange = Color.parseColor(if (dark) "#FBBF24" else "#D97706")
@@ -344,7 +345,16 @@ internal class KeyboardView(
             return
         }
         val mode = state.settings.chineseMode
-        if (mode == ChineseInputMode.T9Shuangpin) {
+        if (mode.isShuangpin26) {
+            val raw = composition.preedit.replace("'", "")
+            val readings = composition.candidates.firstOrNull()?.pinyin.orEmpty().split(' ')
+            preeditSegments = raw.chunked(2).take(raw.length / 2).mapIndexed { index, code ->
+                val locked = composition.locks[index]
+                PreeditSeg(locked ?: readings.getOrNull(index)?.ifEmpty { code } ?: code,
+                    locked = locked != null, focused = composition.focusSlot == index)
+            }
+            pendingInitialLabel = if (raw.length % 2 == 1) raw.takeLast(1) else ""
+        } else if (mode == ChineseInputMode.T9Shuangpin) {
             val pairs = composition.digits.chunked(2)
             val pending = pairs.lastOrNull()?.singleOrNull()
             val completed = if (pending == null) pairs else pairs.dropLast(1)
@@ -600,6 +610,10 @@ internal class KeyboardView(
                 else -> surface
             }
             canvas.drawRoundRect(bounds, radius, radius, paint)
+            if (!down && key.accent && (key.control == "sp_letter" || key.action == KeyboardAction.ToggleShuangpinHints)) {
+                paint.color = accentPill
+                canvas.drawRoundRect(bounds, radius, radius, paint)
+            }
         } else {
             when {
                 key.control == "ai_badge" -> {
@@ -683,7 +697,24 @@ internal class KeyboardView(
             key.plain && key.accent && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "clipboard_paste") -> accent
             else -> foreground
         }
-        if (key.hint.isEmpty()) {
+        if (key.control == "sp_letter") {
+            val onset = key.hint.substringBefore('\n', "")
+            val rhyme = key.hint.substringAfter('\n')
+            val stacked = onset.isEmpty() && rhyme.length > 4
+            val height = (bounds.height() * 0.24f).coerceAtMost(11.5f * dp)
+            val top = bounds.top + height
+            val split = bounds.bottom - height
+            val size = minOf(10f, height * 0.96f / dp)
+            fun line(label: String, start: Float, end: Float, size: Float, ink: Int, bold: Boolean = false) {
+                labelBounds.set(bounds.left - 2.5f * dp, start, bounds.right + 2.5f * dp, end)
+                drawLabel(canvas, label, labelBounds, size, ink, bold = bold, shrink = true)
+            }
+            if (onset.isNotEmpty()) line(onset, bounds.top, top, size, if (dark) Color.WHITE else accent, true)
+            if (stacked) line(rhyme.substringBefore('/'), bounds.top, top, size, shuangpinInk)
+            line(key.label, top, split, minOf(20f, (split - top) * 0.96f / dp), foreground, key.accent)
+            line(if (stacked) rhyme.substringAfter('/') else rhyme, split, bounds.bottom, size,
+                if (key.accent) foreground else shuangpinInk, key.accent)
+        } else if (key.hint.isEmpty()) {
             when {
                 key.control.startsWith("stroke:") -> {
                     val stroke = key.control.substringAfter(':').toIntOrNull() ?: 0
@@ -748,6 +779,7 @@ internal class KeyboardView(
                         key.plain && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) -> 17.5f
                         key.plain -> 16.5f
                         key.action == KeyboardAction.Enter -> 16f
+                        key.action == KeyboardAction.ToggleShuangpinHints -> 13f
                         key.action == KeyboardAction.Clear ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Return ||
                             key.action == KeyboardAction.Pinyin('\'') -> 14f
@@ -770,7 +802,7 @@ internal class KeyboardView(
                         bold = key.action == KeyboardAction.Enter ||
                             (key.plain && (key.accent || key.aiHighlight)) ||
                             (key.gesture == Gesture.SideScroll && !key.mutedText),
-                        shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
+                        shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear || key.action == KeyboardAction.ToggleShuangpinHints ||
                             key.control.startsWith("tab") || key.gesture == Gesture.SideScroll ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Pinyin('\''),
                     )
@@ -853,6 +885,9 @@ internal class KeyboardView(
         iconPaint.color = color
         iconFillPaint.color = color
         when (mode) {
+            ChineseInputMode.Xiaohe, ChineseInputMode.Ziranma, ChineseInputMode.Microsoft,
+            ChineseInputMode.Sogou, ChineseInputMode.SmartABC, ChineseInputMode.Jiajia ->
+                drawLabel(canvas, mode.shortLabel, bounds, 12f, color, bold = true, shrink = true)
             ChineseInputMode.T9Shuangpin -> {
                 // Crisp 3x3 nine-grid dots + twin overlap ring in lower-right for "双拼"
                 val step = 4.6f * dp

@@ -23,6 +23,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardUiState
 import org.zacard.migalaime.spi.MigalaNative
@@ -178,7 +180,7 @@ open class ProductionCommitTest {
         assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
     }
 
-    @Test fun threeModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
+    @Test fun fourModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
         h.open()
         // 1. T9Shuangpin default: type 8146 + tap 空格 confirms "中国" (P0-1)
         h.typePhrase()
@@ -199,11 +201,66 @@ open class ProductionCommitTest {
         h.tap("空格")
         assertEquals("abcde中国中国中国f", h.edit.text.toString())
 
-        // 4. Cycle back to T9Shuangpin ("天枢双拼 ▾")
         h.tap("26全拼 ▾")
+        assertEquals(ChineseInputMode.Xiaohe, h.state().settings.chineseMode)
+        assertTrue(h.state().settings.shuangpinHints)
+        h.tap("小鹤 ▾")
         h.typePhrase()
         h.tap("中国")
         assertEquals("abcde中国中国中国中国f", h.edit.text.toString())
+    }
+
+    @Test fun qwertyShuangpinThroughServiceTouchEditorAndPrivateLearningGate() = Harness().use { harness ->
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = ImePreferences(context)
+        prefs.setOneHanded(OneHandedMode.Right)
+        val cases = listOf(
+            ChineseInputMode.Xiaohe to "mktm", ChineseInputMode.Ziranma to "mytm",
+            ChineseInputMode.Microsoft to "m;tm", ChineseInputMode.Sogou to "m;tm",
+            ChineseInputMode.SmartABC to "mytw", ChineseInputMode.Jiajia to "mqtj",
+        )
+        for ((mode, code) in cases) {
+            prefs.setChineseMode(mode)
+            harness.open(widthDp = 320, learn = false)
+            assertEquals(mode, ImePreferences(context).settings().chineseMode)
+            assertEquals(';' in code, harness.keys().any { harness.label(it) == ";" })
+            harness.tap("m")
+            val finalKey = harness.keys().first { harness.label(it) == code[1].toString() }
+            assertTrue(ReflectionHelpers.getField(finalKey, "accent"))
+            assertEquals("ing", ReflectionHelpers.getField<String>(finalKey, "hint"))
+            harness.tap("助记")
+            assertEquals(false, ImePreferences(context).settings().shuangpinHints)
+            assertEquals("m", harness.state().composition.preedit)
+            code.drop(1).forEach { harness.tap(it.toString()) }
+            assertEquals(code, harness.state().composition.preedit)
+            assertEquals("abcdef", harness.edit.text.toString())
+            harness.tap("⌫")
+            assertEquals(code.dropLast(1), harness.state().composition.preedit)
+            harness.tap("助记")
+            harness.tap(code.last().toString())
+            harness.tap("明天")
+            assertEquals("abcde明天f", harness.edit.text.toString())
+            assertTrue(harness.rows().isEmpty())
+        }
+        prefs.setChineseMode(ChineseInputMode.Microsoft)
+        harness.open()
+        "vsgo".forEach { harness.tap(it.toString()) }
+        harness.tap("中")
+        assertEquals("go", harness.state().composition.preedit)
+        harness.tap("国")
+        assertEquals("abcde中国f", harness.edit.text.toString())
+        assertEquals(listOf("中国\tzhong guo\t1"), harness.rows())
+        prefs.setChineseMode(ChineseInputMode.QwertyQuanpin)
+        harness.drain()
+        assertTrue(harness.keys().none { harness.label(it) == ";" })
+        harness.tap("26全拼 ▾")
+        assertEquals(ChineseInputMode.Microsoft, harness.state().settings.chineseMode)
+        harness.tap("m")
+        prefs.setChineseMode(ChineseInputMode.Sogou)
+        harness.drain()
+        assertTrue(!harness.state().composition.active)
+        harness.tap("中 / 英")
+        assertTrue(harness.keys().none { harness.label(it) == ";" || harness.label(it) == "助记" })
     }
 
     @Test fun expandedGridCommitsDeepCandidateFromTheProductionDictionary() = Harness().use { h ->

@@ -14,11 +14,23 @@ object Panels {
 enum class ChineseInputMode(val nativeCode: Int, val displayName: String, val shortLabel: String) {
     T9Shuangpin(0, "九宫格天枢双拼", "天枢双拼"),
     T9Quanpin(1, "九宫格全拼", "九宫全拼"),
-    QwertyQuanpin(2, "26键全拼", "26全拼");
+    QwertyQuanpin(2, "26键全拼", "26全拼"),
+    Xiaohe(3, "全键双拼 · 小鹤双拼", "小鹤"),
+    Ziranma(4, "全键双拼 · 自然码", "自然码"),
+    Microsoft(5, "全键双拼 · 微软双拼", "微软"),
+    Sogou(6, "全键双拼 · 搜狗双拼", "搜狗"),
+    SmartABC(7, "全键双拼 · 智能 ABC", "ABC"),
+    Jiajia(8, "全键双拼 · 拼音加加", "加加");
 
-    val panelId: String get() = if (this == QwertyQuanpin) Panels.FullPinyin else Panels.Chinese
+    val isShuangpin26: Boolean get() = nativeCode in 3..8
+    val panelId: String get() = if (this == QwertyQuanpin || isShuangpin26) Panels.FullPinyin else Panels.Chinese
 
-    fun next(): ChineseInputMode = entries[(ordinal + 1) % entries.size]
+    fun next(preferred: ChineseInputMode = Xiaohe): ChineseInputMode = when (this) {
+        T9Shuangpin -> T9Quanpin
+        T9Quanpin -> QwertyQuanpin
+        QwertyQuanpin -> preferred.takeIf { it.isShuangpin26 } ?: Xiaohe
+        else -> T9Shuangpin
+    }
 
     companion object {
         fun fromCode(code: Int): ChineseInputMode = entries.firstOrNull { it.nativeCode == code } ?: T9Shuangpin
@@ -129,6 +141,7 @@ data class KeyboardSettings(
     val fuzzyFlags: Int = 0,
     val quickPhrases: List<String> = DefaultQuickPhrases,
     val nextWordPredictionEnabled: Boolean = true,
+    val shuangpinHints: Boolean = true,
 ) {
     val fullPinyin: Boolean get() = chineseMode == ChineseInputMode.QwertyQuanpin
 }
@@ -157,6 +170,7 @@ data class KeyboardUiState(
 sealed interface KeyboardAction {
     data class Pinyin(val letter: Char) : KeyboardAction
     data object TogglePinyin : KeyboardAction
+    data object ToggleShuangpinHints : KeyboardAction
     data class SetMode(val mode: ChineseInputMode) : KeyboardAction
     data class SetOneHanded(val mode: OneHandedMode) : KeyboardAction
     data object OpenSettings : KeyboardAction

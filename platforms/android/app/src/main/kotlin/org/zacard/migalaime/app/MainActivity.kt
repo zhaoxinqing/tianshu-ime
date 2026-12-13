@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Color
@@ -48,6 +49,13 @@ class MainActivity : Activity() {
     private lateinit var selectedStatus: TextView
     private lateinit var chooseInputMethod: Button
     private lateinit var modeButton: Button
+    private lateinit var shuangpinToggle: Switch
+    private val modeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            ImePreferences.ChineseMode -> modeButton.text = currentModeLabel()
+            ImePreferences.ShuangpinHints -> shuangpinToggle.isChecked = keyboardPreferences.settings().shuangpinHints
+        }
+    }
     private lateinit var themeButton: Button
     private lateinit var oneHandedButton: Button
     private lateinit var fuzzyButton: Button
@@ -131,7 +139,7 @@ class MainActivity : Activity() {
 
         // 2. Sandbox Card
         content.addView(card("输入测试沙盒") { card ->
-            card.addView(text("支持九宫格天枢双拼（支持顶部点选任意字胶囊逐字改拼音）、九宫格全拼与 26 键全拼。试试输入「今天去医院」体验 AI 自动联想与语义重排。", 13.5f).apply {
+            card.addView(text("支持九宫格和全键盘的全拼、双拼。在下方选择全键双拼方案，试试小鹤双拼 vsgo 输入「中国」。点键盘上的「助记」可隐藏提示。", 13.5f).apply {
                 setTextColor(secondaryText)
             })
             card.addView(field("普通文本（可在此实测打字与 AI 重排）", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))
@@ -249,7 +257,9 @@ class MainActivity : Activity() {
             }
             card.addView(fuzzyButton)
             card.addView(toggle("自动联想词", ImePreferences.NextWordPrediction, settings.nextWordPredictionEnabled))
-            card.addView(toggle("按键声韵助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
+            shuangpinToggle = toggle("全键双拼助记", ImePreferences.ShuangpinHints, settings.shuangpinHints)
+            card.addView(shuangpinToggle)
+            card.addView(toggle("九宫格与符号助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
             card.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))
             addSlider(card, "系统触觉强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {
                 listOf("轻", "中", "强")[it - 1]
@@ -444,6 +454,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        keyboardPreferences.preferences.registerOnSharedPreferenceChangeListener(modeListener)
         listOf(Settings.Secure.ENABLED_INPUT_METHODS, Settings.Secure.DEFAULT_INPUT_METHOD).forEach {
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(it), false, settingsObserver)
         }
@@ -461,6 +472,7 @@ class MainActivity : Activity() {
         if (!launchedPicker) localAssets.clearStalePicker()
         launchedPicker = false
         modeButton.text = currentModeLabel()
+        shuangpinToggle.isChecked = keyboardPreferences.settings().shuangpinHints
         themeButton.text = currentThemeLabel()
         oneHandedButton.text = currentOneHandedLabel()
         fuzzyButton.text = currentFuzzyLabel()
@@ -470,6 +482,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        keyboardPreferences.preferences.unregisterOnSharedPreferenceChangeListener(modeListener)
         modelOperations.removeObserver(modelObserver)
         textRerankerOps.removeObserver(textRerankerObserver)
         localAssets.removeObserver(assetObserver)
@@ -525,7 +538,7 @@ class MainActivity : Activity() {
     private fun refreshLocalAssets() {
         localAssetButtons.forEach { it.isEnabled = !localAssets.busy }
         localAssetStatus.text = if (localAssets.busy) "正在处理本地文件" else listOfNotNull(
-            localAssets.schemeName?.let { "当前键位 · $it" } ?: "当前键位状态待读取", localAssets.message,
+            localAssets.schemeName?.let { "九宫格键位 · $it" } ?: "九宫格键位状态待读取", localAssets.message,
         ).joinToString("\n")
     }
 

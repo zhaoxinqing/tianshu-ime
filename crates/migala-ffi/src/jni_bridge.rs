@@ -26,6 +26,15 @@ fn java_string(env: &mut JNIEnv<'_>, f: impl FnOnce() -> Result<String>) -> jstr
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_qwertyHintsNative(
+    mut env: JNIEnv,
+    _: JObject,
+    mode: jint,
+) -> jstring {
+    java_string(&mut env, || qwerty_hints(mode))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_candidateFirstStrokesNative(
     mut env: JNIEnv,
     _: JObject,

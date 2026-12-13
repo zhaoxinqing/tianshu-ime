@@ -185,8 +185,11 @@ class MigalaInputMethodService : InputMethodService() {
             }
             KeyboardAction.TogglePinyin -> {
                 if (voiceRun != null && !stoppingVoice) stopVoice()
-                val next = preferences.settings().chineseMode.next()
-                preferences.setChineseMode(next)
+                preferences.cycleChineseMode()
+                coordinator.settings(preferences.settings())
+            }
+            KeyboardAction.ToggleShuangpinHints -> {
+                preferences.toggleShuangpinHints()
                 coordinator.settings(preferences.settings())
             }
             is KeyboardAction.SetMode -> {
