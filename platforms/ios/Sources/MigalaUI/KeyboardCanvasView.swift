@@ -688,6 +688,7 @@ public final class KeyboardCanvasView: UIView {
             if key.control == "clipboard_paste" {
                 let pillRect = CGRect(x: keyRect.minX, y: keyRect.minY, width: keyRect.width + 22, height: keyRect.height)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 13).fill(with: down ? p.pressed : p.surface)
+            } else if key.control.hasPrefix("stroke") && (key.control != "stroke_status" || key.accent) {
                 let pillRect = keyRect.insetBy(dx: 3, dy: 7)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 8)
                     .fill(with: down ? p.pressed : (key.accent ? p.accentPill : p.surface))
