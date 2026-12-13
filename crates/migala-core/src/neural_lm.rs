@@ -15,7 +15,63 @@ const VERSION_Q4: u32 = 2;
 const Q4_GROUP_SIZE: usize = 32;
 const HEADER_LEN: usize = 64;
 const DEFAULT_LAMBDA: f32 = 1.6;
-const MAX_RERANK_CANDIDATES: usize = 8;
+pub const MAX_RERANK_CANDIDATES: usize = 24;
+
+pub(crate) fn ranking_slots(candidates: &[Candidate], units: usize, partial: bool) -> Vec<usize> {
+    let mut eligible = candidates.iter().enumerate().filter(|(_, item)| {
+        !item.pinned
+            && item.segment.consumed_units == units
+            && item.consumed_syllables > 0
+            && item.text.chars().all(crate::predict::is_cjk_ideograph)
+            && item.text.chars().count() == item.consumed_syllables
+    });
+    let Some((first, anchor)) = eligible.next() else {
+        return Vec::new();
+    };
+    let span = anchor.consumed_syllables;
+    let pool: Vec<_> = std::iter::once((first, anchor))
+        .chain(eligible.filter(|(_, item)| item.consumed_syllables == span))
+        .take(64)
+        .collect();
+    let diverse = pool.iter().any(|(_, item)| item.pinyin != anchor.pinyin);
+    let limit = match span {
+        _ if partial => 6,
+        1 => MAX_RERANK_CANDIDATES,
+        2 if diverse => MAX_RERANK_CANDIDATES,
+        2 => 16,
+        _ => (24 / (span - 1)).clamp(2, 12),
+    };
+    let mut slots: Vec<usize> = pool
+        .iter()
+        .take(limit.min(5))
+        .map(|&(index, _)| index)
+        .collect();
+    let mut readings: Vec<&str> = slots
+        .iter()
+        .map(|&index| candidates[index].pinyin.as_str())
+        .collect();
+    for &(index, item) in &pool {
+        if slots.len() >= limit {
+            break;
+        }
+        if (item.user_boosted || !readings.contains(&item.pinyin.as_str()))
+            && !slots.contains(&index)
+        {
+            slots.push(index);
+            readings.push(&item.pinyin);
+        }
+    }
+    for (index, _) in pool {
+        if slots.len() >= limit {
+            break;
+        }
+        if !slots.contains(&index) {
+            slots.push(index);
+        }
+    }
+    slots.sort_unstable();
+    slots
+}
 
 pub fn competing_slice(spans: impl IntoIterator<Item = Option<usize>>) -> Option<(usize, usize)> {
     let mut items = spans.into_iter().enumerate();
@@ -28,6 +84,30 @@ pub fn competing_slice(spans: impl IntoIterator<Item = Option<usize>>) -> Option
 }
 
 pub fn rank_scores(rows: &[(&str, &str, f32, bool, f32)], lambda: f32) -> Vec<(usize, f32)> {
+    rank_in_context(rows, lambda, "")
+}
+
+pub fn rank_in_context(
+    rows: &[(&str, &str, f32, bool, f32)],
+    lambda: f32,
+    context: &str,
+) -> Vec<(usize, f32)> {
+    if rows.len() < 2 {
+        return rows.iter().map(|row| (0, row.2)).collect();
+    }
+    let mut scores = rows.iter().map(|row| row.4).collect::<Vec<_>>();
+    scores.sort_by(|left, right| right.total_cmp(left));
+    let gap = scores[0] - scores[1];
+    let confidence = (gap / 2.0).clamp(0.0, 1.0) * ((scores[0] + 10.0) / 5.0).clamp(0.0, 1.0);
+    let recent = context
+        .rsplit(['。', '！', '？', '\n', '!', '?'])
+        .next()
+        .unwrap_or("");
+    let contextual = recent
+        .chars()
+        .rev()
+        .take(12)
+        .any(crate::predict::is_cjk_ideograph);
     let mut readings = Vec::with_capacity(rows.len());
     for &(_, reading, _, _, _) in rows {
         if !reading.is_empty() && !readings.contains(&reading) {
@@ -44,14 +124,31 @@ pub fn rank_scores(rows: &[(&str, &str, f32, bool, f32)], lambda: f32) -> Vec<(u
         .enumerate()
         .map(|(index, &(text, _, base, personal, neural))| {
             let length = text.chars().count().clamp(1, 6) as f32;
-            let weight = lambda * entropy * length.powf(0.65);
-            (
-                index,
-                base + if personal { 1.4 } else { 0.0 } + weight * neural,
-            )
+            let weight = lambda
+                * entropy
+                * length.powf(0.65)
+                * (0.1 + 0.9 * confidence)
+                * if contextual { 1.0 } else { 0.35 };
+            let loyalty = if personal && text.chars().count() >= 2 && recent.contains(text) {
+                2.5
+            } else if personal {
+                1.4
+            } else {
+                0.0
+            };
+            let penalty =
+                (weight * (scores[0] - neural)).clamp(0.0, if personal { 4.0 } else { 8.0 });
+            (index, base + loyalty - penalty)
         })
         .collect();
     ranked.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+    if ranked[0].0 != 0 && !rows[ranked[0].0].3 {
+        let incumbent = ranked.iter().position(|row| row.0 == 0).unwrap();
+        let margin = ranked[0].1 - ranked[incumbent].1;
+        if gap < 0.25 || margin < (if rows[0].3 { 0.9 } else { 0.35 }) {
+            ranked[..=incumbent].rotate_right(1);
+        }
+    }
     ranked
 }
 const MAX_CONTEXT_CHARS: usize = 24;
@@ -292,44 +389,36 @@ impl NeuralLm {
         let base_log_probs = &guard.last_log_probs;
         let tokenized: Vec<Vec<usize>> = candidates.iter().map(|c| self.tokenize(c)).collect();
 
-        // Cache intermediate KV/log_probs for shared candidate prefixes (e.g. "挂号" & "挂好").
-        let mut prefix_probs: HashMap<Vec<usize>, Vec<f32>> = HashMap::new();
+        let mut order: Vec<_> = (0..candidates.len()).collect();
+        order.sort_unstable_by_key(|&index| &tokenized[index]);
         let mut work_kv = guard.kv.clone();
         let mut hidden = vec![0.0f32; self.cfg.n_embd];
-        let mut scores = Vec::with_capacity(candidates.len());
-
-        for toks in &tokenized {
+        let mut scores = vec![-20.0; candidates.len()];
+        let mut previous: &[usize] = &[];
+        let mut prefix_probs = Vec::new();
+        for index in order {
+            let toks = &tokenized[index];
             if toks.is_empty() {
-                scores.push(-20.0);
                 continue;
             }
+            let shared = previous
+                .iter()
+                .zip(toks)
+                .take_while(|(left, right)| left == right)
+                .count();
+            prefix_probs.truncate(shared);
+            previous = toks;
             let mut total_lp = base_log_probs[toks[0]];
-            if toks.len() > 1 {
-                work_kv.len = ctx_len;
-                for step in 0..(toks.len() - 1) {
-                    let pos = ctx_len + step;
-                    if pos >= self.cfg.n_ctx {
-                        break;
-                    }
-                    let prefix = toks[..=step].to_vec();
-                    let next_tok = toks[step + 1];
-                    if let Some(cached_lp) = prefix_probs.get(&prefix) {
-                        total_lp += cached_lp[next_tok];
-                        // If we need to go deeper past this prefix, ensure work_kv has this step populated.
-                        if step + 1 < toks.len() - 1 {
-                            self.forward_token(toks[step], pos, &mut work_kv, &mut hidden);
-                        }
-                    } else {
-                        self.forward_token(toks[step], pos, &mut work_kv, &mut hidden);
-                        let lp = self.lm_head_log_probs(&hidden);
-                        total_lp += lp[next_tok];
-                        if step == 0 {
-                            prefix_probs.insert(prefix, lp);
-                        }
-                    }
+            let length = toks.len().min(self.cfg.n_ctx + 1 - ctx_len);
+            for step in 0..length - 1 {
+                if step == prefix_probs.len() {
+                    work_kv.len = ctx_len + step;
+                    self.forward_token(toks[step], ctx_len + step, &mut work_kv, &mut hidden);
+                    prefix_probs.push(self.lm_head_log_probs(&hidden));
                 }
+                total_lp += prefix_probs[step][toks[step + 1]];
             }
-            scores.push(total_lp / (toks.len() as f32));
+            scores[index] = total_lp / length as f32;
         }
 
         scores
@@ -403,15 +492,15 @@ impl NeuralLm {
                     }
                 }
                 for &(_, ch_1, lp_1) in top4.iter().take(3) {
-                    if ch_1 != '\0' && lp_1 > -4.2 {
+                    if ch_1 != '\0' && lp_1 > -2.3 {
                         neural_generated.push(ch_1.to_string());
                     }
                 }
             }
         }
 
-        let mut pool: Vec<(String, f32)> = Vec::with_capacity(12);
-        for (idx, &seed) in seeds.iter().take(7).enumerate() {
+        let mut pool: Vec<(String, f32)> = Vec::with_capacity(14);
+        for (idx, &seed) in seeds.iter().take(10).enumerate() {
             if !seed.is_empty() && !pool.iter().any(|(w, _)| w == seed) {
                 // Mild lexical prior so curated collocations stay grounded unless LM strongly prefers another
                 let prior = -0.22 * (idx as f32);
@@ -419,7 +508,7 @@ impl NeuralLm {
             }
         }
         for gen in neural_generated {
-            if !pool.iter().any(|(w, _)| w == &gen) && pool.len() < 10 {
+            if !context.ends_with(&gen) && !pool.iter().any(|(w, _)| w == &gen) && pool.len() < 14 {
                 // Multi-char generated word gets slightly stronger prior than bare single char
                 let prior = if gen.chars().count() >= 2 {
                     -0.35
@@ -437,12 +526,23 @@ impl NeuralLm {
 
         let refs: Vec<&str> = pool.iter().map(|(w, _)| w.as_str()).collect();
         let lm_scores = self.score_candidates(context, &refs);
+        let has_words = refs.iter().any(|word| word.chars().count() > 1);
         let mut scored: Vec<(usize, f32)> = pool
             .iter()
             .enumerate()
-            .map(|(i, (_, prior))| {
-                let lm = lm_scores.get(i).copied().unwrap_or(-12.0);
-                (i, prior + 1.35 * lm)
+            .filter_map(|(index, (word, prior))| {
+                let score = lm_scores[index];
+                let single = word.chars().count() == 1;
+                if single && has_words {
+                    let fragment = refs
+                        .iter()
+                        .any(|longer| *longer != word && longer.starts_with(word));
+                    if fragment || score < -3.5 {
+                        return None;
+                    }
+                }
+                let penalty = if single && has_words { 1.25 } else { 0.0 };
+                Some((index, prior + 1.35 * score - penalty))
             })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -455,11 +555,11 @@ impl NeuralLm {
             }
             out.push(pool[idx].0.clone());
         }
-        for &seed in seeds.iter().skip(7) {
+        for &seed in seeds.iter().skip(10) {
             if out.len() >= limit {
                 break;
             }
-            if !out.iter().any(|w| w == seed) {
+            if (!has_words || seed.chars().count() > 1) && !out.iter().any(|w| w == seed) {
                 out.push(seed.to_owned());
             }
         }
@@ -496,7 +596,7 @@ impl NeuralLm {
                 )
             })
             .collect();
-        let combined = rank_scores(&rows, self.lambda);
+        let combined = rank_in_context(&rows, self.lambda, committed_context);
 
         let original: Vec<Candidate> = slice.to_vec();
         for (dst, (src_idx, new_score)) in combined.into_iter().enumerate() {

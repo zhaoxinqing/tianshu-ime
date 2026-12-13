@@ -136,6 +136,9 @@ internal class NativeSessionEngine(
                         }
                     },
                     candidates = parseCandidates(candidates),
+                    rankingSlots = snapshot.optJSONArray("ranking_slots")?.let { slots ->
+                        List(slots.length()) { slots.getInt(it) }
+                    },
                     pinyinChoices = List(pinyin.length()) {
                         val item = pinyin.getJSONObject(it)
                         PinyinChoice(item.getInt("slot"), item.getString("spelling"))

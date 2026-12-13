@@ -97,6 +97,7 @@ pub struct SessionSnapshot<'a> {
     pub locks: Vec<(usize, &'static str)>,
     pub focus_slot: Option<usize>,
     pub candidates: &'a [Candidate],
+    pub ranking_slots: Vec<usize>,
     pub pinyin_candidates: &'a [PinyinCandidate],
     pub action: KeyAction,
     /// Text to insert for this operation only, including the latest partial selection.
@@ -860,6 +861,7 @@ impl MigalaEngine {
             locks,
             focus_slot: self.pinyin.first().map(|p| p.slot),
             candidates: &self.candidates,
+            ranking_slots: self.ranking_slots(),
             pinyin_candidates: &self.pinyin,
             action: self.action,
             committed_text: self.committed.as_deref(),
@@ -1273,15 +1275,30 @@ impl MigalaEngine {
         Ok(())
     }
 
+    fn ranking_slots(&self) -> Vec<usize> {
+        crate::neural_lm::ranking_slots(
+            &self.candidates,
+            self.session.total_units(),
+            self.session.position() == Position::OddPos,
+        )
+    }
+
     fn filter_and_rerank(&mut self) {
         for filter in &self.filters {
             filter.filter(&mut self.candidates);
         }
         if let Some(reranker) = &self.reranker {
             let ctx = self.committed_context();
-            let top = self.candidates.len().min(12);
-            if top > 0 {
-                reranker.rerank(&ctx, &mut self.candidates[..top]);
+            let slots = self.ranking_slots();
+            if slots.len() >= 2 {
+                let mut pool: Vec<_> = slots
+                    .iter()
+                    .map(|&index| self.candidates[index].clone())
+                    .collect();
+                reranker.rerank(&ctx, &mut pool);
+                for (index, item) in slots.into_iter().zip(pool) {
+                    self.candidates[index] = item;
+                }
             }
         }
     }

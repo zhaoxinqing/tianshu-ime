@@ -76,7 +76,7 @@ internal class NeuralRerankerSession(
         val active = activeModel() ?: return candidates
         val scores = scoreOnCurrentThread(active, committedContext, candidates.subList(slice.first, slice.second))
             ?: return candidates
-        return applyScores(candidates, slice.first, slice.second, scores, lambda)
+        return applyScores(candidates, (slice.first until slice.second).toList(), scores, lambda, committedContext)
     }
 
     /**
@@ -94,7 +94,8 @@ internal class NeuralRerankerSession(
     ): RerankOutcome? {
         if (closed) return null
         val candidates = composition.candidates
-        val slice = competingSlice(candidates) ?: return null
+        val slots = composition.rankingSlots ?: competingSlice(candidates)?.let { (it.first until it.second).toList() } ?: return null
+        if (slots.size < 2 || slots.any { it !in candidates.indices || candidates[it].pinned }) return null
         val model = activeModel() ?: return null
         val requestId = latestRequest.incrementAndGet()
         val syncLatch = CountDownLatch(1)
@@ -114,7 +115,7 @@ internal class NeuralRerankerSession(
                     syncLatch.countDown()
                     return@execute
                 }
-                val sub = candidates.subList(slice.first, slice.second)
+                val sub = slots.map(candidates::get)
                 val t0 = System.nanoTime()
                 val scores = runScores(nativeHandle, committedContext, sub)
                 val elapsedMs = (System.nanoTime() - t0) / 1_000_000f
@@ -122,7 +123,7 @@ internal class NeuralRerankerSession(
                     syncLatch.countDown()
                     return@execute
                 }
-                val reranked = applyScores(candidates, slice.first, slice.second, scores, lambda)
+                val reranked = applyScores(candidates, slots, scores, lambda, committedContext)
                 val promoted = reranked.firstOrNull()?.text != candidates.firstOrNull()?.text
                 val reorderedPinyin = reorderPinyinChoices(composition, reranked)
                 recordStats(elapsedMs, reranked.firstOrNull()?.text.orEmpty(), promoted)
@@ -415,24 +416,26 @@ internal class NeuralRerankerSession(
 
         internal fun applyScores(
             candidates: List<Candidate>,
-            start: Int,
-            end: Int,
+            slots: List<Int>,
             neuralScores: FloatArray,
             lambda: Float = 1.6f,
+            context: String = "",
         ): List<Candidate> {
-            if (neuralScores.size != end - start || neuralScores.any { !it.isFinite() }) return candidates
+            if (neuralScores.size != slots.size || neuralScores.any { !it.isFinite() }) return candidates
             val rows = JSONArray()
-            candidates.subList(start, end).forEachIndexed { index, candidate ->
+            slots.forEachIndexed { index, slot ->
+                val candidate = candidates[slot]
                 if (!candidate.score.isFinite()) return candidates
                 rows.put(JSONArray().put(candidate.text).put(candidate.pinyin).put(candidate.score.toDouble())
                     .put(candidate.userBoosted).put(neuralScores[index].toDouble()))
             }
-            val request = JSONObject().put("scores", JSONArray().put(lambda.toDouble()).put(rows))
+            val request = JSONObject().put("contextual", JSONArray().put(lambda.toDouble()).put(rows).put(context))
             val ranked = JSONArray(MigalaNative.rank(request.toString()) ?: return candidates)
+            if (ranked.length() != slots.size) return candidates
             val result = candidates.toMutableList()
             for (index in 0 until ranked.length()) {
                 val pair = ranked.getJSONArray(index)
-                result[start + index] = candidates[start + pair.getInt(0)].copy(score = pair.getDouble(1).toFloat())
+                result[slots[index]] = candidates[slots[pair.getInt(0)]].copy(score = pair.getDouble(1).toFloat())
             }
             return result
         }

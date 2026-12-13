@@ -124,6 +124,7 @@ data class Composition(
     val pinyinChoices: List<PinyinChoice> = emptyList(),
     val syllableCount: Int = (digits.size + 1) / 2,
     val focusSlot: Int? = null,
+    val rankingSlots: List<Int>? = null,
 ) {
     val active: Boolean get() = preedit.isNotEmpty()
 }

@@ -76,30 +76,29 @@ pub(crate) fn predict_next_words(
                 if uw.blocked || (uw.frequency == 0 && !uw.pinned) {
                     continue;
                 }
-                if let Some(ref p2) = last_2 {
-                    if let Some(rest) = uw.word.strip_prefix(p2.as_str()) {
-                        if !rest.is_empty() && rest.chars().all(is_cjk_ideograph) {
-                            user_hits.push((
-                                uw.pinned,
-                                uw.frequency.saturating_mul(2),
-                                uw.last_used_at,
-                                rest,
-                            ));
-                            continue;
-                        }
-                    }
-                }
-                if let Some(rest) = uw.word.strip_prefix(last_1.as_str()) {
-                    if !rest.is_empty()
-                        && rest.chars().count() <= 3
-                        && rest.chars().all(is_cjk_ideograph)
+                for (offset, (byte, _)) in tail_str.char_indices().enumerate() {
+                    let matched = tail_len - offset;
+                    let Some(rest) = uw.word.strip_prefix(&tail_str[byte..]) else {
+                        continue;
+                    };
+                    if rest.is_empty()
+                        || (matched == 1 && rest.chars().count() > 3)
+                        || !rest.chars().all(is_cjk_ideograph)
                     {
-                        user_hits.push((uw.pinned, uw.frequency, uw.last_used_at, rest));
+                        continue;
                     }
+                    let weight = uw.frequency.saturating_mul((matched * matched) as i64);
+                    user_hits.push((uw.pinned, weight, uw.last_used_at, rest));
+                    break;
                 }
             }
         }
-        user_hits.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(b.2.cmp(&a.2)));
+        user_hits.sort_unstable_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(b.1.cmp(&a.1))
+                .then(b.2.cmp(&a.2))
+                .then(a.3.cmp(b.3))
+        });
         for (_, _, _, suffix) in user_hits.into_iter().take(3) {
             push(suffix);
         }

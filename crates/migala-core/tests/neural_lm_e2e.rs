@@ -1,4 +1,7 @@
-use migala_core::{Candidate, ContextualReranker, NeuralLm};
+use migala_core::{
+    dictionary::StaticDictionary, Candidate, ContextualReranker, InputMode, MigalaEngine, NeuralLm,
+    ShuangpinSchemeLoader, UserDict,
+};
 use std::path::Path;
 use std::time::Instant;
 
@@ -167,6 +170,41 @@ fn synthetic_context_reuse_matches_fresh_model() {
     let dir = tempfile::tempdir().unwrap();
     write_synthetic_mglm(dir.path(), false);
     check_context_reuse(dir.path());
+    let model = unsafe { NeuralLm::open(dir.path()) }.unwrap();
+    let phrases = [
+        "今天挂号",
+        "今天挂豪",
+        "今天",
+        "今天刮豪",
+        "今天挂号",
+        "今",
+        "今天挂号今天挂号今天挂号今天挂号",
+    ];
+    for (word, score) in phrases.iter().zip(model.score_candidates("今天", &phrases)) {
+        let separate = model.score_candidates("今天", &[word]);
+        assert!((score - separate[0]).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn confidence_and_personal_context_protect_the_first_choice() {
+    use migala_core::neural_lm::rank_in_context;
+    let rows = [
+        ("回忆", "hui yi", 0.0, false, -2.1),
+        ("会议", "hui yi", 0.0, false, -2.0),
+    ];
+    assert_eq!(rank_in_context(&rows, 1.6, "参加下午的")[0].0, 0);
+    let personal = [
+        ("回忆", "hui yi", 2.0, false, -2.0),
+        ("会议", "hui yi", 0.0, true, -2.0),
+    ];
+    assert_eq!(rank_in_context(&personal, 1.6, "会议室安排会议")[0].0, 1);
+    assert_eq!(rank_in_context(&personal, 1.6, "会议。新的")[0].0, 0);
+    let clear = [
+        ("回忆", "hui yi", 0.0, true, -7.0),
+        ("会议", "hui yi", 0.0, false, -0.1),
+    ];
+    assert_eq!(rank_in_context(&clear, 1.6, "参加下午的")[0].0, 1);
 }
 
 #[test]
@@ -294,6 +332,79 @@ fn real_chinese_int8_reranker_semantic_disambiguation_and_latency() {
     let (ai_preds, _promoted) =
         lm.predict_next("今天去医院", &["的", "了", "挂号", "看病", "检查"], 6);
     eprintln!("AI predict_next('今天去医院'): {ai_preds:?}");
+    assert!(!ai_preds.iter().any(|word| word == "挂"));
+    let mut sentences = vec![
+        make_cand("参加下午的回忆", 0.1),
+        make_cand("参加下午的会议", 0.0),
+    ];
+    lm.rerank("", &mut sentences);
+    assert_eq!(sentences[0].text, "参加下午的会议");
+    let mut deep = [
+        "挂好", "刮豪", "褂号", "寡好", "瓜号", "挂豪", "瓜好", "寡号", "呱号", "刮好", "刮号",
+        "挂号",
+    ]
+    .into_iter()
+    .map(|word| make_cand(word, 0.0))
+    .collect::<Vec<_>>();
+    let started = Instant::now();
+    lm.rerank("今天去医院", &mut deep);
+    eprintln!(
+        "12-way hospital disambiguation {:?}: {}",
+        started.elapsed(),
+        deep[0].text
+    );
+    assert_eq!(deep[0].text, "挂号");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    let dictionary = unsafe { StaticDictionary::open(path) }.unwrap();
+    let mut engine = MigalaEngine::new(
+        ShuangpinSchemeLoader::builtin().unwrap(),
+        dictionary,
+        UserDict::in_memory().unwrap(),
+    );
+    for (mode, context, keys, expected) in [
+        (InputMode::T9Shuangpin, "太晚了早点", "4654", "回家"),
+        (InputMode::T9Shuangpin, "参加下午的", "4694", "会议"),
+        (
+            InputMode::QwertyQuanpin,
+            "",
+            "canjiaxiawudehuiyi",
+            "参加下午的会议",
+        ),
+        (InputMode::QwertyQuanpin, "今天去医院", "guahao", "挂号"),
+    ] {
+        engine.clear();
+        engine.set_mode(mode);
+        engine.set_context(context);
+        for key in keys.chars() {
+            engine.input_key_deferred(key).unwrap();
+        }
+        let snapshot = engine.snapshot();
+        let mut pool = snapshot
+            .ranking_slots
+            .iter()
+            .map(|&index| snapshot.candidates[index].clone())
+            .collect::<Vec<_>>();
+        if mode == InputMode::T9Shuangpin {
+            assert_eq!(pool.len(), 24);
+        }
+        let start = Instant::now();
+        lm.rerank_candidates(context, &mut pool);
+        eprintln!(
+            "{keys}: {} candidates, {} -> {} in {:?}",
+            pool.len(),
+            snapshot.candidates[0].text,
+            pool[0].text,
+            start.elapsed()
+        );
+        assert_eq!(pool[0].text, expected);
+        let chosen = snapshot
+            .candidates
+            .iter()
+            .position(|item| item.text == expected)
+            .unwrap();
+        engine.select_candidate_deferred(chosen).unwrap();
+        assert_eq!(engine.snapshot().committed_text, Some(expected));
+    }
     assert!(
         ai_preds.iter().take(3).any(|w| w == "挂号" || w == "看病"),
         "AI predict_next should promote contextually coherent hospital continuations to top-3: {ai_preds:?}"

@@ -131,7 +131,7 @@ class TextRerankerTest {
         assertTrue(root.listFiles().orEmpty().none { it.name.startsWith("import-") || it.name.startsWith("removed-") })
     }
 
-    @Test fun competingSliceRespectsPinnedAndMaxSixAndApplyScoresCombinesLinearly() {
+    @Test fun rankingPreservesPinnedAndPartialCandidates() {
         val pinned = Candidate("置顶", "zhi ding", CandidateKind.Word, 2, pinned = true, score = 50f)
         val cands = listOf(
             pinned,
@@ -144,8 +144,7 @@ class TextRerankerTest {
         assertEquals(1 to 4, slice)
         val reranked = NeuralRerankerSession.applyScores(
             cands,
-            start = 1,
-            end = 4,
+            slots = listOf(1, 2, 3),
             neuralScores = floatArrayOf(-5.7f, -2.6f, -11.5f),
             lambda = 1.6f,
         )
@@ -154,6 +153,12 @@ class TextRerankerTest {
         assertEquals("挂好", reranked[2].text)
         assertEquals("刮豪", reranked[3].text)
         assertEquals("挂", reranked[4].text)
+        val sparse = NeuralRerankerSession.applyScores(
+            cands, listOf(1, 3), floatArrayOf(-9f, -0.1f), context = "上文",
+        )
+        assertEquals(cands[3].text, sparse[1].text)
+        assertEquals(cands[2], sparse[2])
+        assertEquals(pinned, sparse[0])
     }
 
     @Test fun coordinatorReranksCandidateBarAndSpaceCommitsRerankedTop() {
@@ -326,8 +331,10 @@ class TextRerankerTest {
             current = Composition(
                 preedit = "gua hao",
                 syllableCount = 2,
+                rankingSlots = listOf(0, 2),
                 candidates = listOf(
                     Candidate("挂好", "gua hao", CandidateKind.Word, 2, score = 12.2f),
+                    Candidate("挂", "gua", CandidateKind.Character, 1, score = 10.0f),
                     Candidate("挂号", "gua hao", CandidateKind.Word, 2, score = 11.8f),
                 ),
             )
