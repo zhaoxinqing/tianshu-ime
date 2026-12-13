@@ -254,10 +254,10 @@ final class MigalaCoreKitTests: XCTestCase {
             }
         )
 
-        let editor = MockEditor(route: EditorRoute(panel: MigalaPanels.chinese, enterLabel: "发送"))
+        let editor = MockEditor(route: EditorRoute(panel: MigalaPanels.chinese, enterLabel: "发送", allowLearning: false))
         coord.start(editor: editor, needsInputModeSwitchKey: true, clipboardSnippet: "123456")
         XCTAssertEqual(renderedPanel, MigalaPanels.chinese)
-        XCTAssertEqual(renderedState.clipboardSuggestion, "123456")
+        XCTAssertNil(renderedState.clipboardSuggestion)
 
         // Paired brackets move cursor inside pair (`“|”`)
         coord.accept(.text("“”", cursorInsidePair: true))
@@ -275,7 +275,7 @@ final class MigalaCoreKitTests: XCTestCase {
 
         // T9 typing + Spacebar commits top candidate
         for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-        waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
+        waitUntil { renderedState.composition.digits == [8, 1, 4, 6] }
         XCTAssertTrue(renderedState.composition.active)
 
         let engine = KeyboardLayoutEngine()
@@ -295,14 +295,17 @@ final class MigalaCoreKitTests: XCTestCase {
         XCTAssertEqual(firstT9Cand?.bounds.height, 50)
 
         // Verify candidate selection resolves native index by Candidate identity even if UI index was shifted by AI reranker!
-        if let tongGuo = renderedState.composition.candidates.first(where: { $0.text != "中国" && $0.consumedSyllables == 2 }) {
-            coord.accept(.select(index: 0, candidate: tongGuo))
-            waitUntil { editor.before == tongGuo.text && !renderedState.composition.active }
-            XCTAssertEqual(editor.before, tongGuo.text)
-            editor.before = ""
-            for d in [8, 1, 4, 6] { coord.accept(.digit(d)) }
-            waitUntil { renderedState.composition.active && !renderedState.composition.candidates.isEmpty }
-        }
+        let alternate = try XCTUnwrap(renderedState.composition.candidates.first { $0.text != "中国" && $0.consumedSyllables == 2 })
+        coord.accept(.select(index: 0, candidate: alternate))
+        waitUntil { editor.before == alternate.text && !renderedState.composition.active }
+        XCTAssertEqual(editor.before, alternate.text)
+        editor.before = ""
+        editor.route = EditorRoute(panel: MigalaPanels.chinese, enterLabel: "发送")
+        coord.start(editor: editor, needsInputModeSwitchKey: true, clipboardSnippet: "123456")
+        XCTAssertEqual(renderedState.clipboardSuggestion, "123456")
+        for digit in [8, 1, 4, 6] { coord.accept(.digit(digit)) }
+        waitUntil { renderedState.composition.digits == [8, 1, 4, 6] }
+        XCTAssertEqual(renderedState.composition.candidates.first?.text, "中国")
 
         // Unified bottom-row horizontal zones across T9 Chinese, 26-key Chinese, and 26-key English
         let idleState = KeyboardUiState()
