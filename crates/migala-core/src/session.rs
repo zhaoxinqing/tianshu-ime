@@ -776,11 +776,16 @@ impl MigalaEngine {
             .into_iter()
             .rev()
             .collect();
-        if trimmed.is_empty() {
-            self.last_committed_static_id = None;
-        } else {
-            self.recent_context = trimmed;
-        }
+        self.last_committed_static_id = self.matching_last_word(&trimmed);
+        self.recent_context = trimmed;
+    }
+
+    fn matching_last_word(&self, context: &str) -> Option<u32> {
+        self.last_committed_static_id.filter(|&id| {
+            self.dictionary
+                .entry(id as usize)
+                .is_some_and(|entry| context.ends_with(entry.word))
+        })
     }
 
     pub fn clear_context(&mut self) {
@@ -795,9 +800,11 @@ impl MigalaEngine {
     fn ensure_user_cache(&mut self) -> Result<()> {
         let version = self.user.version();
         if self.user_cache_version != version {
-            let (grouped, english) = self.user.load_all_split()?;
-            self.user_cache = grouped;
-            self.en_user_cache = english;
+            self.user.update_cache(
+                self.user_cache_version,
+                &mut self.user_cache,
+                &mut self.en_user_cache,
+            )?;
             self.user_cache_version = version;
         }
         Ok(())
@@ -1023,6 +1030,7 @@ impl MigalaEngine {
     }
 
     pub fn set_fuzzy(&mut self, flags: u32) -> Result<()> {
+        self.reset_event();
         let next = FuzzyConfig(flags);
         if self.session.fuzzy != next {
             self.session.fuzzy = next;
@@ -1224,7 +1232,7 @@ impl MigalaEngine {
             &self.dictionary,
             &self.aux,
             &self.user_cache,
-            self.last_committed_static_id,
+            self.matching_last_word(ctx),
             limit,
         ))
     }

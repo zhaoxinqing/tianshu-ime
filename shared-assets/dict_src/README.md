@@ -24,6 +24,12 @@ To regenerate TSVs, pass the four original data files to `scripts/prepare_starte
 | [Unicode Unihan](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip) | 17.0.0 | `Unihan.zip`, `kTGH` property |
 | [Peter Norvig `count_1w.txt`](https://norvig.com/ngrams/) + [`dwyl/english-words`](https://github.com/dwyl/english-words) | MIT / Unlicense | `shared-assets/dicts/en_dict.bin` (40k offline English lexicon, see `LICENSE-english-lexicon`) |
 
+## Transition scores and evaluation
+
+With `--bigrams`, the builder preserves the authored pairs and interpolates their conditional weights with a 0.13 floor. It fills up to 70,000 pairs from existing three- to eight-character phrases. Each inferred split requires matching text and pronunciation on both sides. Prefer multi-character parts and rank by phrase and part frequencies, with at most 24 derived continuations per prefix. These are weaker decoding hints (0.08–0.12), not observed usage counts or standalone next-word suggestions. The unknown transition is exp(-2.6). Neither training nor ranking consumes the evaluation data.
+
+Run `cargo run --release --locked -p migala-core --example accuracy` for the 5,000-word cold-start panel (T9 and Xiaohe, exact text and span, no user learning or LM). See `crates/accuracy-bench/data/README.md` for attribution. The real model test is separate: set `MIGALA_RERANKER_ZIP` to the verified v1.2.8 model and run `cargo test --release --locked -p migala-core --test neural_lm_e2e -- --ignored --nocapture`. The model validation workflow checks the pinned archive before testing.
+
 ## First-stroke index
 
 Expanded T9 Shuangpin candidates can be narrowed by one first stroke for each character, from left to right. The picker uses the candidate text. Matching complete candidates appear in engine order, followed by complete candidates with unknown strokes and then segmented input entries. Known mismatches are hidden. The original candidate index is kept for selection.

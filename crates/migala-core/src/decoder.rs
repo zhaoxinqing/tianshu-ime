@@ -427,16 +427,20 @@ fn promote_shuangpin_per_char_selection(
 
     // Part B: Surface prefix words & 1st-syllable single characters right behind the top full-span
     // candidates so progressive selection is always reachable without burying real 2-char words!
-    let slot0_explicit =
-        session.last_edited_slot == Some(0) || (session.locks.len() == 1 && session.locks[0].0 == 0);
+    let slot0_explicit = session.last_edited_slot == Some(0)
+        || (session.locks.len() == 1 && session.locks[0].0 == 0);
     if size < 2 {
         return;
     }
 
     let keep_full = if edited_later_slot.is_some() {
-        if size == 2 { 8usize } else { 4usize }
+        if size == 2 {
+            8usize
+        } else {
+            4usize
+        }
     } else if size == 2 && !slot0_explicit {
-        3usize
+        5usize
     } else if slot0_explicit {
         2usize
     } else {
@@ -474,7 +478,19 @@ fn promote_shuangpin_per_char_selection(
         let take_prefixes = prefixes.len().min(2);
         results.extend(prefixes.drain(..take_prefixes));
     } else if size == 2 {
-        // 2-char Shuangpin -> keep top 3 (or 8 if both syllables locked) 2-char words, then top 3 single chars!
+        if let Some(first) = results.first().and_then(|item| item.text.chars().next()) {
+            if let Some(index) = singles
+                .iter()
+                .position(|item| item.text.starts_with(first) && !item.pinned)
+            {
+                if !singles[..index]
+                    .iter()
+                    .any(|item| item.pinned || item.user_boosted)
+                {
+                    singles[..=index].rotate_right(1);
+                }
+            }
+        }
         let take_singles = singles.len().min(3);
         results.extend(singles.drain(..take_singles));
     } else {
@@ -1156,8 +1172,10 @@ fn static_dag_edges<'a>(
     if pos >= dag.len() || depth >= MAX_WORD_DEPTH {
         return;
     }
-    let has_exact_full_span =
-        pos == 0 && dag[0].iter().any(|e| e.end == dag.len() && e.exact && !e.corrected);
+    let has_exact_full_span = pos == 0
+        && dag[0]
+            .iter()
+            .any(|e| e.end == dag.len() && e.exact && !e.corrected);
     for edge in &dag[pos] {
         let base_edge_pen = if edge.corrected {
             TYPO_EDGE_PENALTY
@@ -1177,13 +1195,14 @@ fn static_dag_edges<'a>(
             let next_penalty = penalty + base_edge_pen + fuz_pen;
             let exact_end = dictionary.exact_end(next.clone(), depth + 1);
             let syl_len = depth + 1;
-            let entry_cap = if pos == 0 && depth == 0 && edge.exact && !edge.corrected && fuz_pen == 0.0 {
-                MAX_SINGLE_CHAR_EDGES
-            } else if edge.exact && !edge.corrected && fuz_pen == 0.0 {
-                64
-            } else {
-                16
-            };
+            let entry_cap =
+                if pos == 0 && depth == 0 && edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                    MAX_SINGLE_CHAR_EDGES
+                } else if edge.exact && !edge.corrected && fuz_pen == 0.0 {
+                    64
+                } else {
+                    16
+                };
             for entry in dictionary.range(next.start..exact_end).take(entry_cap) {
                 edges.push(Edge {
                     word: entry.word,
@@ -1448,7 +1467,9 @@ fn collect_candidates(
     // jianpin splits (`zhan+g` 战国, `sha+n` 杀你, `yin+ni` 印尼) so single-character selection is immediate!
     let full_span_chars: Vec<&Edge<'_>> = first
         .iter()
-        .filter(|edge| edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned)
+        .filter(|edge| {
+            edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned
+        })
         .collect();
     if !full_span_chars.is_empty() {
         for edge in full_span_chars.iter().take(8) {
@@ -1515,12 +1536,14 @@ fn collect_candidates(
         emit(full_pool[0].clone());
         let mut count = 1usize;
 
-        // First pass: guarantee up to 4 distinct plausible pinyin interpretations (within 6.5 nats of #1)
+        let diversity_window = if target_node == 2 { 1.5 } else { 6.5 };
         for (idx, item) in full_pool.iter().enumerate().skip(1) {
             if count >= max_whole || seen_pinyins.len() >= 4 {
                 break;
             }
-            if item.score >= best_score - 6.5 && seen_pinyins.insert(item.pinyin.clone()) {
+            if item.score >= best_score - diversity_window
+                && seen_pinyins.insert(item.pinyin.clone())
+            {
                 chosen[idx] = true;
                 if emit(item.clone()) {
                     count += 1;

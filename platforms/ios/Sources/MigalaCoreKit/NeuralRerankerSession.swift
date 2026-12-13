@@ -32,7 +32,6 @@ public final class NeuralRerankerSession: @unchecked Sendable {
         public let promoted: Bool
     }
 
-    private static let maxCandidates = 8
 
     private let activeModelProvider: @Sendable () -> TextRerankerModelStore.Model?
     private let idleSeconds: TimeInterval
@@ -294,17 +293,10 @@ public final class NeuralRerankerSession: @unchecked Sendable {
     // MARK: - Pure Scoring & Pinyin Reordering Algorithms (100% Parity with Android)
 
     public static func competingSlice(_ candidates: [Candidate]) -> (start: Int, end: Int)? {
-        guard candidates.count >= 2,
-              let start = candidates.firstIndex(where: { !$0.pinned }),
-              start + 1 < candidates.count else {
-            return nil
-        }
-        let span = candidates[start].consumedSyllables
-        var end = start
-        while end < candidates.count && (end - start) < maxCandidates && !candidates[end].pinned && candidates[end].consumedSyllables == span {
-            end += 1
-        }
-        return (end - start) >= 2 ? (start, end) : nil
+        guard candidates.count >= 2 else { return nil }
+        let spans = candidates.map { $0.pinned ? -1 : $0.consumedSyllables }
+        guard let bounds = MigalaCoreBridge.rank(["spans": spans]) as? [Int], bounds.count == 2 else { return nil }
+        return (bounds[0], bounds[1])
     }
 
     public static func applyScores(
@@ -314,34 +306,17 @@ public final class NeuralRerankerSession: @unchecked Sendable {
         neuralScores: [Float],
         lambda: Float = 1.6
     ) -> [Candidate] {
-        let slice = Array(candidates[start..<end])
-        let distinctPinyins = Set(slice.map(\.pinyin).filter { !$0.isEmpty }).count
-        let entropyBoost: Float
-        if distinctPinyins >= 3 {
-            entropyBoost = 1.25
-        } else if distinctPinyins == 2 {
-            entropyBoost = 1.10
-        } else {
-            entropyBoost = 1.0
+        guard start >= 0, end <= candidates.count, start < end, neuralScores.count == end - start else { return candidates }
+        let rows: [[Any]] = zip(candidates[start..<end], neuralScores).map { item, score in
+            [item.text, item.pinyin, item.score, item.userBoosted, score]
         }
-
-        let ranked = slice.indices.map { i -> (idx: Int, score: Float) in
-            let charLen = Double(min(max(slice[i].text.count, 1), 6))
-            let effectiveLambda = lambda * entropyBoost * Float(pow(charLen, 0.65))
-            let loyaltyShield: Float = slice[i].userBoosted ? 1.4 : 0
-            return (i, slice[i].score + loyaltyShield + effectiveLambda * neuralScores[i])
-        }.sorted { a, b in
-            if a.score != b.score { return a.score > b.score }
-            return a.idx < b.idx
+        guard let ranked = MigalaCoreBridge.rank(["scores": [lambda, rows] as [Any]]) as? [[NSNumber]],
+              ranked.count == rows.count else { return candidates }
+        var result = candidates
+        for (index, pair) in ranked.enumerated() {
+            guard pair.count == 2, rows.indices.contains(pair[0].intValue) else { return candidates }
+            result[start + index] = candidates[start + pair[0].intValue].withScore(pair[1].floatValue)
         }
-
-        var result: [Candidate] = []
-        result.reserveCapacity(candidates.count)
-        result.append(contentsOf: candidates[0..<start])
-        for item in ranked {
-            result.append(slice[item.idx].withScore(item.score))
-        }
-        result.append(contentsOf: candidates[end..<candidates.count])
         return result
     }
 

@@ -125,7 +125,11 @@ pub(crate) fn predict_next_words(
     for src_id in bigram_sources {
         let mut nexts: Vec<(u32, u16)> = dictionary.bigrams_from(src_id).collect();
         nexts.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
-        for (to_id, _) in nexts.into_iter().take(6) {
+        for (to_id, _) in nexts
+            .into_iter()
+            .take_while(|pair| pair.1 >= crate::dictionary::quantize_log_probability(0.13))
+            .take(6)
+        {
             if let Some(entry) = dictionary.entry(to_id as usize) {
                 push(entry.word);
             }

@@ -362,6 +362,14 @@ public final class MigalaCoreBridge {
 
     // MARK: - Static Standalone Utilities (Scheme Validation, UserDict Backup/Restore, Reranker Raw Handles)
 
+    static func rank(_ request: [String: Any]) -> [Any]? {
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let json = String(data: data, encoding: .utf8),
+              let response = json.withCString({ takeOwnedString(migala_rank_json($0)) }),
+              let result = response.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: result, options: .fragmentsAllowed)) as? [Any]
+    }
+
     public static func validateScheme(_ json: String) -> Bool {
         json.withCString { migala_scheme_validate($0) == 0 }
     }

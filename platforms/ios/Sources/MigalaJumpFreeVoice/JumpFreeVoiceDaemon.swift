@@ -579,6 +579,7 @@ public final class JumpFreeVoiceDaemon: @unchecked Sendable {
             onSegment: { [weak self] text in
                 guard let self else { return }
                 self.queue.async {
+                    guard self.activeSessionId == capturedSessionId else { return }
                     let mode = self.currentMode ?? .dictation
                     _ = self.ipc.publishSegment(sessionId: capturedSessionId, mode: mode, text: text)
                 }

@@ -1,5 +1,6 @@
 import Foundation
 import MigalaCoreKit
+import MigalaJumpFreeVoice
 
 private final class ControlledMainQueue {
     private let lock = NSLock()
@@ -90,6 +91,7 @@ private final class OrderingHarness {
 }
 
 func verifyCoordinatorOrdering() {
+    verifySessionBoundaries()
     let profiles: [(MigalaInputMode, String)] = [
         (.xiaohe, "mktm"), (.ziranma, "mytm"), (.microsoft, "m;tm"),
         (.sogou, "m;tm"), (.smartABC, "mytw"), (.jiajia, "mqtj"),
@@ -323,4 +325,91 @@ func verifyCoordinatorOrdering() {
            "Rejected stale candidate releases queue without replaying commit")
     cases += 1
     print("CONTROLLED COORDINATOR ORDERING PASSED: \(cases) cases, held worker and held main callbacks")
+}
+
+private func verifySessionBoundaries() {
+    for (mode, code) in [(MigalaInputMode.t9Shuangpin, "8146"), (.xiaohe, "vsgo"), (.qwertyQuanpin, "zhongguo")] {
+        let harness = OrderingHarness(mode: mode)
+        harness.input(code)
+        harness.pump()
+        verify(harness.choose("中") == "中", "Partial candidate exists")
+        harness.pump()
+        var settings = harness.coordinator.state.settings
+        settings.fuzzyFlags ^= 1
+        harness.coordinator.applySettings(settings)
+        harness.pump()
+        harness.coordinator.refreshUserDictionary()
+        harness.pump()
+        verify(harness.editor.inserted == ["中"] && harness.coordinator.state.composition.active, "Refresh cannot replay a commit")
+        let detached = OrderingHarness(mode: mode)
+        detached.input(code)
+        detached.pump()
+        detached.coordinator.accept(.text(" "))
+        detached.worker.sync {}
+        detached.coordinator.finish()
+        detached.pump()
+        let backup = MigalaCoreBridge.backupUserDict(path: detached.dictionaryPath)
+        verify(backup != nil && backup?.contains("中国") == false && detached.editor.inserted.isEmpty, "Detached editor cannot learn")
+    }
+    let keyboard = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
+    keyboard.input("4694")
+    keyboard.pump()
+    let candidates = keyboard.coordinator.state.composition.candidates
+    let bounds = NeuralRerankerSession.competingSlice(candidates)
+    verify(bounds?.start == 0 && bounds?.end == 5, "Five competing whole words")
+    let scores = candidates.prefix(5).map { $0.text == "会议" ? Float(0) : Float(-10) }
+    let ranked = NeuralRerankerSession.applyScores(candidates: candidates, start: 0, end: 5, neuralScores: scores)
+    verify(ranked.first?.text == "会议" && ranked.dropFirst(5) == candidates.dropFirst(5), "Rust score fusion preserves tail")
+    keyboard.coordinator.accept(.clear)
+    keyboard.pump()
+    keyboard.input("181460")
+    keyboard.pump()
+    verify(keyboard.editor.before == "已有，中国", "Idle one inserts comma, zero commits")
+    verify(MigalaCoreBridge.backupUserDict(path: keyboard.dictionaryPath)?.contains("中国") == false, "No learning via digit commit")
+    for target in [MigalaPanels.number, MigalaPanels.english] {
+        keyboard.editor.route = EditorRoute(panel: target, allowChinese: true)
+        keyboard.coordinator.start(editor: keyboard.editor)
+        keyboard.pump()
+        verify(keyboard.coordinator.panel == target, "Editor panel takes priority")
+    }
+    keyboard.coordinator.accept(.text("h"))
+    keyboard.coordinator.accept(.text("e"))
+    keyboard.pump()
+    let old = keyboard.coordinator.state.composition.candidates[0]
+    keyboard.hold(true) {
+        keyboard.coordinator.accept(.text("l"))
+        keyboard.coordinator.accept(.select(index: 0, candidate: old))
+    }
+    verify(keyboard.editor.before.hasSuffix("hel") && keyboard.editor.deletionCount == 0, "Stale completion cannot delete letters")
+    let context = OrderingHarness(mode: .xiaohe)
+    var settings = context.coordinator.state.settings
+    settings.nextWordPredictionEnabled = true
+    context.coordinator.applySettings(settings)
+    context.input("vsgo")
+    context.coordinator.accept(.text(" "))
+    context.coordinator.accept(.backspace)
+    context.coordinator.accept(.backspace)
+    context.coordinator.commitDictation("今天")
+    context.pump()
+    verify(context.editor.before == "已有今天" && context.coordinator.state.predictions.first == "天气", "Deleted word cannot seed predictions")
+
+    let bus = VoiceIpcBus(ipcDirectory: context.directory)
+    let notifications = ControlledMainQueue()
+    var received: [String] = []
+    let client = KeyboardVoiceClient(ipc: bus, postToMain: { notifications.append($0) }, onUiUpdate: { _ in }, onCommitSegment: { text, _ in received.append(text) })
+    client.attachIntentSession(sessionId: "cancelled")
+    bus.publishSegment(sessionId: "cancelled", mode: .dictation, text: "不应提交")
+    client.cancelActiveSession()
+    bus.publishSegment(sessionId: "cancelled", mode: .dictation, text: "迟到")
+    bus.publishSegment(sessionId: "other", mode: .dictation, text: "另一个会话")
+    while notifications.runNext() {}
+    verify(received.isEmpty, "Cancelled or unrelated segments cannot commit")
+    client.attachIntentSession(sessionId: "current")
+    bus.publishSegment(sessionId: "current", mode: .dictation, text: "本次提交")
+    while notifications.runNext() {}
+    client.drainSegments()
+    verify(received == ["本次提交"], "Exactly one matching voice commit")
+    verify(bus.drainSegments(afterSeq: 0, matchingSessionId: "current").segments.isEmpty && bus.drainSegments(afterSeq: 0, matchingSessionId: "cancelled").segments.isEmpty, "Consumed and cancelled segments removed")
+    client.cancelActiveSession()
+    print("PASS: partial refresh, deferred learning, editor routing, stale completion, context, voice cancellation")
 }

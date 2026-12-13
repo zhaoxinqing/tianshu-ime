@@ -146,6 +146,7 @@ public final class KeyboardVoiceClient {
             let daemon = self.ipc.readState()
             let alive = self.ipc.isDaemonWarm() && (daemon.phase == .listening || daemon.phase == .preparing || daemon.phase == .holding)
             if !alive {
+                self.ipc.discardSegments(sessionId: sessionId)
                 self.activeSessionId = nil
                 self.activeMode = nil
                 self.stopping = false
@@ -275,6 +276,8 @@ public final class KeyboardVoiceClient {
         attemptedTouchDown = false
         stopping = false
         if let sid = activeSessionId {
+            activeSessionId = nil
+            ipc.discardSegments(sessionId: sid)
             ipc.sendCommand(kind: .cancel, sessionId: sid)
         }
         activeSessionId = nil
@@ -285,9 +288,10 @@ public final class KeyboardVoiceClient {
     // MARK: - Daemon State & Segment Synchronization
 
     public func syncFromDaemonState() {
-        drainSegments()
-        let daemon = ipc.readState()
         guard let sid = activeSessionId else { return }
+        drainSegments()
+        guard activeSessionId == sid else { return }
+        let daemon = ipc.readState()
         if let daemonSid = daemon.activeSessionId, daemonSid != sid, daemon.phase != .standby, daemon.phase != .cold {
             return
         }
@@ -327,6 +331,7 @@ public final class KeyboardVoiceClient {
             onUiUpdate(.hidden)
 
         case .error:
+            ipc.discardSegments(sessionId: sid)
             activeSessionId = nil
             activeMode = nil
             stopping = false
@@ -345,9 +350,11 @@ public final class KeyboardVoiceClient {
     }
 
     public func drainSegments() {
-        let result = ipc.drainSegments(afterSeq: lastConsumedSegmentSeq, matchingSessionId: activeSessionId)
+        guard let sid = activeSessionId else { return }
+        let result = ipc.drainSegments(afterSeq: lastConsumedSegmentSeq, matchingSessionId: sid)
         lastConsumedSegmentSeq = result.newCursor
         for env in result.segments {
+            guard activeSessionId == sid else { return }
             onCommitSegment(env.text, env.mode == .dictation)
         }
     }

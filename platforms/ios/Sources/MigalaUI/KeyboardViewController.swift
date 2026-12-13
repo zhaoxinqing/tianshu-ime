@@ -140,6 +140,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
     private let canvasView = KeyboardCanvasView(frame: .zero)
     private var heightConstraint: NSLayoutConstraint?
     private var proxyAdapter: TextDocumentProxyAdapter!
+    private var activeDocument: UUID?
     private var coordinator: InputSessionCoordinator!
     private var voiceClient: KeyboardVoiceClient!
     private var inKeyboardVoice: InKeyboardVoiceController!
@@ -167,7 +168,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
             )
         }
         let handleVoiceSegment: (String, Bool) -> Void = { [weak self] text, _ in
-            self?.coordinator?.commitDictation(text)
+            guard let self, self.activeDocument == self.textDocumentProxy.documentIdentifier else { return }
+            self.coordinator?.commitDictation(text)
         }
         let handleBootstrapURL: (URL) -> Void = { [weak self] url in
             self?.openContainingAppURL(url)
@@ -248,6 +250,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        activeDocument = textDocumentProxy.documentIdentifier
         coordinator.applySettings(preferences.settings())
         coordinator.start(
             editor: proxyAdapter,
@@ -258,6 +261,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        activeDocument = nil
         inKeyboardVoice.parkOnDisappear()
         voiceClient.cancelActiveSession()
         canvasView.finishInputView()
@@ -292,6 +296,12 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if let activeDocument, activeDocument != textDocumentProxy.documentIdentifier {
+            cancelAllVoiceSessions()
+            self.activeDocument = textDocumentProxy.documentIdentifier
+            coordinator.start(editor: proxyAdapter, needsInputModeSwitchKey: needsInputModeSwitchKey)
+            return
+        }
         coordinator?.textDidChangeExternally()
     }
 

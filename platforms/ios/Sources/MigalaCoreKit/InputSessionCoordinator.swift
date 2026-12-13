@@ -88,7 +88,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         desiredSchemeRevision = schemeRevision
         self.editor = editor
         let route = editor.route
-        panel = route.allowChinese ? state.settings.chineseMode.panelId : route.panel
+        panel = route.allowChinese && MigalaPanels.isChinese(route.panel) ? state.settings.chineseMode.panelId : route.panel
         previousPanels.removeAll()
 
         let leftContext = route.allowChinese && route.allowLearning && !route.privateInput ? editor.documentContextBeforeInput() : nil
@@ -195,7 +195,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 worker.async { [weak self] in
                     guard let self, let native = self.prepareEngineOnWorker(schemeRevision: rev, mode: mode, fuzzy: fuzzy) else { return }
                     if let snap = native.snapshot(), snap.composition.active {
-                        self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi)
+                        self.deliverSnapshotFromWorker(MigalaEngineSnapshot(composition: snap.composition), compRev: compRev, context: ctx, allowAi: allowAi)
                     }
                 }
             }
@@ -232,7 +232,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             guard let self, let native = self.engine else { return }
             native.refreshUserDictionary()
             if let snap = native.snapshot(), snap.composition.active {
-                self.deliverSnapshotFromWorker(snap, compRev: compRev, context: ctx, allowAi: allowAi)
+                self.deliverSnapshotFromWorker(MigalaEngineSnapshot(composition: snap.composition), compRev: compRev, context: ctx, allowAi: allowAi)
             }
         }
     }
@@ -262,7 +262,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         }
         if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
             let before = editor.documentContextBeforeInput() ?? ""
-            rollingContext = String(before.suffix(Self.maxRollingContext))
+            let context = String(before.suffix(Self.maxRollingContext))
+            if context != rollingContext {
+                syncEditedContext(context)
+                publish()
+            }
         }
     }
 
@@ -446,6 +450,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 invalidateComposition(clearContext: true)
             }
             editor.adjustTextPosition(byCharacterOffset: delta)
+            syncEditedContext("")
+            publish()
 
         case .digit(let value):
             if !englishPrefix.isEmpty {
@@ -454,7 +460,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             if panel == MigalaPanels.chinese && editor.route.allowChinese {
                 guard let ch = String(value).first else { return }
                 runEngineMutation { native in
-                    native.inputKey(ch)
+                    native.inputKeyDeferred(ch)
                 }
             } else {
                 commitTextDirectly(String(value), editor: editor, triggerPrediction: false)
@@ -475,11 +481,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 return
             }
             guard state.composition.active else { return }
-            let allowLearning = editor.route.allowLearning && !editor.route.privateInput
-            let deferred = state.settings.chineseMode.isShuangpin26 || !allowLearning
             runEngineMutation { [weak self] native in
                 guard let resolvedIndex = self?.resolveNativeCandidateIndex(uiIndex: index, candidate: candidate) else { return false }
-                return deferred ? native.selectCandidateDeferred(resolvedIndex) : native.selectCandidate(resolvedIndex)
+                return native.selectCandidateDeferred(resolvedIndex)
             }
 
         case .lock(let choice):
@@ -511,10 +515,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 englishPrefix.removeLast()
                 state.predictions = []
                 state.aiPromotedText = nil
-                if !rollingContext.isEmpty {
-                    rollingContext.removeLast()
-                }
                 editor.deleteBackward()
+                syncEditedContext(String(rollingContext.dropLast()))
                 if englishPrefix.isEmpty {
                     _ = nextCompositionRevision()
                     state.composition = Composition()
@@ -531,10 +533,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             } else {
                 state.predictions = []
                 state.aiPromotedText = nil
-                if !rollingContext.isEmpty {
-                    rollingContext.removeLast()
-                }
                 editor.deleteBackward()
+                syncEditedContext(String(rollingContext.dropLast()))
                 publish()
             }
 
@@ -560,7 +560,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             } else {
                 state.predictions = []
                 state.aiPromotedText = nil
-                rollingContext = ""
+                syncEditedContext("")
                 editor.insertText("\n")
                 publish()
             }
@@ -646,6 +646,14 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     // MARK: - Offline English Word Prediction & Completion
 
+    private func syncEditedContext(_ context: String) {
+        rollingContext = context
+        _ = nextCompositionRevision()
+        state.predictions = []
+        state.aiPromotedText = nil
+        worker.async { [weak self] in self?.engine?.setContext(context.isEmpty ? nil : context) }
+    }
+
     private static func isAsciiEnglishLetter(_ ch: Character) -> Bool {
         guard let ascii = ch.asciiValue else { return false }
         return (ascii >= 65 && ascii <= 90) || (ascii >= 97 && ascii <= 122)
@@ -701,9 +709,13 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     private func selectEnglishCandidate(index: Int, fallback: Candidate, editor: MigalaEditorClient) {
         let prefix = englishPrefix
-        let chosen = (index >= 0 && index < state.composition.candidates.count)
-            ? state.composition.candidates[index]
-            : fallback
+        guard state.composition.preedit == prefix, state.composition.candidates.indices.contains(index),
+              state.composition.candidates[index] == fallback else { return }
+        guard editor.selectedText()?.isEmpty != false, editor.documentContextBeforeInput()?.hasSuffix(prefix) == true else {
+            clearEnglishComposition(publishNow: true)
+            return
+        }
+        let chosen = fallback
         englishPrefix = ""
         _ = nextCompositionRevision()
         state.composition = Composition()
@@ -711,22 +723,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.aiPromotedText = nil
 
         if !prefix.isEmpty && chosen.text != prefix {
-            let before = editor.documentContextBeforeInput()
-            if before == nil || before?.hasSuffix(prefix) == true {
-                for _ in 0..<prefix.count {
-                    editor.deleteBackward()
-                }
-                editor.insertText(chosen.text)
-                if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
-                    if rollingContext.hasSuffix(prefix) {
-                        rollingContext.removeLast(prefix.count)
-                    }
-                    rollingContext = String((rollingContext + chosen.text).suffix(Self.maxRollingContext))
-                    let ctxSnapshot = rollingContext
-                    worker.async { [weak self] in
-                        self?.engine?.setContext(ctxSnapshot)
-                    }
-                }
+            for _ in 0..<prefix.count { editor.deleteBackward() }
+            editor.insertText(chosen.text)
+            if editor.route.allowChinese && editor.route.allowLearning && !editor.route.privateInput {
+                if rollingContext.hasSuffix(prefix) { rollingContext.removeLast(prefix.count) }
+                syncEditedContext(String((rollingContext + chosen.text).suffix(Self.maxRollingContext)))
             }
         }
 
@@ -760,6 +761,10 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             return
         }
         let compRev = nextCompositionRevision()
+        if state.composition.preedit != prefixSnapshot {
+            state.composition = Composition(preedit: prefixSnapshot)
+            publish()
+        }
         let rev = desiredSchemeRevision
         let mode = state.settings.chineseMode
         let fuzzy = state.settings.fuzzyFlags
@@ -867,7 +872,14 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 return
             }
             // A failed operation can still supersede a pending render. Publish the current composition without replaying its last commit.
-            let result = applied ? snap : MigalaEngineSnapshot(composition: snap.composition)
+            let result: MigalaEngineSnapshot
+            if !applied {
+                result = MigalaEngineSnapshot(composition: snap.composition)
+            } else if snap.action == "DirectPunctuation" {
+                result = MigalaEngineSnapshot(composition: snap.composition, committedText: "，")
+            } else {
+                result = snap
+            }
             self.deliverSnapshotFromWorker(result, compRev: compRev, context: ctx, allowAi: allowAi,
                 predictionRequest: request, completesMutation: true)
         }
@@ -901,7 +913,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             engine?.setContext(nextContext)
         }
 
-        if effectiveComp.active && allowAi && !nextContext.isEmpty {
+        if effectiveComp.active && allowAi {
             if let syncRerank = reranker?.rerankWithSyncWindow(
                 committedContext: nextContext,
                 composition: effectiveComp,

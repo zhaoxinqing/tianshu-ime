@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import MigalaCoreKit
 
@@ -110,6 +111,7 @@ public struct VoiceSegmentEnvelope: Equatable, Codable, Sendable {
 private struct SegmentQueueFile: Codable {
     var nextSeq: UInt64
     var items: [VoiceSegmentEnvelope]
+    var cancelled: [String: TimeInterval]? = nil
 }
 
 /// Atomic file + Darwin Notification IPC bus inside App Group `group.org.zacard.migalaime/voice-ipc/`.
@@ -203,8 +205,34 @@ public final class VoiceIpcBus: @unchecked Sendable {
 
     // MARK: - Recognized Text Segments Ring Queue (HostApp appends, KeyboardExtension consumes)
 
+    private func editQueue<Value>(_ update: (inout SegmentQueueFile) -> Value) -> Value? {
+        let file = ipcDirectory.appendingPathComponent("segments.lock")
+        let descriptor = open(file.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else { return nil }
+        defer { flock(descriptor, LOCK_UN) }
+        var queue = readSegmentQueue()
+        let cutoff = Date().timeIntervalSince1970 - 60
+        queue.items.removeAll { $0.createdAtEpoch < cutoff }
+        queue.cancelled = queue.cancelled?.filter { $0.value >= cutoff }
+        let result = update(&queue)
+        guard let data = try? JSONEncoder().encode(queue) else { return nil }
+        do { try data.write(to: segmentsFileURL, options: .atomic) } catch { return nil }
+        return result
+    }
+
     public func latestSegmentSeq() -> UInt64 {
-        readSegmentQueue().items.last?.seq ?? 0
+        editQueue { max(1, $0.nextSeq) - 1 } ?? 0
+    }
+
+    public func discardSegments(sessionId: String) {
+        _ = editQueue { queue in
+            queue.items.removeAll { $0.sessionId == sessionId }
+            var cancelled = queue.cancelled ?? [:]
+            cancelled[sessionId] = Date().timeIntervalSince1970
+            queue.cancelled = cancelled
+        }
     }
 
     @discardableResult
@@ -212,8 +240,8 @@ public final class VoiceIpcBus: @unchecked Sendable {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
 
-        let envelope: VoiceSegmentEnvelope = lock.withLock {
-            var queue = readSegmentQueue()
+        let result = editQueue { queue -> VoiceSegmentEnvelope? in
+            guard queue.cancelled?[sessionId] == nil else { return nil }
             let seq = max(queue.nextSeq, (queue.items.last?.seq ?? 0) &+ 1)
             let env = VoiceSegmentEnvelope(seq: seq, sessionId: sessionId, mode: mode, text: cleaned)
             queue.items.append(env)
@@ -221,29 +249,20 @@ public final class VoiceIpcBus: @unchecked Sendable {
                 queue.items.removeFirst(queue.items.count - Self.maxQueuedSegments)
             }
             queue.nextSeq = seq &+ 1
-            if let data = try? JSONEncoder().encode(queue) {
-                atomicWrite(data, to: segmentsFileURL)
-            }
             return env
         }
+        guard let envelope = result ?? nil else { return nil }
         DarwinNotifier.shared.post(DarwinNotifier.voiceSegmentReady)
         return envelope
     }
 
     public func drainSegments(afterSeq lastSeenSeq: UInt64, matchingSessionId sessionId: String?) -> (segments: [VoiceSegmentEnvelope], newCursor: UInt64) {
-        let queue = readSegmentQueue()
-        let fresh = queue.items.filter { $0.seq > lastSeenSeq }
-        guard !fresh.isEmpty else {
-            return ([], lastSeenSeq)
-        }
-        let maxSeq = fresh.last?.seq ?? lastSeenSeq
-        let matched: [VoiceSegmentEnvelope]
-        if let sessionId {
-            matched = fresh.filter { $0.sessionId == sessionId }
-        } else {
-            matched = fresh
-        }
-        return (matched, maxSeq)
+        guard let sessionId, !sessionId.isEmpty else { return ([], lastSeenSeq) }
+        return editQueue { queue in
+            let matched = queue.items.filter { $0.sessionId == sessionId && $0.seq > lastSeenSeq }
+            queue.items.removeAll { $0.sessionId == sessionId }
+            return (matched, matched.last?.seq ?? lastSeenSeq)
+        } ?? ([], lastSeenSeq)
     }
 
     private func readSegmentQueue() -> SegmentQueueFile {
