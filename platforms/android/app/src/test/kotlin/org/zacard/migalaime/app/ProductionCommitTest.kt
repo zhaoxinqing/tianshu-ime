@@ -190,7 +190,7 @@ open class ProductionCommitTest {
         assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
     }
 
-    @Test fun fourModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
+    @Test fun sixModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
         h.open()
         // 1. T9Shuangpin default: type 8146 + tap 空格 confirms "中国" (P0-1)
         h.typePhrase()
@@ -215,9 +215,67 @@ open class ProductionCommitTest {
         assertEquals(ChineseInputMode.Xiaohe, h.state().settings.chineseMode)
         assertTrue(h.state().settings.shuangpinHints)
         h.tap("小鹤 ▾")
+        assertEquals(ChineseInputMode.FourteenQuanpin, h.state().settings.chineseMode)
+        h.tap("14全拼 ▾")
+        assertEquals(ChineseInputMode.FourteenXiaohe, h.state().settings.chineseMode)
+        h.tap("14小鹤 ▾")
         h.typePhrase()
         h.tap("中国")
         assertEquals("abcde中国中国中国中国f", h.edit.text.toString())
+    }
+
+    @Test fun fourteenTapSwipeLockStrokeAndLearningGate() = Harness().use { harness ->
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = ImePreferences(context)
+        prefs.setOneHanded(OneHandedMode.Right)
+        for ((mode, code) in listOf(
+            ChineseInputMode.FourteenQuanpin to "BUGAO", ChineseInputMode.FourteenXiaohe to "BUGC",
+            ChineseInputMode.FourteenZiranma to "BUGJ", ChineseInputMode.FourteenMicrosoft to "MLTM",
+            ChineseInputMode.FourteenSogou to "MLTM", ChineseInputMode.FourteenSmartABC to "MTTQ",
+            ChineseInputMode.FourteenJiajia to "MQTJ",
+        )) {
+            prefs.setChineseMode(mode)
+            harness.open(widthDp = 320, learn = false)
+            assertEquals(mode, ImePreferences(context).settings().chineseMode)
+            val labels = code.map { token -> mode.groups.first { it.first() == token } }
+            harness.tap(labels.first())
+            if (mode.isShuangpin14) {
+                val next = harness.keys().first { harness.label(it) == labels[1] }
+                assertTrue(ReflectionHelpers.getField(next, "accent"))
+                harness.tap("助记")
+                assertEquals(false, harness.state().settings.shuangpinHints)
+                harness.tap("助记")
+            }
+            labels.drop(1).forEach { harness.tap(it) }
+            assertEquals(code, harness.state().composition.preedit)
+            harness.tap("⌫")
+            assertEquals(code.dropLast(1), harness.state().composition.preedit)
+            harness.tap(labels.last())
+            val word = if (code.startsWith("B")) "你好" else "明天"
+            harness.tap(word)
+            assertEquals("abcde${word}f", harness.edit.text.toString())
+            assertTrue(harness.rows().isEmpty())
+        }
+        prefs.setChineseMode(ChineseInputMode.FourteenXiaohe)
+        harness.open(learn = false)
+        harness.tap("BN", swipe = 1)
+        harness.tap("UI", swipe = 1)
+        assertEquals("ni", harness.state().composition.preedit)
+        harness.tap("ni") { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock }
+        assertEquals("ni", harness.state().composition.locks[0])
+        harness.tap("GH")
+        harness.tap("CV", swipe = -1)
+        assertEquals("niGc", harness.state().composition.preedit)
+        harness.tap("∨")
+        assertEquals(5, harness.strokeLabels().size)
+        harness.tap("丿")
+        harness.tap("你好")
+        assertEquals("abcde你好f", harness.edit.text.toString())
+        prefs.setChineseMode(ChineseInputMode.FourteenMicrosoft)
+        harness.open(learn = false)
+        harness.tap("M")
+        harness.tap("L;", swipe = 1)
+        assertEquals("M;", harness.state().composition.preedit)
     }
 
     @Test fun qwertyShuangpinThroughServiceTouchEditorAndPrivateLearningGate() = Harness().use { harness ->
@@ -502,7 +560,7 @@ open class ProductionCommitTest {
 
         fun state(): KeyboardUiState = ReflectionHelpers.getField(coordinator, "state")
 
-        fun tap(label: String, awaitUpdate: Boolean = true, matches: (Any) -> Boolean = { true }) {
+        fun tap(label: String, awaitUpdate: Boolean = true, swipe: Int = 0, matches: (Any) -> Boolean = { true }) {
             val child = view.getChildAt(0)
             fun visibleKey() = keys().firstOrNull { key ->
                 if (label(key) != label || !matches(key)) return@firstOrNull false
@@ -533,7 +591,8 @@ open class ProductionCommitTest {
             val bounds: RectF = ReflectionHelpers.getField(checkNotNull(key) { "Missing $label" }, "bounds")
             val time = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event = MotionEvent.obtain(time, time, action, bounds.centerX(), bounds.centerY(), 0)
+                val offset = if (action == MotionEvent.ACTION_UP) swipe * 24f * child.resources.displayMetrics.density else 0f
+                val event = MotionEvent.obtain(time, time, action, bounds.centerX() + offset, bounds.centerY(), 0)
                 try { assertTrue(child.dispatchTouchEvent(event)) } finally { event.recycle() }
             }
             if (awaitUpdate) drain()

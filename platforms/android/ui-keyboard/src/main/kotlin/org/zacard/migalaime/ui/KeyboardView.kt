@@ -250,6 +250,7 @@ internal class KeyboardView(
         var heldSpaceVoice = false
         var leftBounds = false
         var swipedUpSecondary = false
+        var preciseLetter: Char? = null
     }
 
     init {
@@ -311,7 +312,7 @@ internal class KeyboardView(
             composition.digits.subList(0, old.digits.size) == old.digits
         val inputChanged = old.digits != composition.digits || old.preedit != composition.preedit
         if (contextChanged || (inputChanged && !appendedDigits)) {
-            if (expanded && panel == Panels.Chinese && (old.supportsStrokeFilter(previous.settings.chineseMode) || strokeFilter.active)) {
+            if (expanded && Panels.isChinese(panel) && (old.supportsStrokeFilter(previous.settings.chineseMode) || strokeFilter.active)) {
                 stopFling()
                 expanded = false
                 stripOffset = 0f
@@ -345,7 +346,7 @@ internal class KeyboardView(
             return
         }
         val mode = state.settings.chineseMode
-        if (mode.isShuangpin26) {
+        if (mode.isLetterShuangpin) {
             val raw = composition.preedit.replace("'", "")
             val readings = composition.candidates.firstOrNull()?.pinyin.orEmpty().split(' ')
             preeditSegments = raw.chunked(2).take(raw.length / 2).mapIndexed { index, code ->
@@ -353,7 +354,9 @@ internal class KeyboardView(
                 PreeditSeg(locked ?: readings.getOrNull(index)?.ifEmpty { code } ?: code,
                     locked = locked != null, focused = composition.focusSlot == index)
             }
-            pendingInitialLabel = if (raw.length % 2 == 1) raw.takeLast(1) else ""
+            pendingInitialLabel = if (raw.length % 2 == 0) "" else if (mode.isFourteen) {
+                mode.groups.firstOrNull { it.first() == raw.last() } ?: raw.takeLast(1)
+            } else raw.takeLast(1)
         } else if (mode == ChineseInputMode.T9Shuangpin) {
             val pairs = composition.digits.chunked(2)
             val pending = pairs.lastOrNull()?.singleOrNull()
@@ -376,7 +379,7 @@ internal class KeyboardView(
                     val isLocked = idx < lockedValues.size && lockedValues[idx] == syl
                     PreeditSeg(syl, locked = isLocked, focused = idx == 0 && topReading.size > 1)
                 }
-            } else if (mode == ChineseInputMode.QwertyQuanpin) {
+            } else if (mode == ChineseInputMode.QwertyQuanpin || mode.isFourteen) {
                 listOf(PreeditSeg(composition.preedit, locked = false, focused = false))
             } else {
                 emptyList()
@@ -885,6 +888,8 @@ internal class KeyboardView(
         iconPaint.color = color
         iconFillPaint.color = color
         when (mode) {
+            ChineseInputMode.FourteenQuanpin, ChineseInputMode.FourteenXiaohe, ChineseInputMode.FourteenZiranma,
+            ChineseInputMode.FourteenMicrosoft, ChineseInputMode.FourteenSogou, ChineseInputMode.FourteenSmartABC, ChineseInputMode.FourteenJiajia,
             ChineseInputMode.Xiaohe, ChineseInputMode.Ziranma, ChineseInputMode.Microsoft,
             ChineseInputMode.Sogou, ChineseInputMode.SmartABC, ChineseInputMode.Jiajia ->
                 drawLabel(canvas, mode.shortLabel, bounds, 12f, color, bold = true, shrink = true)
@@ -1268,6 +1273,16 @@ internal class KeyboardView(
         }
         // Swipe-up gesture on Tap keys with `secondaryAction` (digits 1..0 / quick symbols)!
         if (active.key.gesture == Gesture.Tap) {
+            if (state.settings.chineseMode.isFourteen && active.key.action is KeyboardAction.Pinyin && active.key.label.length == 2 &&
+                active.key.label.first().isUpperCase()) {
+                active.preciseLetter = if (abs(dx) >= 18 * dp && abs(dx) > abs(dy) * 1.3f) {
+                    active.key.label[if (dx < 0) 0 else 1].lowercaseChar()
+                } else null
+                if (active.preciseLetter != null) {
+                    active.leftBounds = false
+                    return
+                }
+            }
             if (active.key.secondaryAction != null && !active.consumed) {
                 val swipeUp = dy < -20 * dp && abs(dy) > abs(dx) * 1.15f
                 if (active.swipedUpSecondary != swipeUp) {
@@ -1451,6 +1466,11 @@ internal class KeyboardView(
             if (!active.consumed) onAction(if (active.heldVoice) KeyboardAction.VoiceRelease else KeyboardAction.Voice)
             return
         }
+        if (!active.consumed) active.preciseLetter?.let {
+            performClick()
+            onAction(KeyboardAction.Pinyin(it))
+            return
+        }
         if (active.swipedUpSecondary && !active.consumed && active.key.secondaryAction != null) {
             performClick()
             onAction(active.key.secondaryAction)
@@ -1469,7 +1489,7 @@ internal class KeyboardView(
                 rebuild()
             }
             key.control.startsWith("stroke") -> {
-                if (!expanded || panel != Panels.Chinese || state.voiceStatus.isNotEmpty() ||
+                if (!expanded || !Panels.isChinese(panel) || state.voiceStatus.isNotEmpty() ||
                     !state.composition.supportsStrokeFilter(state.settings.chineseMode)) return
                 val next = strokeFilter.afterControl(key.control, state.composition.syllableCount)
                 if (next != strokeFilter) {

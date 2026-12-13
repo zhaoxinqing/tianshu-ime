@@ -310,12 +310,64 @@ fn is_initial_letter(b: u8) -> bool {
     )
 }
 
-/// Build variable-length syllable DAG for 26-key full pinyin (`a..=z`, `boundaries` from `'`).
+#[derive(Default)]
+struct GroupIndex {
+    exact: HashMap<String, Vec<SyllableId>>,
+    prefixes: HashMap<String, Vec<SyllableId>>,
+}
+
+fn group_index() -> &'static GroupIndex {
+    static INDEX: LazyLock<GroupIndex> = LazyLock::new(|| {
+        let mut index = GroupIndex::default();
+        for (piece, ids) in &tables().qwerty_prefix {
+            for mask in 0..(1 << piece.len()) {
+                let code: String = piece
+                    .chars()
+                    .enumerate()
+                    .map(|(pos, key)| {
+                        if mask & (1 << pos) == 0 {
+                            key
+                        } else {
+                            crate::qwerty::group(key)
+                        }
+                    })
+                    .collect();
+                let exact: Vec<_> = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| id.spelling().chars().count() == piece.len())
+                    .collect();
+                if !exact.is_empty() {
+                    index.exact.entry(code.clone()).or_default().extend(exact);
+                }
+                index.prefixes.entry(code).or_default().extend(ids);
+            }
+        }
+        for ids in index.exact.values_mut().chain(index.prefixes.values_mut()) {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        index
+    });
+    &INDEX
+}
+
 pub(crate) fn build_qwerty_dag(
     letters: &str,
     boundaries: &[usize],
     locks: &[(usize, usize, SyllableId)],
+    fourteen: bool,
 ) -> Vec<Vec<SyllableEdge>> {
+    let prefix = |piece: &str| {
+        if fourteen {
+            group_index()
+                .prefixes
+                .get(piece)
+                .map_or(&[][..], Vec::as_slice)
+        } else {
+            qwerty_prefix(piece)
+        }
+    };
     let bytes = letters.as_bytes();
     let n = bytes.len();
     let mut dag = vec![Vec::new(); n];
@@ -348,7 +400,21 @@ pub(crate) fn build_qwerty_dag(
         for len in 1..=max_len {
             let end = start + len;
             let piece = &letters[start..end];
-            if let Some(id) = SyllableId::parse(piece) {
+            if fourteen {
+                if let Some(ids) = group_index().exact.get(piece) {
+                    for &id in ids {
+                        push_unique(
+                            &mut dag[start],
+                            SyllableEdge {
+                                end,
+                                id,
+                                exact: true,
+                                corrected: false,
+                            },
+                        );
+                    }
+                }
+            } else if let Some(id) = SyllableId::parse(piece) {
                 push_unique(
                     &mut dag[start],
                     SyllableEdge {
@@ -374,7 +440,7 @@ pub(crate) fn build_qwerty_dag(
         }
         // Live prefix completion on the trailing incomplete segment (e.g. "zhongg", "shuruf").
         if limit == n && limit - start <= 6 {
-            for &id in qwerty_prefix(&letters[start..limit]) {
+            for &id in prefix(&letters[start..limit]) {
                 push_unique(
                     &mut dag[start],
                     SyllableEdge {
@@ -415,8 +481,8 @@ pub(crate) fn build_qwerty_dag(
             }
         }
         // 1-letter initial jianpin
-        if start < limit && is_initial_letter(bytes[start]) {
-            for &id in qwerty_prefix(&letters[start..start + 1]) {
+        if start < limit && (fourteen || is_initial_letter(bytes[start])) {
+            for &id in prefix(&letters[start..start + 1]) {
                 push_unique(
                     &mut dag[start],
                     SyllableEdge {

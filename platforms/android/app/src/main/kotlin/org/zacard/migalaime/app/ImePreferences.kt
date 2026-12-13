@@ -39,7 +39,7 @@ internal class ImePreferences(context: Context) {
 
     fun setChineseMode(mode: ChineseInputMode) {
         preferences.edit()
-            .apply { if (mode.isShuangpin26) putInt(LastShuangpin, mode.nativeCode) }
+            .apply { if (mode.isLetterShuangpin) putInt(LastShuangpin, mode.baseProfile.nativeCode) }
             .putInt(ChineseMode, mode.nativeCode)
             .putBoolean(FullPinyin, mode == ChineseInputMode.QwertyQuanpin)
             .apply()

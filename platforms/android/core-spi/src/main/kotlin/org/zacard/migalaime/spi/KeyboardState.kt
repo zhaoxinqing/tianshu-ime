@@ -20,16 +20,30 @@ enum class ChineseInputMode(val nativeCode: Int, val displayName: String, val sh
     Microsoft(5, "全键双拼 · 微软双拼", "微软"),
     Sogou(6, "全键双拼 · 搜狗双拼", "搜狗"),
     SmartABC(7, "全键双拼 · 智能 ABC", "ABC"),
-    Jiajia(8, "全键双拼 · 拼音加加", "加加");
+    Jiajia(8, "全键双拼 · 拼音加加", "加加"),
+    FourteenQuanpin(12, "14键全拼", "14全拼"),
+    FourteenXiaohe(13, "14键双拼 · 小鹤双拼", "14小鹤"),
+    FourteenZiranma(14, "14键双拼 · 自然码", "14自然"),
+    FourteenMicrosoft(15, "14键双拼 · 微软双拼", "14微软"),
+    FourteenSogou(16, "14键双拼 · 搜狗双拼", "14搜狗"),
+    FourteenSmartABC(17, "14键双拼 · 智能 ABC", "14ABC"),
+    FourteenJiajia(18, "14键双拼 · 拼音加加", "14加加");
 
     val isShuangpin26: Boolean get() = nativeCode in 3..8
-    val panelId: String get() = if (this == QwertyQuanpin || isShuangpin26) Panels.FullPinyin else Panels.Chinese
+    val isFourteen: Boolean get() = nativeCode in 12..18
+    val isShuangpin14: Boolean get() = nativeCode in 13..18
+    val isLetterShuangpin: Boolean get() = isShuangpin26 || isShuangpin14
+    val baseProfile: ChineseInputMode get() = if (isShuangpin14) fromCode(nativeCode - 10) else this
+    val panelId: String get() = if (this == QwertyQuanpin || isShuangpin26 || isFourteen) Panels.FullPinyin else Panels.Chinese
+    val groups: List<String> get() = listOf("QW", "ER", "TY", "UI", "OP", "AS", "DF", "GH", "JK",
+        if (this == FourteenMicrosoft || this == FourteenSogou) "L;" else "L", "ZX", "CV", "BN", "M")
 
     fun next(preferred: ChineseInputMode = Xiaohe): ChineseInputMode = when (this) {
         T9Shuangpin -> T9Quanpin
         T9Quanpin -> QwertyQuanpin
         QwertyQuanpin -> preferred.takeIf { it.isShuangpin26 } ?: Xiaohe
-        else -> T9Shuangpin
+        FourteenQuanpin -> fromCode((preferred.takeIf { it.isShuangpin26 } ?: Xiaohe).nativeCode + 10)
+        else -> if (isShuangpin26) FourteenQuanpin else T9Shuangpin
     }
 
     companion object {

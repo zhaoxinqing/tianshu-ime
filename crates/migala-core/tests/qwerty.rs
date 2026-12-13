@@ -50,6 +50,18 @@ fn independent_reference_codes_and_keycaps() {
             );
         }
         let mut seen = BTreeSet::new();
+        let grouped = scheme(mode + 10);
+        assert_eq!(grouped.hints()[""].len(), 14);
+        let group = |key: char| {
+            "qw er ty ui op as df gh jk l; zx cv bn m"
+                .split_whitespace()
+                .find(|pair| pair.contains(key))
+                .unwrap()
+                .chars()
+                .next()
+                .unwrap()
+                .to_ascii_uppercase()
+        };
         let keys = &profile.hints()[""];
         assert_eq!(keys.contains_key(&';'), matches!(mode, 5 | 6));
         assert!(profile.decode(";").is_empty());
@@ -58,6 +70,15 @@ fn independent_reference_codes_and_keycaps() {
             let options = profile.decode(&prefix);
             for &last in keys.keys() {
                 let code = format!("{prefix}{last}");
+                assert_eq!(grouped.decode(&code), profile.decode(&code));
+                for id in profile.decode(&code) {
+                    for start in [first, group(first)] {
+                        for end in [last, group(last)] {
+                            assert!(grouped.decode(&format!("{start}{end}")).contains(id));
+                            assert!(grouped.hints()[&start.to_string()].contains_key(&end));
+                        }
+                    }
+                }
                 let ids = profile.decode(&code);
                 let hint = profile.hints().get(&prefix).and_then(|row| row.get(&last));
                 assert_eq!(hint.is_some(), !ids.is_empty(), "{mode} {code}");
@@ -137,6 +158,47 @@ fn production_dictionary_partial_selection_rollback_and_mode_switch() {
         assert_eq!(engine.snapshot().deferred_reading, Some("zhong guo"));
         assert_eq!(engine.snapshot().position, Position::Idle);
         engine.input_pinyin_letter('m').unwrap();
+    }
+    assert_eq!(
+        scheme(13)
+            .decode("BU")
+            .iter()
+            .map(|id| id.spelling())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["bi", "bu", "ni", "nu"])
+    );
+    for (mode, code) in [
+        (InputMode::QwertyShuangpin(scheme(13)), "BUGC"),
+        (InputMode::QwertyShuangpin(scheme(14)), "BUGJ"),
+        (InputMode::FourteenQuanpin, "BUGAO"),
+        (InputMode::FourteenQuanpin, "niGAO"),
+    ] {
+        engine.clear();
+        engine.set_mode(mode);
+        for key in code.chars() {
+            assert_eq!(engine.input_pinyin_letter(key).unwrap(), KeyAction::Input);
+        }
+        assert_eq!(engine.snapshot().preedit, code);
+        assert!(engine
+            .snapshot()
+            .candidates
+            .iter()
+            .any(|item| item.text == "你好"));
+        engine.lock_syllable(0, "ni").unwrap();
+        assert!(engine.lock_syllable(0, "zhong").is_err());
+        engine.focus_syllable(1).unwrap();
+        engine
+            .lock_syllable(
+                if mode == InputMode::FourteenQuanpin {
+                    2
+                } else {
+                    1
+                },
+                "hao",
+            )
+            .unwrap();
+        select(&mut engine, "你好");
+        assert_eq!(engine.snapshot().committed_text, Some("你好"));
     }
     engine.set_mode(InputMode::QwertyShuangpin(scheme(5)));
     for key in "m;'tm".chars() {

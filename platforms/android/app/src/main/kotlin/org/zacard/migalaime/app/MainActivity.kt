@@ -230,6 +230,7 @@ class MainActivity : Activity() {
                     }.setNegativeButton("取消", null).show()
             }
             card.addView(modeButton)
+            card.addView(text("14键：轻点输入整组，左右滑动选对应字母，点左侧拼音锁定读音。", 13f))
             themeButton = styledButton(currentThemeLabel(), primary = false) {
                 val themes = ImeThemePreset.entries
                 val current = keyboardPreferences.settings().themePreset.ordinal
@@ -257,7 +258,7 @@ class MainActivity : Activity() {
             }
             card.addView(fuzzyButton)
             card.addView(toggle("自动联想词", ImePreferences.NextWordPrediction, settings.nextWordPredictionEnabled))
-            shuangpinToggle = toggle("全键双拼助记", ImePreferences.ShuangpinHints, settings.shuangpinHints)
+            shuangpinToggle = toggle("双拼键帽助记（14 / 26 键）", ImePreferences.ShuangpinHints, settings.shuangpinHints)
             card.addView(shuangpinToggle)
             card.addView(toggle("九宫格与符号助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
             card.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))

@@ -1049,6 +1049,10 @@ internal class InputSessionCoordinator(
                     checkpoint = true,
                 )
             }
+            if (engineMode?.isFourteen == true) {
+                native.clear()
+                return Effect(Composition())
+            }
             return Effect(Composition(), composition.preedit, candidate = true)
         }
 

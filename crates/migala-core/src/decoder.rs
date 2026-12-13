@@ -119,8 +119,14 @@ pub(crate) fn decode(
             inject_t9_english(&session.digits, &mut results);
             Ok((results, pinyin))
         }
-        InputMode::QwertyQuanpin => {
-            let dag = build_qwerty_dag(&session.letters, &session.boundaries, &session.span_locks);
+        InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
+            let fourteen = session.mode == InputMode::FourteenQuanpin;
+            let dag = build_qwerty_dag(
+                &session.letters,
+                &session.boundaries,
+                &session.span_locks,
+                fourteen,
+            );
             let default_pos = session
                 .span_locks
                 .iter()
@@ -139,8 +145,11 @@ pub(crate) fn decode(
                 previous,
                 session.fuzzy,
                 filter_pos,
-                Some((&session.letters, &session.boundaries, &session.span_locks)),
+                (!fourteen).then_some((&session.letters, &session.boundaries, &session.span_locks)),
             )?;
+            if fourteen {
+                return Ok((results, pinyin));
+            }
             if session.span_locks.is_empty() && session.boundaries.is_empty() {
                 inject_qwerty_super_jianpin(
                     &session.letters,
