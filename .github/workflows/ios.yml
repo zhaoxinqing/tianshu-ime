@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.8-build137
+  IPA_BASENAME: TianshuIME-iOS-v1.2.9-build138
 
 jobs:
   build-ios:
@@ -214,10 +214,10 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleShortVersionString") != "1.2.8":
-                  sys.exit(f"{bundle.name}: expected version 1.2.8, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "137":
-                  sys.exit(f"{bundle.name}: expected build 137, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleShortVersionString") != "1.2.9":
+                  sys.exit(f"{bundle.name}: expected version 1.2.9, got {info.get('CFBundleShortVersionString')}")
+              if info.get("CFBundleVersion") != "138":
+                  sys.exit(f"{bundle.name}: expected build 138, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")
@@ -242,6 +242,5 @@ jobs:
           if-no-files-found: error
 
       - name: Run SwiftPM XCTest suites
-        if: github.ref == 'refs/heads/test/qwerty-shuangpin-ios'
         working-directory: platforms/ios
         run: swift test -Xlinker -L../../target/release -Xlinker -lmigala_ffi
