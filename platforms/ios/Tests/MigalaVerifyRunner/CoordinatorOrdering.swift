@@ -351,15 +351,27 @@ private func verifySessionBoundaries() {
         let backup = MigalaCoreBridge.backupUserDict(path: detached.dictionaryPath)
         verify(backup != nil && backup?.contains("中国") == false && detached.editor.inserted.isEmpty, "Detached editor cannot learn")
     }
-    let keyboard = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
-    keyboard.input("4694")
-    keyboard.pump()
-    let candidates = keyboard.coordinator.state.composition.candidates
+    let ranking = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
+    ranking.input("4694")
+    ranking.pump()
+    let candidates = ranking.coordinator.state.composition.candidates
     let bounds = NeuralRerankerSession.competingSlice(candidates)
     verify(bounds?.start == 0 && bounds?.end == 5, "Five competing whole words")
     let scores = candidates.prefix(5).map { $0.text == "会议" ? Float(0) : Float(-10) }
-    let ranked = NeuralRerankerSession.applyScores(candidates: candidates, start: 0, end: 5, neuralScores: scores)
+    let ranked = NeuralRerankerSession.applyScores(candidates: candidates, slots: Array(0..<5), neuralScores: scores)
     verify(ranked.first?.text == "会议" && ranked.dropFirst(5) == candidates.dropFirst(5), "Rust score fusion preserves tail")
+    let slots = ranking.coordinator.state.composition.rankingSlots ?? []
+    verify(slots.count == 24 && !slots.contains(5), "Full-word slots skip partial selection keys")
+    let target = candidates[slots.last!]
+    let remoteScores = slots.map { candidates[$0].text == target.text ? Float(0) : Float(-12) }
+    let sparse = NeuralRerankerSession.applyScores(candidates: candidates, slots: slots, neuralScores: remoteScores, context: "参加下午的")
+    verify(sparse[5] == candidates[5] && Set(sparse.map(\.text)) == Set(candidates.map(\.text)), "Sparse fusion preserves candidate identities")
+    let moved = sparse.firstIndex { $0.text == target.text }!
+    verify(moved < slots.last!, "Deep candidate promoted")
+    ranking.coordinator.accept(.select(index: moved, candidate: sparse[moved]))
+    ranking.pump()
+    verify(ranking.editor.before == "已有" + target.text, "Moved candidate uses original engine index")
+    let keyboard = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
     keyboard.coordinator.accept(.clear)
     keyboard.pump()
     keyboard.input("181460")

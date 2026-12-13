@@ -17,7 +17,7 @@ use crate::{
 
 const BEAM: usize = 24;
 const CANDIDATE_LIMIT: usize = 320;
-const MAX_WHOLE_SENTENCES: usize = 8;
+const MAX_WHOLE_SENTENCES: usize = 12;
 const MAX_WORD_DEPTH: usize = 8;
 const MAX_EDGES_PER_SPAN: usize = 64;
 const MAX_SINGLE_CHAR_EDGES: usize = 256;
@@ -1483,7 +1483,6 @@ fn collect_candidates(
         }
     }
 
-    // 2. Migala3 Pinyin-Diverse Full-Span Pool (up to 8 candidates):
     // Gather top Viterbi full paths + direct full-span words, then ensure diverse pinyin
     // interpretations enter the front pool so heterophone T9 collisions (e.g. `8146`:
     // `zhong guo` / `tong guo` / `shou huo`) are never crowded out by a single pinyin!
@@ -1501,7 +1500,7 @@ fn collect_candidates(
         let is_single_char = whole.consumed_syllables <= 1 && whole.text.chars().count() <= 1;
         if pool_texts.insert(whole.text.clone()) {
             full_pool.push(whole);
-            if is_single_char || full_pool.len() >= 16 {
+            if is_single_char || full_pool.len() >= BEAM {
                 break;
             }
         }
@@ -1522,6 +1521,8 @@ fn collect_candidates(
 
     let max_whole = if !full_span_chars.is_empty() {
         3usize
+    } else if target_node == 2 {
+        8
     } else {
         MAX_WHOLE_SENTENCES
     };
@@ -1559,6 +1560,18 @@ fn collect_candidates(
                 chosen[idx] = true;
                 if emit(item.clone()) {
                     count += 1;
+                }
+            }
+        }
+        if full_span_chars.is_empty() {
+            for (idx, item) in full_pool.iter().enumerate().skip(1) {
+                if !chosen[idx]
+                    && item.kind == CandidateKind::WholeSentence
+                    && item.consumed_syllables >= 3
+                    && item.score >= best_score - 8.0
+                    && seen_pinyins.insert(item.pinyin.clone())
+                {
+                    emit(item.clone());
                 }
             }
         }

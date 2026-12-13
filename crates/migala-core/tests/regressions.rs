@@ -39,6 +39,33 @@ fn input(engine: &mut MigalaEngine, digits: &str) {
 }
 
 #[test]
+fn adaptive_slots_and_learned_phrase_continuations() {
+    let entries = [
+        entry("中", "zhong", 50000),
+        entry("中国", "zhong guo", 55000),
+        entry("通过", "tong guo", 51000),
+    ];
+    let mut ime = engine(&entries, &[]);
+    ime.user_dict()
+        .learn("下午开会议", "xia wu kai hui yi", 3)
+        .unwrap();
+    assert_eq!(ime.predict_next(Some("明天下午开"), 5).unwrap()[0], "会议");
+    ime.pin("中国", "zhong guo", true).unwrap();
+    input(&mut ime, "8146");
+    let snapshot = ime.snapshot();
+    assert_eq!(snapshot.candidates[0].text, "中国");
+    assert!(!snapshot.ranking_slots.contains(&0));
+    assert!(snapshot
+        .ranking_slots
+        .iter()
+        .all(|&index| snapshot.candidates[index].consumed_syllables == 2));
+    assert!(snapshot
+        .ranking_slots
+        .iter()
+        .any(|&index| snapshot.candidates[index].text == "通过"));
+}
+
+#[test]
 fn non_finite_probabilities_quantize_to_minimum_weight() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(quantize_log_probability(value), 0);

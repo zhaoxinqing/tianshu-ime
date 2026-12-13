@@ -321,6 +321,7 @@ public struct Composition: Equatable, Sendable {
     public let syllableCount: Int
     public let boundaries: [Int]
     public let focusSlot: Int?
+    public let rankingSlots: [Int]?
 
     public var active: Bool { !preedit.isEmpty }
 
@@ -332,7 +333,8 @@ public struct Composition: Equatable, Sendable {
         pinyinChoices: [PinyinChoice] = [],
         syllableCount: Int? = nil,
         boundaries: [Int] = [],
-        focusSlot: Int? = nil
+        focusSlot: Int? = nil,
+        rankingSlots: [Int]? = nil
     ) {
         self.preedit = preedit
         self.digits = digits
@@ -342,6 +344,7 @@ public struct Composition: Equatable, Sendable {
         self.syllableCount = syllableCount ?? ((digits.count + 1) / 2)
         self.boundaries = boundaries
         self.focusSlot = focusSlot
+        self.rankingSlots = rankingSlots
     }
 }
 

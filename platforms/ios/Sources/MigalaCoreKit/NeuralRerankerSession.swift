@@ -105,7 +105,8 @@ public final class NeuralRerankerSession: @unchecked Sendable {
         onAsyncLate: @escaping @Sendable (Int64, RerankOutcome) -> Void
     ) -> RerankOutcome? {
         let candidates = composition.candidates
-        guard let slice = Self.competingSlice(candidates),
+        guard let slots = composition.rankingSlots ?? Self.competingSlice(candidates).map({ Array($0.start..<$0.end) }),
+              slots.count >= 2, slots.allSatisfy({ candidates.indices.contains($0) && !candidates[$0].pinned }),
               let model = activeModelProvider() else {
             return nil
         }
@@ -146,7 +147,7 @@ public final class NeuralRerankerSession: @unchecked Sendable {
                 return
             }
 
-            let sub = Array(candidates[slice.start..<slice.end])
+            let sub = slots.map { candidates[$0] }
             let t0 = DispatchTime.now().uptimeNanoseconds
             let scores = Self.runScores(handle: handle, context: committedContext, slice: sub)
             let elapsedMs = Float(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
@@ -157,7 +158,7 @@ public final class NeuralRerankerSession: @unchecked Sendable {
                 return
             }
 
-            let reranked = Self.applyScores(candidates: candidates, start: slice.start, end: slice.end, neuralScores: scores, lambda: lambdaCopy)
+            let reranked = Self.applyScores(candidates: candidates, slots: slots, neuralScores: scores, lambda: lambdaCopy, context: committedContext)
             let promoted = reranked.first?.text != candidates.first?.text
             let reorderedPinyin = Self.reorderPinyinChoices(composition: composition, reranked: reranked)
             self.recordStats(latencyMs: elapsedMs, topCandidate: reranked.first?.text ?? "", promoted: promoted)
@@ -301,21 +302,21 @@ public final class NeuralRerankerSession: @unchecked Sendable {
 
     public static func applyScores(
         candidates: [Candidate],
-        start: Int,
-        end: Int,
+        slots: [Int],
         neuralScores: [Float],
-        lambda: Float = 1.6
+        lambda: Float = 1.6,
+        context: String = ""
     ) -> [Candidate] {
-        guard start >= 0, end <= candidates.count, start < end, neuralScores.count == end - start else { return candidates }
-        let rows: [[Any]] = zip(candidates[start..<end], neuralScores).map { item, score in
+        guard slots.count == neuralScores.count, slots.allSatisfy({ candidates.indices.contains($0) && !candidates[$0].pinned }) else { return candidates }
+        let rows: [[Any]] = zip(slots.map { candidates[$0] }, neuralScores).map { item, score in
             [item.text, item.pinyin, item.score, item.userBoosted, score]
         }
-        guard let ranked = MigalaCoreBridge.rank(["scores": [lambda, rows] as [Any]]) as? [[NSNumber]],
+        guard let ranked = MigalaCoreBridge.rank(["contextual": [lambda, rows, context] as [Any]]) as? [[NSNumber]],
               ranked.count == rows.count else { return candidates }
         var result = candidates
         for (index, pair) in ranked.enumerated() {
             guard pair.count == 2, rows.indices.contains(pair[0].intValue) else { return candidates }
-            result[start + index] = candidates[start + pair[0].intValue].withScore(pair[1].floatValue)
+            result[slots[index]] = candidates[slots[pair[0].intValue]].withScore(pair[1].floatValue)
         }
         return result
     }

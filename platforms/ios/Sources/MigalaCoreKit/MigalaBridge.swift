@@ -68,6 +68,7 @@ private struct RawSnapshotDTO: Decodable {
     let locks: [RawLockTupleDTO]
     let focus_slot: Int?
     let candidates: [RawCandidateDTO]
+    let ranking_slots: [Int]?
     let pinyin_candidates: [RawPinyinCandidateDTO]
     let action: String
     let committed_text: String?
@@ -295,7 +296,8 @@ public final class MigalaCoreBridge {
             pinyinChoices: choices,
             syllableCount: dto.syllable_count,
             boundaries: dto.boundaries ?? [],
-            focusSlot: dto.focus_slot
+            focusSlot: dto.focus_slot,
+            rankingSlots: dto.ranking_slots
         )
         return MigalaEngineSnapshot(
             composition: comp,

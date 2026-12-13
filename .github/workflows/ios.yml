@@ -6,6 +6,7 @@ on:
       - ios
       - main
       - test/qwerty-shuangpin-ios
+      - test/ai-ranking-ios
     tags:
       - "v*"
   pull_request:
@@ -28,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.9-build138
+  IPA_BASENAME: TianshuIME-iOS-v1.2.9-ai.1-build139
 
 jobs:
   build-ios:
@@ -216,8 +217,8 @@ jobs:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
               if info.get("CFBundleShortVersionString") != "1.2.9":
                   sys.exit(f"{bundle.name}: expected version 1.2.9, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "138":
-                  sys.exit(f"{bundle.name}: expected build 138, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "139":
+                  sys.exit(f"{bundle.name}: expected build 139, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")
