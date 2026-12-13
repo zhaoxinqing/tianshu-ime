@@ -10,6 +10,8 @@ class MigalaNative private constructor() : Closeable {
         init { System.loadLibrary("migala_ffi") }
 
         fun validateScheme(json: String) = validateSchemeNative(json) == 0
+        fun rank(request: String): String? = rankNative(request)
+        private external fun rankNative(request: String): String?
         fun qwertyHints(mode: ChineseInputMode): String = checkNotNull(qwertyHintsNative(mode.nativeCode))
         fun candidateFirstStrokes(word: String, slot: Int): Int = candidateFirstStrokesNative(word, slot)
         fun backupUserDict(path: String): String = checkNotNull(backupUserDictNative(path))

@@ -1,0 +1,675 @@
+# Tianshu IME Offline Accuracy Benchmark Corpus (v1)
+# Columns: dimension<TAB>context<TAB>expected<TAB>pinyin
+daily_chat		你好	ni hao
+daily_chat		您好	nin hao
+daily_chat		好的	hao de
+daily_chat		好吧	hao ba
+daily_chat		好哒	hao da
+daily_chat		哈喽	ha lou
+daily_chat		谢谢你	xie xie ni
+daily_chat		不客气	bu ke qi
+daily_chat		不好意思	bu hao yi si
+daily_chat		对不起	dui bu qi
+daily_chat		没关系	mei guan xi
+daily_chat		没问题	mei wen ti
+daily_chat		收到了	shou dao le
+daily_chat		知道了	zhi dao le
+daily_chat		明白了	ming bai le
+daily_chat		辛苦了	xin ku le
+daily_chat		麻烦你了	ma fan ni le
+daily_chat		等一下	deng yi xia
+daily_chat		稍等一下	shao deng yi xia
+daily_chat		马上到	ma shang dao
+daily_chat		在路上	zai lu shang
+daily_chat		我到了	wo dao le
+daily_chat		快到了	kuai dao le
+daily_chat		出发了	chu fa le
+daily_chat		在干嘛	zai gan ma
+daily_chat		吃了吗	chi le ma
+daily_chat		真的吗	zhen de ma
+daily_chat		真的假的	zhen de jia de
+daily_chat		差不多	cha bu duo
+daily_chat		太好了	tai hao le
+daily_chat		太棒了	tai bang le
+daily_chat		真不错	zhen bu cuo
+daily_chat		挺好的	ting hao de
+daily_chat		还可以	hai ke yi
+daily_chat		算了吧	suan le ba
+daily_chat		走吧	zou ba
+daily_chat		可以吗	ke yi ma
+daily_chat		当然可以	dang ran ke yi
+daily_chat		为什么	wei shen me
+daily_chat		怎么办	zen me ban
+daily_chat		怎么了	zen me le
+daily_chat		怎么回事	zen me hui shi
+daily_chat		什么时候	shen me shi hou
+daily_chat		在哪里	zai na li
+daily_chat		看一下	kan yi xia
+daily_chat		试一下	shi yi xia
+daily_chat		问一下	wen yi xia
+daily_chat		说一下	shuo yi xia
+daily_chat		查一下	cha yi xia
+daily_chat		改一下	gai yi xia
+daily_chat		发给我	fa gei wo
+daily_chat		告诉我	gao su wo
+daily_chat		等我一下	deng wo yi xia
+daily_chat		帮我看下	bang wo kan xia
+daily_chat		喝一杯水	he yi bei shui
+daily_chat		买点东西	mai dian dong xi
+daily_chat		点个外卖	dian ge wai mai
+daily_chat		睡一觉	shui yi jiao
+daily_chat		看一会儿	kan yi hui er
+daily_chat		聊一会儿	liao yi hui er
+daily_chat		休息一下	xiu xi yi xia
+daily_chat		早点休息	zao dian xiu xi
+daily_chat		注意安全	zhu yi an quan
+daily_chat		注意身体	zhu yi shen ti
+daily_chat		周末愉快	zhou mo yu kuai
+daily_chat		生日快乐	sheng ri kuai le
+daily_chat		新年快乐	xin nian kuai le
+daily_chat		一路顺风	yi lu shun feng
+daily_chat		万事如意	wan shi ru yi
+daily_chat		恭喜发财	gong xi fa cai
+daily_chat		早上好	zao shang hao
+daily_chat		下午好	xia wu hao
+daily_chat		晚上好	wan shang hao
+daily_chat		明天见	ming tian jian
+daily_chat		回头见	hui tou jian
+daily_chat		保持联系	bao chi lian xi
+daily_chat		好久不见	hao jiu bu jian
+daily_chat		最近怎么样	zui jin zen me yang
+daily_chat		今天吃什么	jin tian chi shen me
+daily_chat		中午吃什么	zhong wu chi shen me
+daily_chat		晚上去吃饭	wan shang qu chi fan
+daily_chat		一起吃火锅	yi qi chi huo guo
+daily_chat		我去拿快递	wo qu na kuai di
+daily_chat		手机没电了	shou ji mei dian le
+daily_chat		外面下雨了	wai mian xia yu le
+daily_chat		记得带伞	ji de dai san
+daily_chat		多穿点衣服	duo chuan dian yi fu
+daily_chat		今天有点冷	jin tian you dian leng
+daily_chat		今天天气真好	jin tian tian qi zhen hao
+daily_chat		我先去忙了	wo xian qu mang le
+daily_chat		有空一起吃饭	you kong yi qi chi fan
+daily_chat		到家告诉我	dao jia gao su wo
+daily_chat		路上小心点	lu shang xiao xin dian
+daily_chat		不用着急	bu yong zhao ji
+daily_chat		慢慢来吧	man man lai ba
+daily_chat		完全没问题	wan quan mei wen ti
+daily_chat		我也是这么想	wo ye shi zhe me xiang
+daily_chat		你觉得怎么样	ni jue de zen me yang
+daily_chat		这件事情很重要	zhe jian shi qing hen zhong yao
+daily_chat		我已经到了	wo yi jing dao le
+daily_chat		正在开会呢	zheng zai kai hui ne
+daily_chat		晚点回复你	wan dian hui fu ni
+daily_chat		刚才没看到	gang cai mei kan dao
+daily_chat		不好意思来晚了	bu hao yi si lai wan le
+daily_chat		谢谢大家支持	xie xie da jia zhi chi
+daily_chat		今天早点下班	jin tian zao dian xia ban
+daily_chat		明天早上八点	ming tian zao shang ba dian
+daily_chat		我们现在出发	wo men xian zai chu fa
+daily_chat		去超市买水果	qu chao shi mai shui guo
+daily_chat		在家看电影	zai jia kan dian ying
+daily_chat		出去走一走	chu qu zou yi zou
+daily_chat		拍一张照片	pai yi zhang zhao pian
+daily_chat		发个朋友圈	fa ge peng you quan
+daily_chat		给你点个赞	gei ni dian ge zan
+daily_chat		扫码点餐吧	sao ma dian can ba
+daily_chat		微信发给你	wei xin fa gei ni
+daily_chat		打车回家吧	da che hui jia ba
+daily_chat		坐地铁过去	zuo di tie guo qu
+daily_chat		堵车太严重了	du che tai yan zhong le
+daily_chat		今天加个班	jin tian jia ge ban
+daily_chat		终于放假了	zhong yu fang jia le
+daily_chat		困得不行了	kun de bu xing le
+daily_chat		饿死我了	e si wo le
+daily_chat		笑死我了	xiao si wo le
+daily_chat		太有意思了	tai you yi si le
+daily_chat		真是太巧了	zhen shi tai qiao le
+daily_chat		一点也不难	yi dian ye bu nan
+daily_chat		随便吃一点	sui bian chi yi dian
+daily_chat		帮我带杯水	bang wo dai bei shui
+daily_chat		顺便买包纸	shun bian mai bao zhi
+daily_chat	我	去	qu
+daily_chat	我	今天	jin tian
+daily_chat	我	觉得	jue de
+daily_chat	我	知道	zhi dao
+daily_chat	我	喜欢	xi huan
+daily_chat	我	现在	xian zai
+daily_chat	我们	一起	yi qi
+daily_chat	不	知道	zhi dao
+daily_chat	不	好意思	hao yi si
+daily_chat	不	一样	yi yang
+daily_chat	今天	天气	tian qi
+daily_chat	明天	早上	zao shang
+daily_chat	一起	吃饭	chi fan
+daily_chat	一起	加油	jia you
+daily_chat	不好	意思	yi si
+daily_chat	不用	客气	ke qi
+daily_chat	世界	各地	ge di
+daily_chat	一定	要	yao
+daily_chat	你好	世界	shi jie
+daily_chat	今天去医院	挂号	gua hao
+office_tech		会议纪要	hui yi ji yao
+office_tech		项目进度	xiang mu jin du
+office_tech		工作汇报	gong zuo hui bao
+office_tech		需求文档	xu qiu wen dang
+office_tech		技术方案	ji shu fang an
+office_tech		审批流程	shen pi liu cheng
+office_tech		预算管理	yu suan guan li
+office_tech		合同签署	he tong qian shu
+office_tech		客户反馈	ke hu fan kui
+office_tech		市场调研	shi chang diao yan
+office_tech		数据分析	shu ju fen xi
+office_tech		季度总结	ji du zong jie
+office_tech		年度报告	nian du bao gao
+office_tech		成本控制	cheng ben kong zhi
+office_tech		供应链	gong ying lian
+office_tech		风险评估	feng xian ping gu
+office_tech		团队协作	tuan dui xie zuo
+office_tech		质量保证	zhi liang bao zheng
+office_tech		生产环境	sheng chan huan jing
+office_tech		测试环境	ce shi huan jing
+office_tech		人工智能	ren gong zhi neng
+office_tech		机器学习	ji qi xue xi
+office_tech		深度学习	shen du xue xi
+office_tech		神经网络	shen jing wang luo
+office_tech		自然语言	zi ran yu yan
+office_tech		语音识别	yu yin shi bie
+office_tech		图像处理	tu xiang chu li
+office_tech		操作系统	cao zuo xi tong
+office_tech		数据库	shu ju ku
+office_tech		服务器	fu wu qi
+office_tech		云计算	yun ji suan
+office_tech		分布式	fen bu shi
+office_tech		微服务	wei fu wu
+office_tech		客户端	ke hu duan
+office_tech		浏览器	liu lan qi
+office_tech		编译器	bian yi qi
+office_tech		源代码	yuan dai ma
+office_tech		单元测试	dan yuan ce shi
+office_tech		集成测试	ji cheng ce shi
+office_tech		性能优化	xing neng you hua
+office_tech		内存管理	nei cun guan li
+office_tech		并发控制	bing fa kong zhi
+office_tech		数据结构	shu ju jie gou
+office_tech		动态规划	dong tai gui hua
+office_tech		二分查找	er fen cha zhao
+office_tech		哈希表	ha xi biao
+office_tech		二叉树	er cha shu
+office_tech		正则表达式	zheng ze biao da shi
+office_tech		版本控制	ban ben kong zhi
+office_tech		持续集成	chi xu ji cheng
+office_tech		开源社区	kai yuan she qu
+office_tech		信息安全	xin xi an quan
+office_tech		隐私保护	yin si bao hu
+office_tech		加密算法	jia mi suan fa
+office_tech		数字签名	shu zi qian ming
+office_tech		访问控制	fang wen kong zhi
+office_tech		权限管理	quan xian guan li
+office_tech		负载均衡	fu zai jun heng
+office_tech		消息队列	xiao xi dui lie
+office_tech		缓存机制	huan cun ji zhi
+office_tech		异步处理	yi bu chu li
+office_tech		接口文档	jie kou wen dang
+office_tech		系统架构	xi tong jia gou
+office_tech		软件工程	ruan jian gong cheng
+office_tech		产品经理	chan pin jing li
+office_tech		用户体验	yong hu ti yan
+office_tech		交互设计	jiao hu she ji
+office_tech		视觉设计	shi jue she ji
+office_tech		响应式	xiang ying shi
+office_tech		移动端	yi dong duan
+office_tech		跨平台	kua ping tai
+office_tech		输入法	shu ru fa
+office_tech		天枢输入法	tian shu shu ru fa
+office_tech		候选词	hou xuan ci
+office_tech		准确率	zhun que lü
+office_tech		召回率	zhao hui lü
+office_tech		延迟时间	yan chi shi jian
+office_tech		吞吐量	tun tu liang
+office_tech		资源占用	zi yuan zhan yong
+office_tech		功耗表现	gong hao biao xian
+office_tech		离线模型	li xian mo xing
+office_tech		端侧推理	duan ce tui li
+office_tech		量化压缩	liang hua ya suo
+office_tech		知识蒸馏	zhi shi zheng liu
+office_tech		语言模型	yu yan mo xing
+office_tech		上下文	shang xia wen
+office_tech		注意力机制	zhu yi li ji zhi
+office_tech		特征提取	te zheng ti qu
+office_tech		参数调优	can shu tiao you
+office_tech		基准测试	ji zhun ce shi
+office_tech		回归测试	hui gui ce shi
+office_tech		异常捕获	yi chang bu huo
+office_tech		日志记录	ri zhi ji lu
+office_tech		监控告警	jian kong gao jing
+office_tech		故障排查	gu zhang pai cha
+office_tech		应急预案	ying ji yu an
+office_tech		知识产权	zhi shi chan quan
+office_tech		商业模式	shang ye mo shi
+office_tech		核心竞争力	he xin jing zheng li
+office_tech		可持续发展	ke chi xu fa zhan
+office_tech		数字化转型	shu zi hua zhuan xing
+office_tech		战略合作	zhan lüe he zuo
+office_tech		解决方案	jie jue fang an
+office_tech		业务流程	ye wu liu cheng
+office_tech		组织架构	zu zhi jia gou
+office_tech		绩效考核	ji xiao kao he
+office_tech		人才培养	ren cai pei yang
+office_tech		规章制度	gui zhang zhi du
+office_tech		财务报表	cai wu bao biao
+office_tech		资产负债表	zi chan fu zhai biao
+office_tech		现金流量	xian jin liu liang
+office_tech		投资回报	tou zi hui bao
+office_tech		采购订单	cai gou ding dan
+office_tech		库存周转	ku cun zhou zhuan
+office_tech		物流配送	wu liu pei song
+office_tech		请查收附件	qing cha shou fu jian
+office_tech		收到请回复	shou dao qing hui fu
+office_tech		下午开会讨论	xia wu kai hui tao lun
+office_tech		提交代码审查	ti jiao dai ma shen cha
+office_tech		修复已知问题	xiu fu yi zhi wen ti
+office_tech	社会	工作	gong zuo
+office_tech	社会	主义	zhu yi
+office_tech	社会	发展	fa zhan
+office_tech	人民	代表	dai biao
+office_tech	人民	政府	zheng fu
+office_tech	人民	银行	yin hang
+office_tech	自然	语言	yu yan
+office_tech	自然	科学	ke xue
+office_tech	经济	发展	fa zhan
+office_tech	技术	人员	ren yuan
+homophone_collision		知识	zhi shi
+homophone_collision		只是	zhi shi
+homophone_collision		指示	zhi shi
+homophone_collision		直视	zhi shi
+homophone_collision		权力	quan li
+homophone_collision		权利	quan li
+homophone_collision		全力	quan li
+homophone_collision		登录	deng lu
+homophone_collision		登陆	deng lu
+homophone_collision		上线	shang xian
+homophone_collision		上限	shang xian
+homophone_collision		反映	fan ying
+homophone_collision		反应	fan ying
+homophone_collision		必需	bi xu
+homophone_collision		必须	bi xu
+homophone_collision		撤退	che tui
+homophone_collision		车队	che dui
+homophone_collision		司机	si ji
+homophone_collision		时机	shi ji
+homophone_collision		实际	shi ji
+homophone_collision		世纪	shi ji
+homophone_collision		支持	zhi chi
+homophone_collision		坚持	jian chi
+homophone_collision		事实	shi shi
+homophone_collision		实时	shi shi
+homophone_collision		实施	shi shi
+homophone_collision		时事	shi shi
+homophone_collision		时间	shi jian
+homophone_collision		事件	shi jian
+homophone_collision		实践	shi jian
+homophone_collision		实现	shi xian
+homophone_collision		实验	shi yan
+homophone_collision		试验	shi yan
+homophone_collision		体验	ti yan
+homophone_collision		检验	jian yan
+homophone_collision		经验	jing yan
+homophone_collision		惊艳	jing yan
+homophone_collision		公式	gong shi
+homophone_collision		共识	gong shi
+homophone_collision		公示	gong shi
+homophone_collision		攻势	gong shi
+homophone_collision		工事	gong shi
+homophone_collision		形式	xing shi
+homophone_collision		形势	xing shi
+homophone_collision		刑事	xing shi
+homophone_collision		行事	xing shi
+homophone_collision		制定	zhi ding
+homophone_collision		指定	zhi ding
+homophone_collision		制订	zhi ding
+homophone_collision		置顶	zhi ding
+homophone_collision		截至	jie zhi
+homophone_collision		截止	jie zhi
+homophone_collision		价值	jia zhi
+homophone_collision		机制	ji zhi
+homophone_collision		极致	ji zhi
+homophone_collision		计策	ji ce
+homophone_collision		法治	fa zhi
+homophone_collision		法制	fa zhi
+homophone_collision		度过	du guo
+homophone_collision		渡过	du guo
+homophone_collision		启用	qi yong
+homophone_collision		起用	qi yong
+homophone_collision		做客	zuo ke
+homophone_collision		作客	zuo ke
+homophone_collision		考查	kao cha
+homophone_collision		考察	kao cha
+homophone_collision		沟通	gou tong
+homophone_collision		交通	jiao tong
+homophone_collision		普通	pu tong
+homophone_collision		中国	zhong guo
+homophone_collision		通过	tong guo
+homophone_collision		收获	shou huo
+homophone_collision		回家	hui jia
+homophone_collision		回答	hui da
+homophone_collision		国家	guo jia
+homophone_collision		挂号	gua hao
+homophone_collision		会议	hui yi
+homophone_collision		回忆	hui yi
+homophone_collision		保证	bao zheng
+homophone_collision		保重	bao zhong
+homophone_collision		保障	bao zhang
+homophone_collision		方式	fang shi
+homophone_collision		城市	cheng shi
+homophone_collision		尝试	chang shi
+homophone_collision		常识	chang shi
+homophone_collision		工作	gong zuo
+homophone_collision		合作	he zuo
+homophone_collision		计划	ji hua
+homophone_collision		讲话	jiang hua
+homophone_collision		消息	xiao xi
+homophone_collision		小时	xiao shi
+homophone_collision		消失	xiao shi
+homophone_collision		意思	yi si
+homophone_collision		意识	yi shi
+homophone_collision		仪式	yi shi
+homophone_collision		历史	li shi
+homophone_collision		开始	kai shi
+homophone_collision		及时	ji shi
+homophone_collision		即使	ji shi
+homophone_collision		解释	jie shi
+homophone_collision		潜力	qian li
+homophone_collision		建立	jian li
+homophone_collision		简历	jian li
+homophone_collision		奖励	jiang li
+homophone_collision		记录	ji lu
+homophone_collision		纪录	ji lu
+homophone_collision		思路	si lu
+homophone_collision		道路	dao lu
+homophone_collision		准备	zhun bei
+homophone_collision		装备	zhuang bei
+homophone_collision		服务	fu wu
+homophone_collision		父母	fu mu
+homophone_collision		资料	zi liao
+homophone_collision		治疗	zhi liao
+homophone_collision		部分	bu fen
+homophone_collision		部门	bu men
+homophone_collision		活动	huo dong
+homophone_collision		互动	hu dong
+homophone_collision		运动	yun dong
+homophone_collision		移动	yi dong
+homophone_collision		自动	zi dong
+homophone_collision		发展	fa zhan
+homophone_collision		发现	fa xian
+homophone_collision		世界	shi jie
+homophone_collision		理解	li jie
+homophone_collision		直接	zhi jie
+homophone_collision		自己	zi ji
+homophone_collision		同意	tong yi
+homophone_collision		统一	tong yi
+homophone_collision		容易	rong yi
+zero_initial_umlaut		啊	a
+zero_initial_umlaut		阿姨	a yi
+zero_initial_umlaut		阿拉伯	a la bo
+zero_initial_umlaut		爱情	ai qing
+zero_initial_umlaut		爱好	ai hao
+zero_initial_umlaut		可爱	ke ai
+zero_initial_umlaut		阻碍	zu ai
+zero_initial_umlaut		悲哀	bei ai
+zero_initial_umlaut		安全	an quan
+zero_initial_umlaut		安排	an pai
+zero_initial_umlaut		安静	an jing
+zero_initial_umlaut		答案	da an
+zero_initial_umlaut		方案	fang an
+zero_initial_umlaut		晚安	wan an
+zero_initial_umlaut		早安	zao an
+zero_initial_umlaut		档案	dang an
+zero_initial_umlaut		海岸	hai an
+zero_initial_umlaut		昂贵	ang gui
+zero_initial_umlaut		昂首	ang shou
+zero_initial_umlaut		激昂	ji ang
+zero_initial_umlaut		高昂	gao ang
+zero_initial_umlaut		骄傲	jiao ao
+zero_initial_umlaut		熬夜	ao ye
+zero_initial_umlaut		奥秘	ao mi
+zero_initial_umlaut		棉袄	mian ao
+zero_initial_umlaut		懊悔	ao hui
+zero_initial_umlaut		俄罗斯	e luo si
+zero_initial_umlaut		恶心	e xin
+zero_initial_umlaut		天鹅	tian e
+zero_initial_umlaut		数额	shu e
+zero_initial_umlaut		饥饿	ji e
+zero_initial_umlaut		恶劣	e lie
+zero_initial_umlaut		诶	ei
+zero_initial_umlaut		恩情	en qing
+zero_initial_umlaut		感恩	gan en
+zero_initial_umlaut		嗯嗯	en en
+zero_initial_umlaut		恩爱	en ai
+zero_initial_umlaut		嗯	eng
+zero_initial_umlaut		儿童	er tong
+zero_initial_umlaut		而且	er qie
+zero_initial_umlaut		耳机	er ji
+zero_initial_umlaut		二维码	er wei ma
+zero_initial_umlaut		儿子	er zi
+zero_initial_umlaut		耳朵	er duo
+zero_initial_umlaut		偶尔	ou er
+zero_initial_umlaut		第二	di er
+zero_initial_umlaut		哦	o
+zero_initial_umlaut		欧洲	ou zhou
+zero_initial_umlaut		偶然	ou ran
+zero_initial_umlaut		偶像	ou xiang
+zero_initial_umlaut		海鸥	hai ou
+zero_initial_umlaut		莲藕	lian ou
+zero_initial_umlaut		西安	xi an
+zero_initial_umlaut		延安	yan an
+zero_initial_umlaut		天安门	tian an men
+zero_initial_umlaut		长安	chang an
+zero_initial_umlaut		感恩节	gan en jie
+zero_initial_umlaut		数额巨大	shu e ju da
+zero_initial_umlaut		女生	nü sheng
+zero_initial_umlaut		女人	nü ren
+zero_initial_umlaut		女儿	nü er
+zero_initial_umlaut		女性	nü xing
+zero_initial_umlaut		子女	zi nü
+zero_initial_umlaut		美女	mei nü
+zero_initial_umlaut		旅游	lü you
+zero_initial_umlaut		绿色	lü se
+zero_initial_umlaut		律师	lü shi
+zero_initial_umlaut		效率	xiao lü
+zero_initial_umlaut		规律	gui lü
+zero_initial_umlaut		考虑	kao lü
+zero_initial_umlaut		法律	fa lü
+zero_initial_umlaut		纪律	ji lü
+zero_initial_umlaut		概率	gai lü
+zero_initial_umlaut		频率	pin lü
+zero_initial_umlaut		虐待	nüe dai
+zero_initial_umlaut		暴虐	bao nüe
+zero_initial_umlaut		肆虐	si nüe
+zero_initial_umlaut		战略	zhan lüe
+zero_initial_umlaut		忽略	hu lüe
+zero_initial_umlaut		省略	sheng lüe
+zero_initial_umlaut		攻略	gong lüe
+zero_initial_umlaut		略微	lüe wei
+zero_initial_umlaut		侵略	qin lüe
+zero_initial_umlaut		具体	ju ti
+zero_initial_umlaut		拒绝	ju jue
+zero_initial_umlaut		居民	ju min
+zero_initial_umlaut		居然	ju ran
+zero_initial_umlaut		决定	jue ding
+zero_initial_umlaut		觉得	jue de
+zero_initial_umlaut		解决	jie jue
+zero_initial_umlaut		绝对	jue dui
+zero_initial_umlaut		试卷	shi juan
+zero_initial_umlaut		军队	jun dui
+zero_initial_umlaut		趋势	qu shi
+zero_initial_umlaut		取消	qu xiao
+zero_initial_umlaut		区别	qu bie
+zero_initial_umlaut		委屈	wei qu
+zero_initial_umlaut		确实	que shi
+zero_initial_umlaut		确定	que ding
+zero_initial_umlaut		准确	zhun que
+zero_initial_umlaut		缺少	que shao
+zero_initial_umlaut		全面	quan mian
+zero_initial_umlaut		群众	qun zhong
+zero_initial_umlaut		需要	xu yao
+zero_initial_umlaut		需求	xu qiu
+zero_initial_umlaut		继续	ji xu
+zero_initial_umlaut		允许	yun xu
+zero_initial_umlaut		学习	xue xi
+zero_initial_umlaut		学校	xue xiao
+zero_initial_umlaut		科学	ke xue
+zero_initial_umlaut		下雪	xia xue
+zero_initial_umlaut		选择	xuan ze
+zero_initial_umlaut		训练	xun lian
+zero_initial_umlaut		语言	yu yan
+zero_initial_umlaut		遇到	yu dao
+zero_initial_umlaut		预约	yu yue
+zero_initial_umlaut		体育	ti yu
+zero_initial_umlaut		音乐	yin yue
+zero_initial_umlaut		阅读	yue du
+zero_initial_umlaut		月亮	yue liang
+zero_initial_umlaut		越来越	yue lai yue
+zero_initial_umlaut		原来	yuan lai
+zero_initial_umlaut		原因	yuan yin
+long_phrase_anti_noise		下班回家	xia ban hui jia
+long_phrase_anti_noise		发个微信	fa ge wei xin
+long_phrase_anti_noise		晚安好梦	wan an hao meng
+long_phrase_anti_noise		离线语音	li xian yu yin
+long_phrase_anti_noise		喝杯奶茶	he bei nai cha
+long_phrase_anti_noise		今天下午	jin tian xia wu
+long_phrase_anti_noise		明天早上	ming tian zao shang
+long_phrase_anti_noise		昨天晚上	zuo tian wan shang
+long_phrase_anti_noise		打开手机	da kai shou ji
+long_phrase_anti_noise		连接网络	lian jie wang luo
+long_phrase_anti_noise		发送消息	fa song xiao xi
+long_phrase_anti_noise		保存文件	bao cun wen jian
+long_phrase_anti_noise		修改密码	xiu gai mi ma
+long_phrase_anti_noise		清理缓存	qing li huan cun
+long_phrase_anti_noise		检查更新	jian cha geng xin
+long_phrase_anti_noise		下载安装	xia zai an zhuang
+long_phrase_anti_noise		重启电脑	chong qi dian nao
+long_phrase_anti_noise		共享屏幕	gong xiang ping mu
+long_phrase_anti_noise		开启录音	kai qi lu yin
+long_phrase_anti_noise		关闭声音	guan bi sheng yin
+long_phrase_anti_noise		切换模式	qie huan mo shi
+long_phrase_anti_noise		选择候选	xuan ze hou xuan
+long_phrase_anti_noise		提交代码	ti jiao dai ma
+long_phrase_anti_noise		合并分支	he bing fen zhi
+long_phrase_anti_noise		运行测试	yun xing ce shi
+long_phrase_anti_noise		编译通过	bian yi tong guo
+long_phrase_anti_noise		发布版本	fa bu ban ben
+long_phrase_anti_noise		拍照留念	pai zhao liu nian
+long_phrase_anti_noise		扫码支付	sao ma zhi fu
+long_phrase_anti_noise		点杯咖啡	dian bei ka fei
+long_phrase_anti_noise		拿个快递	na ge kuai di
+long_phrase_anti_noise		买张车票	mai zhang che piao
+long_phrase_anti_noise		定个闹钟	ding ge nao zhong
+long_phrase_anti_noise		充个话费	chong ge hua fei
+long_phrase_anti_noise		约个时间	yue ge shi jian
+long_phrase_anti_noise		换个地方	huan ge di fang
+long_phrase_anti_noise		找个位置	zhao ge wei zhi
+long_phrase_anti_noise		休息会儿	xiu xi hui er
+long_phrase_anti_noise		出门在外	chu men zai wai
+long_phrase_anti_noise		工作顺利	gong zuo shun li
+long_phrase_anti_noise		身体健康	shen ti jian kang
+long_phrase_anti_noise		天天开心	tian tian kai xin
+long_phrase_anti_noise		心想事成	xin xiang shi cheng
+long_phrase_anti_noise		实事求是	shi shi qiu shi
+long_phrase_anti_noise		全力以赴	quan li yi fu
+long_phrase_anti_noise		坚持不懈	jian chi bu xie
+long_phrase_anti_noise		勇往直前	yong wang zhi qian
+long_phrase_anti_noise		独立思考	du li si kao
+long_phrase_anti_noise		认真负责	ren zhen fu ze
+long_phrase_anti_noise		脚踏实地	jiao ta shi di
+long_phrase_anti_noise		循序渐进	xun xu jian jin
+long_phrase_anti_noise		与时俱进	yu shi ju jin
+long_phrase_anti_noise		开拓创新	kai tuo chuang xin
+long_phrase_anti_noise		合作共赢	he zuo gong ying
+long_phrase_anti_noise		互利互惠	hu li hu hui
+long_phrase_anti_noise		输入法的准确率	shu ru fa de zhun que lü
+long_phrase_anti_noise		服务器挂了	fu wu qi gua le
+long_phrase_anti_noise		二维码扫不出来	er wei ma sao bu chu lai
+long_phrase_anti_noise		图书馆开门了	tu shu guan kai men le
+long_phrase_anti_noise		办公室里很安静	ban gong shi li hen an jing
+long_phrase_anti_noise		小程序很好用	xiao cheng xu hen hao yong
+long_phrase_anti_noise		笔记本电脑没电了	bi ji ben dian nao mei dian le
+long_phrase_anti_noise		今天下午开会讨论	jin tian xia wu kai hui tao lun
+long_phrase_anti_noise		明天早上一起吃早饭	ming tian zao shang yi qi chi zao fan
+long_phrase_anti_noise		下班以后一起去吃饭	xia ban yi hou yi qi qu chi fan
+long_phrase_anti_noise		周末有空出来聚一聚	zhou mo you kong chu lai ju yi ju
+long_phrase_anti_noise		麻烦帮我看一下这个问题	ma fan bang wo kan yi xia zhe ge wen ti
+long_phrase_anti_noise		你好世界今天天气很好	ni hao shi jie jin tian tian qi hen hao
+long_phrase_anti_noise		我们一起去公园散步吧	wo men yi qi qu gong yuan san bu ba
+long_phrase_anti_noise		这个方案看起来非常靠谱	zhe ge fang an kan qi lai fei chang kao pu
+long_phrase_anti_noise		今天工作任务已经完成了	jin tian gong zuo ren wu yi jing wan cheng le
+long_phrase_anti_noise		请问附近哪里有地铁站	qing wen fu jin na li you di tie zhan
+long_phrase_anti_noise		最近天气变化很大注意保暖	zui jin tian qi bian hua hen da zhu yi bao nuan
+long_phrase_anti_noise		人工智能技术正在快速发展	ren gong zhi neng ji shu zheng zai kuai su fa zhan
+long_phrase_anti_noise		保护个人隐私和数据安全	bao hu ge ren yin si he shu ju an quan
+long_phrase_anti_noise		保持良好的生活作息习惯	bao chi liang hao de sheng huo zuo xi xi guan
+long_phrase_anti_noise		每天坚持锻炼身体更健康	mei tian jian chi duan lian shen ti geng jian kang
+long_phrase_anti_noise		遇到问题先冷静分析原因	yu dao wen ti xian leng jing fen xi yuan yin
+long_phrase_anti_noise		提前做好准备才能万无一失	ti qian zuo hao zhun bei cai neng wan wu yi shi
+long_phrase_anti_noise		大家辛苦了早点回去休息	da jia xin ku le zao dian hui qu xiu xi
+long_phrase_anti_noise		祝你生日快乐天天好心情	zhu ni sheng ri kuai le tian tian hao xin qing
+long_phrase_anti_noise		中华人民共和国	zhong hua ren min gong he guo
+long_phrase_anti_noise		自然语言处理技术	zi ran yu yan chu li ji shu
+long_phrase_anti_noise		离线语音输入非常方便	li xian yu yin shu ru fei chang fang bian
+long_phrase_anti_noise		九宫格双拼打字速度很快	jiu gong ge shuang pin da zi su du hen kuai
+long_phrase_anti_noise		你	ni
+long_phrase_anti_noise		我	wo
+long_phrase_anti_noise		他	ta
+long_phrase_anti_noise		是	shi
+long_phrase_anti_noise		的	de
+long_phrase_anti_noise		了	le
+long_phrase_anti_noise		在	zai
+long_phrase_anti_noise		有	you
+long_phrase_anti_noise		好	hao
+long_phrase_anti_noise		中	zhong
+long_phrase_anti_noise		人	ren
+long_phrase_anti_noise		大	da
+long_phrase_anti_noise		上	shang
+long_phrase_anti_noise		下	xia
+long_phrase_anti_noise		来	lai
+long_phrase_anti_noise		看	kan
+long_phrase_anti_noise		说	shuo
+long_phrase_anti_noise		想	xiang
+long_phrase_anti_noise		飞机	fei ji
+long_phrase_anti_noise		灰色	hui se
+long_phrase_anti_noise		方法	fang fa
+long_phrase_anti_noise		黄色	huang se
+long_phrase_anti_noise		出发	chu fa
+long_phrase_anti_noise		说话	shuo hua
+long_phrase_anti_noise		分开	fen kai
+long_phrase_anti_noise		结婚	jie hun
+long_phrase_anti_noise		丰富	feng fu
+long_phrase_anti_noise		红色	hong se
+long_phrase_anti_noise		牛奶	niu nai
+long_phrase_anti_noise		流量	liu liang
+long_phrase_anti_noise		男篮	nan lan
+long_phrase_anti_noise		老人	lao ren
+long_phrase_anti_noise		热烈	re lie
+long_phrase_anti_noise		认真	ren zhen
+long_phrase_anti_noise		人民	ren min
+long_phrase_anti_noise		生命	sheng ming
+long_phrase_anti_noise		森林	sen lin
+long_phrase_anti_noise		心灵	xin ling
+long_phrase_anti_noise		干净	gan jing
+long_phrase_anti_noise		帮忙	bang mang
+long_phrase_anti_noise		浪漫	lang man
+long_phrase_anti_noise		善良	shan liang
+long_phrase_anti_noise		商量	shang liang
+long_phrase_anti_noise		现象	xian xiang
+long_phrase_anti_noise		想象	xiang xiang
+long_phrase_anti_noise		专业	zhuan ye
+long_phrase_anti_noise		庄严	zhuang yan
+long_phrase_anti_noise		私人	si ren
+long_phrase_anti_noise		诗人	shi ren
+long_phrase_anti_noise		自然	zi ran
+long_phrase_anti_noise		必然	bi ran
+long_phrase_anti_noise		测试	ce shi
+long_phrase_anti_noise		超市	chao shi
+long_phrase_anti_noise		自己人	zi ji ren
+long_phrase_anti_noise		一家人	yi jia ren

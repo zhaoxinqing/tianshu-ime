@@ -16,6 +16,44 @@ const Q4_GROUP_SIZE: usize = 32;
 const HEADER_LEN: usize = 64;
 const DEFAULT_LAMBDA: f32 = 1.6;
 const MAX_RERANK_CANDIDATES: usize = 8;
+
+pub fn competing_slice(spans: impl IntoIterator<Item = Option<usize>>) -> Option<(usize, usize)> {
+    let mut items = spans.into_iter().enumerate();
+    let (start, first) = items.find(|(_, span)| span.is_some())?;
+    let count = 1 + items
+        .take(MAX_RERANK_CANDIDATES - 1)
+        .take_while(|(_, span)| *span == first)
+        .count();
+    (count >= 2).then_some((start, start + count))
+}
+
+pub fn rank_scores(rows: &[(&str, &str, f32, bool, f32)], lambda: f32) -> Vec<(usize, f32)> {
+    let mut readings = Vec::with_capacity(rows.len());
+    for &(_, reading, _, _, _) in rows {
+        if !reading.is_empty() && !readings.contains(&reading) {
+            readings.push(reading);
+        }
+    }
+    let entropy = match readings.len() {
+        0 | 1 => 1.0,
+        2 => 1.1,
+        _ => 1.25,
+    };
+    let mut ranked: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, &(text, _, base, personal, neural))| {
+            let length = text.chars().count().clamp(1, 6) as f32;
+            let weight = lambda * entropy * length.powf(0.65);
+            (
+                index,
+                base + if personal { 1.4 } else { 0.0 } + weight * neural,
+            )
+        })
+        .collect();
+    ranked.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+    ranked
+}
 const MAX_CONTEXT_CHARS: usize = 24;
 
 #[derive(Debug, Clone, Copy)]
@@ -434,60 +472,31 @@ impl NeuralLm {
     /// Rerank a full candidate slice in-place: only reorders the top competing non-pinned
     /// candidates that share the same `consumed_syllables` span as the top unpinned candidate.
     pub fn rerank_candidates(&self, committed_context: &str, candidates: &mut [Candidate]) {
-        if candidates.len() < 2 {
+        let Some((start, end)) = competing_slice(
+            candidates
+                .iter()
+                .map(|item| (!item.pinned).then_some(item.consumed_syllables)),
+        ) else {
             return;
-        }
-        // Keep pinned user words locked at the very front.
-        let start = candidates.iter().take_while(|c| c.pinned).count();
-        if start + 1 >= candidates.len() {
-            return;
-        }
-        let target_span = candidates[start].consumed_syllables;
-        let end = candidates[start..]
-            .iter()
-            .take_while(|c| !c.pinned && c.consumed_syllables == target_span)
-            .count()
-            .min(MAX_RERANK_CANDIDATES)
-            + start;
-        if end - start < 2 {
-            return;
-        }
+        };
         let slice = &mut candidates[start..end];
         let texts: Vec<&str> = slice.iter().map(|c| c.text.as_str()).collect();
         let neural_scores = self.score_candidates(committed_context, &texts);
 
-        // Migala3 T9 Shuangpin optimization:
-        // 1) Collision-entropy adaptive lambda: when multiple distinct pinyins collide on the same T9 digits,
-        //    boost semantic LM weight so context resolves heterophone ambiguity.
-        let mut distinct_pinyins: Vec<&str> = Vec::with_capacity(slice.len());
-        for c in slice.iter() {
-            if !c.pinyin.is_empty() && !distinct_pinyins.contains(&c.pinyin.as_str()) {
-                distinct_pinyins.push(c.pinyin.as_str());
-            }
-        }
-        let entropy_boost = if distinct_pinyins.len() >= 3 {
-            1.25
-        } else if distinct_pinyins.len() == 2 {
-            1.10
-        } else {
-            1.0
-        };
-
-        let mut combined: Vec<(usize, f32)> = slice
+        let rows: Vec<_> = slice
             .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let char_len = c.text.chars().count().clamp(1, 6) as f32;
-                let effective_lambda = self.lambda * entropy_boost * char_len.powf(0.65);
-                // 2) Protect user-learned / frequently used personal words from accidental override.
-                let loyalty_shield = if c.user_boosted { 1.4 } else { 0.0 };
+            .zip(neural_scores)
+            .map(|(item, score)| {
                 (
-                    i,
-                    c.score + loyalty_shield + effective_lambda * neural_scores[i],
+                    item.text.as_str(),
+                    item.pinyin.as_str(),
+                    item.score,
+                    item.user_boosted,
+                    score,
                 )
             })
             .collect();
-        combined.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let combined = rank_scores(&rows, self.lambda);
 
         let original: Vec<Candidate> = slice.to_vec();
         for (dst, (src_idx, new_score)) in combined.into_iter().enumerate() {

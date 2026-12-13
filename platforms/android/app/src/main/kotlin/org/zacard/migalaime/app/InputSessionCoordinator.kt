@@ -42,6 +42,7 @@ internal class InputSessionCoordinator(
     @Volatile private var predictionToken: Any? = Any()
     private val compositionRevision = AtomicLong(0L)
     private var activeUiCompRev = 0L // UI thread only
+    private var displayEpoch = 0L
     private var engine: SessionEngine? = null
     private var engineGeneration = -1L
     private var engineSchemeRevision = -1L // worker only
@@ -57,8 +58,8 @@ internal class InputSessionCoordinator(
     private val queuedOperations = ArrayDeque<() -> Unit>() // worker only
     @Volatile private var generation = 0L
     @Volatile private var desiredSchemeRevision = 0L
-    @Volatile private var desiredMode = ChineseInputMode.T9Shuangpin
-    @Volatile private var desiredFuzzyFlags = 0
+    private var desiredMode = ChineseInputMode.T9Shuangpin
+    private var desiredFuzzyFlags = 0
     private var closed = false
 
     fun start(bridge: EditorActionBridge, schemeRevision: Long = 0, clipboardSnippet: String? = null) {
@@ -72,7 +73,7 @@ internal class InputSessionCoordinator(
         editor = bridge
         panel = if (bridge.route.allowChinese) chinesePanel() else bridge.route.panel
         previousPanels.clear()
-        val leftContext = if (bridge.route.allowChinese) bridge.readLeftContext() else null
+        val leftContext = if (bridge.route.allowChinese && bridge.route.allowLearning) bridge.readLeftContext() else null
         rollingContext = if (bridge.route.allowChinese && bridge.route.allowLearning && !bridge.route.privateInput) {
             leftContext?.takeLast(MAX_ROLLING_CONTEXT).orEmpty()
         } else {
@@ -135,8 +136,6 @@ internal class InputSessionCoordinator(
         val modeChanged = state.settings.chineseMode != settings.chineseMode
         val fuzzyChanged = state.settings.fuzzyFlags != settings.fuzzyFlags
         if (!settings.neuralRerankEnabled) reranker?.cancelPending()
-        desiredMode = settings.chineseMode
-        desiredFuzzyFlags = settings.fuzzyFlags
         val activeAi = settings.neuralRerankEnabled && reranker?.isModelReady() == true &&
             (editor?.let { it.route.allowChinese && it.route.allowLearning && !it.route.privateInput } ?: true)
         allowAiVolatile = activeAi
@@ -153,7 +152,17 @@ internal class InputSessionCoordinator(
         )
         if (modeChanged && Panels.isChinese(panel) && editor?.route?.allowChinese == true) {
             panel = chinesePanel()
-            invalidateComposition(clearContext = false)
+            displayEpoch++
+            activeUiCompRev = 0L
+            reranker?.cancelPending()
+            editor?.discardComposition()
+            state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
+            publish()
+            submit { token ->
+                prepareEngine(token).clear()
+                preferredTopCandidate = null
+                Effect(composition = Composition())
+            }
         } else {
             if (modeChanged || fuzzyChanged) {
                 submit { token ->
@@ -174,11 +183,10 @@ internal class InputSessionCoordinator(
         if (!route.allowChinese && !route.allowEnglishSuggestions) return
         submit {
             val active = engine ?: return@submit Effect()
+            active.refreshDictionary()
             if (composition.active) {
-                active.refreshDictionary()
                 Effect(composition = active.snapshot().composition)
             } else if (englishPrefix.isNotEmpty()) {
-                active.refreshDictionary()
                 Effect(
                     englishComposition = Composition(
                         preedit = englishPrefix,
@@ -334,17 +342,14 @@ internal class InputSessionCoordinator(
                     }
                     return
                 }
-                if (!state.composition.active) {
-                    // One-tap clear of post-commit predictions (`一键清空联想词`)
-                    if (state.predictions.isNotEmpty() || state.aiPromotedText != null) {
-                        compositionRevision.incrementAndGet()
-                        reranker?.cancelPending()
-                        state = state.copy(predictions = emptyList(), aiPromotedText = null)
-                        publish()
-                    }
-                    return
+                if (!bridge.route.allowChinese) return
+                displayEpoch++
+                activeUiCompRev = 0L
+                reranker?.cancelPending()
+                submit { token ->
+                    if (composition.active) ChineseAction(action, prepareEngine(token)).apply()
+                    else Effect(composition = Composition())
                 }
-                submit { token -> ChineseAction(action, prepareEngine(token)).apply() }
             }
             else -> {
                 // Auto-hide clipboard banner once user begins typing
@@ -369,6 +374,7 @@ internal class InputSessionCoordinator(
                     if (!Panels.isChinese(source) || (!composition.active &&
                             (action is KeyboardAction.Text || action is KeyboardAction.Cursor ||
                                 action == KeyboardAction.Backspace || action == KeyboardAction.Enter))) {
+                        engine?.setContext(null)
                         return@submit Effect(direct = action)
                     }
                     ChineseAction(action, prepareEngine(token)).apply()
@@ -444,6 +450,8 @@ internal class InputSessionCoordinator(
     private fun submit(operation: (Long) -> Effect) {
         val token = generation
         val predictionRequest = predictionToken
+        val settings = state.settings
+        val display = displayEpoch
         if (closed) return
         worker.execute {
             if (generation != token) return@execute
@@ -452,12 +460,16 @@ internal class InputSessionCoordinator(
                 queuedOperations.clear()
                 engineGeneration = -1L
             }
-            if (pendingCommit == token) queuedOperations.addLast { runOperation(token, predictionRequest, operation) }
-            else runOperation(token, predictionRequest, operation)
+            val run = {
+                desiredMode = settings.chineseMode
+                desiredFuzzyFlags = settings.fuzzyFlags
+                runOperation(token, predictionRequest, display, operation)
+            }
+            if (pendingCommit == token) queuedOperations.addLast(run) else run()
         }
     }
 
-    private fun runOperation(token: Long, predictionRequest: Any?, operation: (Long) -> Effect) {
+    private fun runOperation(token: Long, predictionRequest: Any?, display: Long, operation: (Long) -> Effect) {
         if (generation != token) return
         try {
             var effect = operation(token)
@@ -528,7 +540,7 @@ internal class InputSessionCoordinator(
                         state = state.copy(schemeHints = hints)
                         publish()
                     }
-                    deliver(bridge, effect, token, compRev, predictionRequest)
+                    deliver(bridge, effect, token, compRev, predictionRequest, display)
                 } else if (effect.candidate) {
                     settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
@@ -636,6 +648,7 @@ internal class InputSessionCoordinator(
         token: Long,
         compRev: Long,
         predictionRequest: Any?,
+        display: Long,
     ) {
         if (effect.commit != null) {
             val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
@@ -672,7 +685,7 @@ internal class InputSessionCoordinator(
                 }
             }
         }
-        effect.composition?.let {
+        effect.composition?.takeIf { display == displayEpoch }?.let {
             activeUiCompRev = compRev
             if (!it.active) {
                 bridge.discardComposition()

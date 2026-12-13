@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.pow
 
 /**
  * Stage-2 INT8 neural text reranker session with Nova-inspired 10 ms synchronous
@@ -333,7 +332,6 @@ internal class NeuralRerankerSession(
     }
 
     companion object {
-        private const val MAX_CANDIDATES = 8
         private val runCounter = AtomicInteger(0)
         private val promotionCounter = AtomicInteger(0)
         @Volatile var liveStats: LiveStats? = null
@@ -407,15 +405,12 @@ internal class NeuralRerankerSession(
 
         internal fun competingSlice(candidates: List<Candidate>): Pair<Int, Int>? {
             if (candidates.size < 2) return null
-            val start = candidates.indexOfFirst { !it.pinned }
-            if (start < 0 || start + 1 >= candidates.size) return null
-            val span = candidates[start].consumedSyllables
-            var end = start
-            while (end < candidates.size && end - start < MAX_CANDIDATES &&
-                !candidates[end].pinned && candidates[end].consumedSyllables == span) {
-                end++
-            }
-            return if (end - start >= 2) start to end else null
+            val spans = JSONArray()
+            candidates.forEach { spans.put(if (it.pinned) -1 else it.consumedSyllables) }
+            val raw = MigalaNative.rank(JSONObject().put("spans", spans).toString()) ?: return null
+            if (raw == "null") return null
+            val bounds = JSONArray(raw)
+            return bounds.getInt(0) to bounds.getInt(1)
         }
 
         internal fun applyScores(
@@ -425,27 +420,20 @@ internal class NeuralRerankerSession(
             neuralScores: FloatArray,
             lambda: Float = 1.6f,
         ): List<Candidate> {
-            val slice = candidates.subList(start, end)
-            val distinctPinyins = slice.map { it.pinyin }.filter { it.isNotEmpty() }.toSet().size
-            val entropyBoost = when {
-                distinctPinyins >= 3 -> 1.25f
-                distinctPinyins == 2 -> 1.10f
-                else -> 1.0f
+            if (neuralScores.size != end - start || neuralScores.any { !it.isFinite() }) return candidates
+            val rows = JSONArray()
+            candidates.subList(start, end).forEachIndexed { index, candidate ->
+                if (!candidate.score.isFinite()) return candidates
+                rows.put(JSONArray().put(candidate.text).put(candidate.pinyin).put(candidate.score.toDouble())
+                    .put(candidate.userBoosted).put(neuralScores[index].toDouble()))
             }
-            val ranked = slice.indices
-                .map { i ->
-                    val charLen = slice[i].text.length.coerceIn(1, 6).toDouble()
-                    val effectiveLambda = lambda * entropyBoost * charLen.pow(0.65).toFloat()
-                    val loyaltyShield = if (slice[i].userBoosted) 1.4f else 0f
-                    i to (slice[i].score + loyaltyShield + effectiveLambda * neuralScores[i])
-                }
-                .sortedWith(compareByDescending<Pair<Int, Float>> { it.second }.thenBy { it.first })
-            val result = ArrayList<Candidate>(candidates.size)
-            for (i in 0 until start) result.add(candidates[i])
-            for ((srcIdx, combinedScore) in ranked) {
-                result.add(slice[srcIdx].copy(score = combinedScore))
+            val request = JSONObject().put("scores", JSONArray().put(lambda.toDouble()).put(rows))
+            val ranked = JSONArray(MigalaNative.rank(request.toString()) ?: return candidates)
+            val result = candidates.toMutableList()
+            for (index in 0 until ranked.length()) {
+                val pair = ranked.getJSONArray(index)
+                result[start + index] = candidates[start + pair.getInt(0)].copy(score = pair.getDouble(1).toFloat())
             }
-            for (i in end until candidates.size) result.add(candidates[i])
             return result
         }
     }

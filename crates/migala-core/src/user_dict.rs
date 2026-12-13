@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap},
     fmt::Write,
     path::Path,
@@ -61,6 +62,7 @@ pub(crate) type GroupedUserWords = HashMap<SyllableId, Vec<(UserWord, Vec<Syllab
 pub struct UserDict {
     connection: Connection,
     version: AtomicU64,
+    changes: RefCell<Vec<(String, String)>>,
 }
 
 impl UserDict {
@@ -76,7 +78,62 @@ impl UserDict {
     }
 
     pub(crate) fn bump_version(&self) {
+        self.changes.borrow_mut().clear();
         self.version.fetch_add(1, Ordering::Release);
+    }
+
+    fn changed(&self, word: String, pinyin: String) {
+        let mut changes = self.changes.borrow_mut();
+        if changes.len() == 128 {
+            changes.clear();
+        }
+        changes.push((word, pinyin));
+        self.version.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn update_cache(
+        &self,
+        version: u64,
+        grouped: &mut GroupedUserWords,
+        english: &mut Vec<UserWord>,
+    ) -> Result<()> {
+        let mut changes = self.changes.borrow_mut();
+        if version == 0 || self.version() - version != changes.len() as u64 {
+            (*grouped, *english) = self.load_all_split()?;
+        } else {
+            for (word, pinyin) in changes.iter() {
+                let updated = self.get_state(word, pinyin)?;
+                if pinyin == ENGLISH_TAG {
+                    let position = english.binary_search_by(|row| row.word.cmp(word));
+                    if let Ok(index) = position {
+                        english.remove(index);
+                    }
+                    if let Some(row) = updated {
+                        english.insert(position.unwrap_or_else(|index| index), row);
+                    }
+                } else {
+                    let ids: Vec<_> = pinyin
+                        .split_whitespace()
+                        .filter_map(SyllableId::parse)
+                        .collect();
+                    let Some(&first) = ids.first() else { continue };
+                    let group = grouped.entry(first).or_default();
+                    let position = group
+                        .binary_search_by(|(row, _)| (&row.word, &row.pinyin).cmp(&(word, pinyin)));
+                    if let Ok(index) = position {
+                        group.remove(index);
+                    }
+                    if let Some(row) = updated {
+                        group.insert(position.unwrap_or_else(|index| index), (row, ids));
+                    }
+                    if group.is_empty() {
+                        grouped.remove(&first);
+                    }
+                }
+            }
+        }
+        changes.clear();
+        Ok(())
     }
 
     fn init(mut connection: Connection) -> Result<Self> {
@@ -99,6 +156,7 @@ impl UserDict {
         Ok(Self {
             connection,
             version: AtomicU64::new(1),
+            changes: RefCell::default(),
         })
     }
 
@@ -109,21 +167,21 @@ impl UserDict {
         }
         self.connection.execute("INSERT INTO words(word,pinyin,freq,last_used_at) VALUES(?1,?2,?3,?4)
             ON CONFLICT(word,pinyin) DO UPDATE SET freq=words.freq+min(excluded.freq,9223372036854775807-words.freq),last_used_at=excluded.last_used_at", params![word,pinyin,amount,now()])?;
-        self.bump_version();
+        self.changed(word, pinyin);
         Ok(())
     }
 
     pub fn set_pinned(&self, word: &str, pinyin: &str, pinned: bool) -> Result<()> {
         let (word, pinyin) = normalize(word, pinyin)?;
         self.connection.execute("INSERT INTO words(word,pinyin,pinned) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET pinned=excluded.pinned", params![word,pinyin,pinned])?;
-        self.bump_version();
+        self.changed(word, pinyin);
         Ok(())
     }
 
     pub fn set_blocked(&self, word: &str, pinyin: &str, blocked: bool) -> Result<()> {
         let (word, pinyin) = normalize(word, pinyin)?;
         self.connection.execute("INSERT INTO words(word,pinyin,blocked) VALUES(?1,?2,?3) ON CONFLICT(word,pinyin) DO UPDATE SET blocked=excluded.blocked", params![word,pinyin,blocked])?;
-        self.bump_version();
+        self.changed(word, pinyin);
         Ok(())
     }
 
@@ -134,7 +192,7 @@ impl UserDict {
             params![word, pinyin],
         )? != 0;
         if removed {
-            self.bump_version();
+            self.changed(word, pinyin);
         }
         Ok(removed)
     }
@@ -349,4 +407,37 @@ fn read_word(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserWord> {
         blocked: row.get(4)?,
         last_used_at: row.get(5)?,
     })
+}
+
+#[test]
+fn incremental_cache_matches_reload() {
+    let mut user = UserDict::in_memory().unwrap();
+    let mut grouped = GroupedUserWords::new();
+    let mut english = Vec::new();
+    let mut version = 0;
+    for batch in 0..5 {
+        match batch {
+            0 => user.learn("中国", "zhong guo", 1).unwrap(),
+            1 => {
+                user.learn("今天", "jin tian", 1).unwrap();
+                user.set_pinned("中国", "zhong guo", true).unwrap();
+                user.learn("hello", ENGLISH_TAG, 1).unwrap();
+            }
+            2 => {
+                user.remove("中国", "zhong guo").unwrap();
+                user.set_blocked("hello", ENGLISH_TAG, true).unwrap();
+            }
+            3 => user.import_tsv("# migala-userdict\t2\n你好\tni hao\t4\t1\t0\t0\n").unwrap(),
+            _ => {
+                for _ in 0..130 {
+                    user.learn("明天", "ming tian", 1).unwrap();
+                }
+            }
+        }
+        user.update_cache(version, &mut grouped, &mut english).unwrap();
+        version = user.version();
+        let (expected, foreign) = user.load_all_split().unwrap();
+        assert_eq!(grouped, expected);
+        assert_eq!(english, foreign);
+    }
 }

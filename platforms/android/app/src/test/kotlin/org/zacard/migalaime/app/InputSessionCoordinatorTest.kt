@@ -24,6 +24,22 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class InputSessionCoordinatorTest {
+    @Test fun queuedSelectionSurvivesModeChangeButDoesNotRestorePreedit() {
+        for (workerDone in listOf(false, true)) {
+            val fixture = Fixture()
+            fixture.start()
+            fixture.coordinator.accept(KeyboardAction.Digit(8))
+            fixture.flush()
+            fixture.coordinator.accept(KeyboardAction.Select(0, whole))
+            if (workerDone) fixture.worker.drain()
+            fixture.coordinator.settings(KeyboardSettings(chineseMode = org.zacard.migalaime.spi.ChineseInputMode.T9Quanpin))
+            repeat(3) { fixture.flush() }
+            assertEquals("周末", fixture.input.value)
+            assertEquals(listOf(0), fixture.engine.selections)
+            assertFalse(fixture.state.composition.active)
+        }
+    }
+
     @Test fun passwordTypingBypassesEnginePreeditLearningAndVoice() {
         val text = InputType.TYPE_CLASS_TEXT
         val privateEditors = listOf(

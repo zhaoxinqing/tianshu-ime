@@ -1,0 +1,23 @@
+name: Validate offline ranking
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'shared-assets/dicts/**'
+      - '.github/workflows/model-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify pinned model
+        run: |
+          curl --fail --location --retry 3 https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.8/tianshu-qwen3-distil-q4.zip -o "$RUNNER_TEMP/model.zip"
+          echo "a9a2c0853abf50ac396a8851a3211e0d229e7cc9799cc3c40ec429d02c6d9e2f  $RUNNER_TEMP/model.zip" | sha256sum -c -
+      - name: Run real model and accuracy benchmark
+        run: |
+          MIGALA_RERANKER_ZIP="$RUNNER_TEMP/model.zip" cargo test --release --locked -p migala-core --test neural_lm_e2e real_chinese_int8_reranker_semantic_disambiguation_and_latency -- --ignored --exact --nocapture
+          cargo run --release --locked -p migala-core --example accuracy

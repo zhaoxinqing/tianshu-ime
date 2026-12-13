@@ -17,6 +17,7 @@ use migala_core::{
 
 #[cfg(feature = "jni-bridge")]
 mod jni_bridge;
+mod ranking;
 
 static HANDLES: LazyLock<Mutex<HashMap<u64, MigalaEngine>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));

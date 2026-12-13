@@ -200,19 +200,18 @@ fn synthetic_mglm_loads_scores_and_rejects_corrupt_crc() {
 }
 
 #[test]
+#[ignore = "requires the verified Tianshu model ZIP; run the model validation job"]
 fn real_chinese_int8_reranker_semantic_disambiguation_and_latency() {
     let default_zip =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../releases/tianshu-qwen3-distil-q4.zip");
     let zip_path = std::env::var_os("MIGALA_RERANKER_ZIP")
         .map(std::path::PathBuf::from)
         .unwrap_or(default_zip);
-    if !zip_path.is_file() {
-        eprintln!(
-            "Skipping real model e2e test: {} not present",
-            zip_path.display()
-        );
-        return;
-    }
+    assert!(
+        zip_path.is_file(),
+        "missing required model: {}",
+        zip_path.display()
+    );
 
     let extract_dir = std::env::temp_dir().join(format!("migala-real-mglm-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&extract_dir);

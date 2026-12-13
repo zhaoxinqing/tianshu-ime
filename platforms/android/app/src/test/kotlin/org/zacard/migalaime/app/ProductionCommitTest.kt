@@ -38,6 +38,16 @@ class ProductionLegacyCommitTest : ProductionCommitTest()
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 open class ProductionCommitTest {
+    @Test fun clearBeforeFirstRenderDropsPendingDigit() = Harness().use { keyboard ->
+        keyboard.open()
+        keyboard.tap("8 tuv", awaitUpdate = false)
+        keyboard.tap("清空")
+        assertTrue(!keyboard.state().composition.active)
+        keyboard.tap("1")
+        assertEquals("abcde，f", keyboard.edit.text.toString())
+        assertTrue(keyboard.rows().isEmpty())
+    }
+
     @Test fun stockEditorReceivesWholeAndSegmentedChineseFromServiceAndTouch() {
         Harness().use { h ->
             h.open()

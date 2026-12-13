@@ -6,6 +6,16 @@ use jni::{
 
 use super::*;
 
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_rankNative(
+    mut env: JNIEnv,
+    _: JObject,
+    request: JString,
+) -> jstring {
+    let json = java_text(&mut env, &request);
+    java_string(&mut env, || ranking::rank(&json?))
+}
+
 fn java_text(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Result<String> {
     if value.is_null() {
         return Err(invalid("required Java string is null"));
