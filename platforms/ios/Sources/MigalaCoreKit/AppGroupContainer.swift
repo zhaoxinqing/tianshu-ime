@@ -358,8 +358,8 @@ public final class ImePreferences: @unchecked Sendable {
 
     public func save(_ s: KeyboardSettings) {
         defaults.set(Int(s.chineseMode.rawValue), forKey: Keys.chineseMode)
-        if s.chineseMode.isShuangpin26 {
-            defaults.set(Int(s.chineseMode.rawValue), forKey: Keys.lastShuangpin)
+        if s.chineseMode.isLetterShuangpin {
+            defaults.set(Int(s.chineseMode.baseProfile.rawValue), forKey: Keys.lastShuangpin)
         }
         defaults.set(s.shuangpinHints, forKey: Keys.shuangpinHints)
         defaults.set(s.chineseMode == .qwertyQuanpin, forKey: Keys.fullPinyin)

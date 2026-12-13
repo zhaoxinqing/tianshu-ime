@@ -246,7 +246,7 @@ func verifyCoordinatorOrdering() {
             cycle.pump()
             cycle.hold(workerHeld) {
                 _ = cycle.choose("明天")
-                for _ in 0..<4 {
+                for _ in 0..<6 {
                     preferences.cycleChineseMode()
                     cycle.coordinator.applySettings(preferences.settings())
                 }
@@ -259,7 +259,8 @@ func verifyCoordinatorOrdering() {
         print("  ORDERING \(mode): first-key panel/delete/space/Enter, burst, accepted/partial commit, mode/cycle, no-learning PASS")
     }
 
-    for (mode, code, expected) in [(MigalaInputMode.t9Shuangpin, "8146", "中国"), (.qwertyQuanpin, "zhongguo", "中国")] {
+    for (mode, code, expected) in [(MigalaInputMode.t9Shuangpin, "8146", "中国"), (.qwertyQuanpin, "zhongguo", "中国"),
+                                   (.fourteenXiaohe, "CAGO", "中国"), (.fourteenMicrosoft, "MLTM", "明天")] {
         for workerHeld in [false, true] {
             let harness = OrderingHarness(mode: mode, allowLearning: false)
             harness.hold(workerHeld) {

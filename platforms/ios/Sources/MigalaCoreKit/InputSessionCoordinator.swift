@@ -543,8 +543,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 clearEnglishComposition(publishNow: false)
             }
             if MigalaPanels.isChinese(panel) && state.composition.active {
-                if state.settings.chineseMode.isShuangpin26, let top = state.composition.candidates.first {
-                    acceptInOrder(.select(index: 0, candidate: top))
+                if state.settings.chineseMode.isShuangpin26 || state.settings.chineseMode.isFourteen {
+                    if let top = state.composition.candidates.first {
+                        acceptInOrder(.select(index: 0, candidate: top))
+                    } else {
+                        acceptInOrder(.clear)
+                    }
                     return
                 }
                 // Dynamic Chinese Return (`确定`): commit raw ASCII letters in 26-key mode, or top candidate in T9!

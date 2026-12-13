@@ -653,6 +653,47 @@ func runAllChecks() throws {
         waitUntil { editor.before == "明天" && !latestState.composition.active }
         verify(editor.before == "明天", "Layout to editor \(mode)")
     }
+    let groupedSamples: [(MigalaInputMode, String)] = [
+        (.fourteenQuanpin, "BUGAO"), (.fourteenXiaohe, "BUGC"), (.fourteenZiranma, "BUGJ"),
+        (.fourteenMicrosoft, "MLTM"), (.fourteenSogou, "MLTM"), (.fourteenSmartABC, "MTTQ"), (.fourteenJiajia, "MQTJ"),
+    ]
+    for (mode, code) in groupedSamples {
+        editor.before = ""
+        prefs.update { $0.chineseMode = mode; $0.shuangpinHints = true }
+        let restored = ImePreferences(defaults: defaults, notifyDarwin: false).settings()
+        verify(restored.chineseMode == mode, "14-key preference reload")
+        coord.applySettings(restored)
+        let groups = visibleKeys().filter { mode.groups.contains($0.label) }
+        verify(groups.count == 14 && groups.allSatisfy { $0.bounds.width >= 30 }, "14 keys in narrow one-handed layout")
+        verify(mode.preciseLetter(on: "BN", dx: 23, dy: 1) == "n" && mode.preciseLetter(on: "UI", dx: -24, dy: 1) == "u", "Directional precision")
+        verify(mode.preciseLetter(on: "BN", dx: 12, dy: 0) == nil, "Tap jitter")
+        if code == "MLTM" { verify(mode.preciseLetter(on: "L;", dx: 20, dy: 0) == ";", "Semicolon gesture") }
+        typeCode(String(code.prefix(1)))
+        if mode.isShuangpin14 {
+            verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && $0.accent }, "Legal group highlighted")
+            tapKey(.toggleShuangpinHints)
+            verify(!visibleKeys().contains { $0.control == "sp_letter" }, "14-key mnemonic disabled")
+        }
+        typeCode(String(code.dropFirst()))
+        tapKey(.backspace)
+        waitUntil { latestState.composition.preedit == String(code.dropLast()) }
+        typeCode(String(code.suffix(1)))
+        if mode == .fourteenXiaohe {
+            guard let choice = latestState.composition.pinyinChoices.first(where: { $0.spelling == "ni" }) else { verify(false, "Missing ni"); return }
+            tapKey(.lock(choice))
+            waitUntil { latestState.composition.locks[0] == "ni" }
+            let grid = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
+                                    expanded: true, strokeFilter: StrokeFilter(), candidateWidth: measure)
+            verify(grid.filter { $0.control.hasPrefix("stroke:") }.count == 5, "14-key stroke filters")
+        }
+        let word = code.hasPrefix("B") ? "你好" : "明天"
+        guard let index = latestState.composition.candidates.firstIndex(where: { $0.text == word }) else {
+            verify(false, "Missing \(word) for \(mode)"); return
+        }
+        tapKey(.select(index: index, candidate: latestState.composition.candidates[index]))
+        waitUntil { editor.before == word && !latestState.composition.active }
+        verify(editor.before == word, "14-key layout to editor \(mode)")
+    }
     prefs.update { $0.chineseMode = .microsoft; $0.shuangpinHints = false }
     prefs.setChineseMode(.qwertyQuanpin)
     prefs.cycleChineseMode()

@@ -748,6 +748,10 @@ public struct MigalaHostRootView: View {
                 }
             }
             .onChange(of: vm.settings.chineseMode) { _ in vm.saveSettings() }
+            if vm.settings.chineseMode.isFourteen {
+                Text("轻点输入整组，左滑或右滑选对应字母。点左侧拼音锁定读音。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
 
             Picker("键盘视觉主题", selection: $vm.settings.themePreset) {
                 ForEach(ImeThemePreset.allCases, id: \.self) { preset in
@@ -767,7 +771,7 @@ public struct MigalaHostRootView: View {
                 .onChange(of: vm.settings.nextWordPredictionEnabled) { _ in vm.saveSettings() }
 
             Group {
-                Toggle("全键双拼助记", isOn: $vm.settings.shuangpinHints)
+                Toggle("双拼键帽助记（14 / 26 键）", isOn: $vm.settings.shuangpinHints)
                     .onChange(of: vm.settings.shuangpinHints) { _ in vm.saveSettings() }
 
                 Toggle("九宫格与符号助记", isOn: $vm.settings.showKeyHints)

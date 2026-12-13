@@ -16,7 +16,7 @@ impl TryFrom<i32> for QwertyScheme {
 
     fn try_from(mode: i32) -> Result<Self, Self::Error> {
         match mode {
-            3..=8 => Ok(Self((mode - 3) as usize)),
+            3..=8 | 13..=18 => Ok(Self((mode - 3) as usize)),
             _ => Err("invalid QWERTY scheme"),
         }
     }
@@ -46,7 +46,51 @@ struct Profile {
     hints: BTreeMap<String, BTreeMap<char, String>>,
 }
 
+pub(crate) const GROUPS: [&str; 14] = [
+    "qw", "er", "ty", "ui", "op", "as", "df", "gh", "jk", "l;", "zx", "cv", "bn", "m",
+];
+
+pub(crate) fn group(key: char) -> char {
+    GROUPS
+        .iter()
+        .find(|pair| pair.contains(key))
+        .unwrap()
+        .as_bytes()[0]
+        .to_ascii_uppercase() as char
+}
+
 impl Profile {
+    fn grouped(&self) -> Self {
+        let mut grouped = Self::default();
+        let mut idle = BTreeMap::new();
+        for pair in GROUPS {
+            let labels = pair
+                .chars()
+                .filter_map(|key| self.hints[""].get(&key))
+                .map(|hint| hint.replace('\n', "·"))
+                .collect::<Vec<_>>();
+            idle.insert(
+                pair.as_bytes()[0].to_ascii_uppercase() as char,
+                labels.join("\n"),
+            );
+        }
+        grouped.hints.insert(String::new(), idle);
+        for (code, ids) in self.codes.iter().filter(|(code, _)| code.len() == 2) {
+            let first = code.as_bytes()[0] as char;
+            let last = code.as_bytes()[1] as char;
+            for initial in [first, group(first)] {
+                for final_key in [last, group(last)] {
+                    for &id in ids {
+                        for hint in self.hints[&code[..1]][&last].split('/') {
+                            grouped.insert(&format!("{initial}{final_key}"), id, hint);
+                        }
+                    }
+                }
+            }
+        }
+        grouped
+    }
+
     fn insert(&mut self, code: &str, id: SyllableId, hint: &str) {
         assert_eq!(code.len(), 2);
         let initial = &code[..1];
@@ -121,6 +165,10 @@ impl Profile {
 }
 
 impl QwertyScheme {
+    pub fn is_fourteen(self) -> bool {
+        self.0 >= 10
+    }
+
     fn profile(self) -> &'static Profile {
         static PROFILES: LazyLock<[Profile; 6]> = LazyLock::new(|| {
             let definitions: [Definition; 6] = serde_json::from_str(include_str!(
@@ -129,7 +177,13 @@ impl QwertyScheme {
             .unwrap();
             definitions.map(Profile::build)
         });
-        &PROFILES[self.0]
+        static GROUPED: LazyLock<[Profile; 6]> =
+            LazyLock::new(|| std::array::from_fn(|index| PROFILES[index].grouped()));
+        if self.is_fourteen() {
+            &GROUPED[self.0 - 10]
+        } else {
+            &PROFILES[self.0]
+        }
     }
 
     pub fn decode(self, code: &str) -> &'static [SyllableId] {

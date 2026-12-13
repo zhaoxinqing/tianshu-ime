@@ -21,6 +21,17 @@ pub enum InputMode {
     T9Quanpin,
     QwertyQuanpin,
     QwertyShuangpin(crate::QwertyScheme),
+    FourteenQuanpin,
+}
+
+impl InputMode {
+    fn letter(self, key: char) -> char {
+        match self {
+            Self::FourteenQuanpin => key,
+            Self::QwertyShuangpin(profile) if profile.is_fourteen() => key,
+            _ => key.to_ascii_lowercase(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -174,7 +185,7 @@ impl InputSession {
                     Position::EvenPos
                 }
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 if self.letters.is_empty() {
                     Position::Idle
                 } else {
@@ -195,7 +206,9 @@ impl InputSession {
     pub(crate) fn total_units(&self) -> usize {
         match self.mode {
             InputMode::T9Shuangpin | InputMode::T9Quanpin => self.digits.len(),
-            InputMode::QwertyQuanpin | InputMode::QwertyShuangpin(_) => self.letters.len(),
+            InputMode::QwertyQuanpin
+            | InputMode::FourteenQuanpin
+            | InputMode::QwertyShuangpin(_) => self.letters.len(),
         }
     }
 
@@ -204,7 +217,7 @@ impl InputSession {
             InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
                 self.total_units().div_ceil(2)
             }
-            InputMode::T9Quanpin | InputMode::QwertyQuanpin => {
+            InputMode::T9Quanpin | InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 if self.total_units() == 0 {
                     0
                 } else {
@@ -249,8 +262,17 @@ impl InputSession {
         }
         self.focus_slot = None;
         self.raw_letters.push(letter);
-        self.letters.push(letter.to_ascii_lowercase());
+        self.letters.push(self.mode.letter(letter));
         KeyAction::Input
+    }
+
+    fn fourteen_end(&self, slot: usize, id: SyllableId) -> Option<usize> {
+        crate::full_pinyin::build_qwerty_dag(&self.letters, &self.boundaries, &[], true)
+            .get(slot)?
+            .iter()
+            .filter(|edge| edge.id == id)
+            .map(|edge| edge.end)
+            .max()
     }
 
     pub fn input_key(&mut self, key: char) -> KeyAction {
@@ -308,7 +330,7 @@ impl InputSession {
                 }
                 ch if ch.is_ascii_alphabetic() || ch == ';' => {
                     let mut code = self.letters[self.letters.len() / 2 * 2..].to_owned();
-                    code.push(ch.to_ascii_lowercase());
+                    code.push(self.mode.letter(ch));
                     if self.letters.len() + self.committed_syllables() * 2 >= MAX_SYLLABLES * 2
                         || profile.decode(&code).is_empty()
                     {
@@ -319,7 +341,7 @@ impl InputSession {
                 }
                 _ => KeyAction::NoOp,
             },
-            InputMode::QwertyQuanpin => match key {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => match key {
                 ' ' if self.letters.is_empty() => KeyAction::Space,
                 ' ' => KeyAction::Commit,
                 '\'' => {
@@ -393,7 +415,7 @@ impl InputSession {
                     self.committed_segments.clear();
                 }
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 let len = self.letters.len();
                 if self.boundaries.last() == Some(&len) && len > 0 {
                     self.boundaries.pop();
@@ -478,7 +500,7 @@ impl InputSession {
                 self.focus_slot = None;
                 Ok(())
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 if slot >= self.letters.len() {
                     return Err(invalid("slot out of letter bounds"));
                 }
@@ -486,7 +508,10 @@ impl InputSession {
                 let ascii_v = spelling.replace('ü', "v");
                 let ascii_u = spelling.replace('ü', "u");
                 let remaining = &self.letters[slot..];
-                let end = if remaining.len() >= ascii_v.len()
+                let end = if self.mode == InputMode::FourteenQuanpin {
+                    self.fourteen_end(slot, syllable)
+                        .ok_or_else(|| invalid("syllable does not match group"))?
+                } else if remaining.len() >= ascii_v.len()
                     && (SyllableId::parse(&remaining[..ascii_v.len()]) == Some(syllable)
                         || crate::full_pinyin::qwerty_typo(&remaining[..ascii_v.len()])
                             .contains(&syllable))
@@ -584,7 +609,7 @@ impl InputSession {
                     }
                 });
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 let cut = units.min(self.letters.len());
                 self.letters.drain(..cut);
                 self.raw_letters.drain(..cut.min(self.raw_letters.len()));
@@ -658,7 +683,7 @@ impl InputSession {
                 }
                 text
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 let mut text = String::new();
                 for (index, ch) in self.letters.chars().enumerate() {
                     if index > 0 && self.boundaries.contains(&index) {
@@ -841,7 +866,7 @@ impl MigalaEngine {
                 .iter()
                 .map(|&(slot, id)| (slot, id.spelling()))
                 .collect(),
-            InputMode::T9Quanpin | InputMode::QwertyQuanpin => self
+            InputMode::T9Quanpin | InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => self
                 .session
                 .span_locks
                 .iter()
@@ -927,7 +952,9 @@ impl MigalaEngine {
         self.reset_event();
         let handled_natively = match self.session.mode {
             InputMode::T9Shuangpin | InputMode::T9Quanpin => digit(key).is_some(),
-            InputMode::QwertyQuanpin => key.is_ascii_alphabetic() || matches!(key, '\'' | ' '),
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
+                key.is_ascii_alphabetic() || matches!(key, '\'' | ' ')
+            }
             InputMode::QwertyShuangpin(_) => {
                 key.is_ascii_alphabetic() || matches!(key, ';' | '\'' | ' ')
             }
@@ -1065,7 +1092,7 @@ impl MigalaEngine {
                     self.refresh()?;
                 }
             }
-            InputMode::QwertyQuanpin => {
+            InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
                 let target_pos = self.quanpin_unit_offset(syl_index, false);
                 if target_pos < self.session.letters.len() {
                     self.session
@@ -1096,6 +1123,8 @@ impl MigalaEngine {
                     .find(|&&(start, _, _)| start == cursor)
                 {
                     cursor = end;
+                } else if self.session.mode == InputMode::FourteenQuanpin {
+                    cursor = self.session.fourteen_end(cursor, id).unwrap_or(cursor + 1);
                 } else if t9 {
                     let code = t9_code_of(id);
                     let rem = &self.session.digits[cursor.min(self.session.digits.len())..];

@@ -89,7 +89,8 @@ public struct StrokeFilter: Equatable, Sendable {
 
 public extension Composition {
     func supportsStrokeFilter(in mode: MigalaInputMode) -> Bool {
-        mode == .t9Shuangpin && digits.count >= 2 && digits.count.isMultiple(of: 2) && syllableCount > 0
+        syllableCount > 0 && ((mode == .t9Shuangpin && digits.count >= 2 && digits.count.isMultiple(of: 2))
+            || (mode.isShuangpin14 && preedit.filter { $0 != "'" }.count == syllableCount * 2))
     }
 
     /// A digit queued before expanding may finish decoding after the grid opens.
@@ -217,7 +218,7 @@ public final class KeyboardLayoutEngine {
         sideLimit = 0
         stripLimit = 0
         gridLimit = 0
-        if !expanded || strokeFilter?.active != true || panel != MigalaPanels.chinese
+        if !expanded || strokeFilter?.active != true || !MigalaPanels.isChinese(panel)
             || !state.composition.supportsStrokeFilter(in: state.settings.chineseMode) || !state.voiceStatus.isEmpty {
             strokeCandidates = []
             strokeQuery = nil
@@ -242,6 +243,7 @@ public final class KeyboardLayoutEngine {
             case MigalaPanels.fullPinyin:
                 buildFullPinyin(
                     width: activeWidth, height: height, state: state, expanded: expanded,
+                    sideOffset: sideOffset, strokeFilter: strokeFilter,
                     shift: shift, stripOffset: stripOffset, gridOffset: gridOffset,
                     preeditSlotWidths: preeditSlotWidths, candidateWidth: candidateWidth
                 )
@@ -937,25 +939,35 @@ public final class KeyboardLayoutEngine {
         height: CGFloat,
         state: KeyboardUiState,
         expanded: Bool,
+        sideOffset: CGFloat,
+        strokeFilter: StrokeFilter?,
         shift: KeyboardShiftState,
         stripOffset: CGFloat,
         gridOffset: CGFloat,
         preeditSlotWidths: [CGFloat],
         candidateWidth: (String) -> CGFloat
     ) {
+        let mode = state.settings.chineseMode
+        let top = headerHeight
+        let row = max(0, height - top) / 4.0
+        let side = mode.isFourteen ? width * Self.bottomNumRight : 0
+        let composition = state.composition
+        if mode.isFourteen {
+            let items = composition.active ? composition.pinyinChoices.map { choice in
+                SideItem(label: choice.spelling, action: .lock(choice), muted: false, locked: composition.locks[choice.slot] == choice.spelling)
+            } : punctuation.map { SideItem(label: $0, action: .text($0), muted: false, locked: false) }
+            let rows: CGFloat = expanded && !composition.candidates.isEmpty ? 4 : 3
+            buildSideColumn(padSideToFour(items), width: side, top: top, height: row * rows, offset: sideOffset)
+        }
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: 0, candidateWidth: candidateWidth
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side,
+            strokeFilter: composition.supportsStrokeFilter(in: mode) ? strokeFilter : nil, candidateWidth: candidateWidth
         ) {
             return
         }
-        let top = headerHeight
-        let row = max(0, height - top) / 4.0
-        let unit = width / 10.0
-
-        let mode = state.settings.chineseMode
-        let isDouble = mode.isShuangpin26
+        let isDouble = mode.isLetterShuangpin
         if isDouble && hintMode != mode {
             qwertyHints = MigalaCoreBridge.qwertyHints(mode)
             hintMode = mode
@@ -964,56 +976,79 @@ public final class KeyboardLayoutEngine {
         let pending = isDouble && raw.count % 2 == 1
         let show = isDouble && state.settings.shuangpinHints
         let hints = show ? qwertyHints[pending ? String(raw.suffix(1)) : ""] : nil
-        let middle = isDouble && qwertyHints[""]?[";"] != nil ? "asdfghjkl;" : "asdfghjkl"
-        for (line, letters) in ["qwertyuiop", middle, "zxcvbnm"].enumerated() {
-            let chars = Array(letters)
-            let start = (width - CGFloat(chars.count) * unit) / 2.0
-            for (idx, letter) in chars.enumerated() {
-                let ch: Character = isDouble || shift == .lower ? letter : Character(letter.uppercased())
-                let sec = idx < qwertyRowSecondary[line].count ? qwertyRowSecondary[line][idx] : nil
-                let hint = hints?[String(letter)] ?? ""
+        if mode.isFourteen {
+            func cell(_ line: Int, _ column: Int) -> CGRect {
+                let unit = (width - side) / (line == 2 ? 6 : 5)
+                return CGRect(x: side + CGFloat(column) * unit, y: top + CGFloat(line) * row, width: unit, height: row)
+            }
+            for (index, group) in mode.groups.enumerated() {
+                guard let token = group.first else { continue }
+                let hint = hints?[String(token)] ?? ""
+                keys.append(LayoutKey(label: group, bounds: cell(index / 5, index % 5 + (index >= 10 ? 1 : 0)),
+                                      action: .pinyin(token), hint: hint, control: show ? "sp_letter" : "",
+                                      accent: pending && !hint.isEmpty))
+            }
+            if isDouble && (pending || !composition.active) {
+                keys.append(LayoutKey(label: "助记", bounds: cell(2, 0), action: .toggleShuangpinHints, accent: show))
+            } else if composition.active {
+                keys.append(LayoutKey(label: "分词", bounds: cell(2, 0), action: .pinyin("'"), control: "fn_key"))
+            } else {
+                keys.append(LayoutKey(label: "，", bounds: cell(2, 0), action: .text("，")))
+            }
+            keys.append(LayoutKey(label: "⌫", bounds: cell(2, 5), action: .backspace, gesture: .backspace, control: "backspace_key"))
+        } else {
+            let unit = width / 10.0
+            let middle = isDouble && qwertyHints[""]?[";"] != nil ? "asdfghjkl;" : "asdfghjkl"
+            for (line, letters) in ["qwertyuiop", middle, "zxcvbnm"].enumerated() {
+                let chars = Array(letters)
+                let start = (width - CGFloat(chars.count) * unit) / 2.0
+                for (idx, letter) in chars.enumerated() {
+                    let ch: Character = isDouble || shift == .lower ? letter : Character(letter.uppercased())
+                    let sec = idx < qwertyRowSecondary[line].count ? qwertyRowSecondary[line][idx] : nil
+                    let hint = hints?[String(letter)] ?? ""
+                    keys.append(LayoutKey(
+                        label: String(ch),
+                        bounds: CGRect(x: start + CGFloat(idx) * unit, y: top + CGFloat(line) * row, width: unit, height: row),
+                        action: .pinyin(ch),
+                        secondaryAction: sec.map { .text($0) },
+                        hint: hint,
+                        cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : "",
+                        control: show ? "sp_letter" : "",
+                        accent: pending && !hint.isEmpty
+                    ))
+                }
+            }
+
+            if isDouble && (pending || !state.composition.active) {
                 keys.append(LayoutKey(
-                    label: String(ch),
-                    bounds: CGRect(x: start + CGFloat(idx) * unit, y: top + CGFloat(line) * row, width: unit, height: row),
-                    action: .pinyin(ch),
-                    secondaryAction: sec.map { .text($0) },
-                    hint: hint,
-                    cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : "",
-                    control: show ? "sp_letter" : "",
-                    accent: pending && !hint.isEmpty
+                    label: "助记",
+                    bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
+                    action: .toggleShuangpinHints, accent: show
+                ))
+            } else if !isDouble && (!state.composition.active || shift != .lower) {
+                keys.append(LayoutKey(
+                    label: shift == .caps ? "⇪" : "⇧",
+                    bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
+                    control: "shift",
+                    accent: shift != .lower
+                ))
+            } else {
+                keys.append(LayoutKey(
+                    label: "分词",
+                    bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
+                    action: .pinyin("'"),
+                    control: "fn_key"
                 ))
             }
-        }
 
-        if isDouble && (pending || !state.composition.active) {
             keys.append(LayoutKey(
-                label: "助记",
-                bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
-                action: .toggleShuangpinHints, accent: show
-            ))
-        } else if !isDouble && (!state.composition.active || shift != .lower) {
-            keys.append(LayoutKey(
-                label: shift == .caps ? "⇪" : "⇧",
-                bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
-                control: "shift",
-                accent: shift != .lower
-            ))
-        } else {
-            keys.append(LayoutKey(
-                label: "分词",
-                bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
-                action: .pinyin("'"),
-                control: "fn_key"
+                label: "⌫",
+                bounds: CGRect(x: width - unit * 1.5, y: top + 2 * row, width: unit * 1.5, height: row),
+                action: .backspace,
+                gesture: .backspace,
+                control: "backspace_key"
             ))
         }
-
-        keys.append(LayoutKey(
-            label: "⌫",
-            bounds: CGRect(x: width - unit * 1.5, y: top + 2 * row, width: unit * 1.5, height: row),
-            action: .backspace,
-            gesture: .backspace,
-            control: "backspace_key"
-        ))
 
         let bottomY = top + 3 * row
         let numR = width * Self.bottomNumRight

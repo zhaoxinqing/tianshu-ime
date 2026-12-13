@@ -37,7 +37,7 @@ public enum PreeditFormatter {
             return DisplayState(segments: [], pendingInitialLabel: "")
         }
         let mode = state.settings.chineseMode
-        if mode.isShuangpin26 {
+        if mode.isLetterShuangpin {
             let raw = Array(comp.preedit.filter { $0 != "'" })
             let readings = (comp.candidates.first?.pinyin ?? "").split(separator: " ").map(String.init)
             let segments = (0..<(raw.count / 2)).map { index in
@@ -45,7 +45,11 @@ public enum PreeditFormatter {
                 let reading = index < readings.count ? readings[index] : String(raw[index * 2...index * 2 + 1])
                 return Segment(text: locked ?? reading, locked: locked != nil, focused: comp.focusSlot == index)
             }
-            return DisplayState(segments: segments, pendingInitialLabel: raw.count % 2 == 1 ? String(raw.suffix(1)) : "")
+            var pending = raw.count % 2 == 1 ? String(raw.suffix(1)) : ""
+            if mode.isFourteen && !pending.isEmpty {
+                pending = mode.groups.first { $0.first == raw.last } ?? pending
+            }
+            return DisplayState(segments: segments, pendingInitialLabel: pending)
         } else if mode == .t9Shuangpin {
             var pairs: [[Int]] = []
             var idx = 0
@@ -97,7 +101,7 @@ public enum PreeditFormatter {
                 }
                 return DisplayState(segments: segments, pendingInitialLabel: "")
             }
-            if mode == .qwertyQuanpin && !comp.preedit.isEmpty {
+        if (mode == .qwertyQuanpin || mode.isFourteen) && !comp.preedit.isEmpty {
                 return DisplayState(
                     segments: [Segment(text: comp.preedit, locked: false, focused: false)],
                     pendingInitialLabel: ""
@@ -222,7 +226,7 @@ public final class KeyboardCanvasView: UIView {
         }
         if panelChanged || oldState.settings.chineseMode != state.settings.chineseMode || oldState.voiceStatus != state.voiceStatus
             || !state.composition.preservesStrokeFilter(from: oldState.composition) {
-            if expanded && previousPanel == MigalaPanels.chinese
+            if expanded && MigalaPanels.isChinese(previousPanel)
                 && (oldState.composition.supportsStrokeFilter(in: oldState.settings.chineseMode) || strokeFilter.active) {
                 resetCandidateControls()
             } else {
@@ -916,7 +920,8 @@ public final class KeyboardCanvasView: UIView {
         let cx = bounds.midX
         let cy = bounds.midY
         switch mode {
-        case .xiaohe, .ziranma, .microsoft, .sogou, .smartABC, .jiajia:
+        case .xiaohe, .ziranma, .microsoft, .sogou, .smartABC, .jiajia, .fourteenQuanpin, .fourteenXiaohe,
+             .fourteenZiranma, .fourteenMicrosoft, .fourteenSogou, .fourteenSmartABC, .fourteenJiajia:
             drawLabel(mode.shortLabel, in: bounds, size: 12, color: color, bold: true, shrink: true)
         case .t9Shuangpin:
             let step: CGFloat = 4.6
@@ -1530,6 +1535,12 @@ public final class KeyboardCanvasView: UIView {
         guard !press.dragged, !press.consumed else { return }
 
         let key = press.key
+        if case .pinyin = key.action, let letter = uiState.settings.chineseMode.preciseLetter(
+            on: key.label, dx: point.x - press.startPoint.x, dy: point.y - press.startPoint.y
+        ) {
+            onAction?(.pinyin(letter))
+            return
+        }
         if press.swipedUpSecondary, let sec = key.secondaryAction {
             onAction?(sec)
             return
@@ -1545,7 +1556,7 @@ public final class KeyboardCanvasView: UIView {
             return
         }
         if key.control.hasPrefix("stroke") {
-            guard expanded, panel == MigalaPanels.chinese, uiState.voiceStatus.isEmpty,
+            guard expanded, MigalaPanels.isChinese(panel), uiState.voiceStatus.isEmpty,
                   uiState.composition.supportsStrokeFilter(in: uiState.settings.chineseMode) else { return }
             let next = strokeFilter.afterControl(key.control, syllables: uiState.composition.syllableCount)
             if next != strokeFilter {

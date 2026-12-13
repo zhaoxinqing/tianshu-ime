@@ -148,7 +148,8 @@ fn parse_mode(mode: i32) -> Result<InputMode> {
         0 => Ok(InputMode::T9Shuangpin),
         1 => Ok(InputMode::T9Quanpin),
         2 => Ok(InputMode::QwertyQuanpin),
-        3..=8 => Ok(InputMode::QwertyShuangpin(
+        12 => Ok(InputMode::FourteenQuanpin),
+        3..=8 | 13..=18 => Ok(InputMode::QwertyShuangpin(
             migala_core::QwertyScheme::try_from(mode).map_err(invalid)?,
         )),
         _ => Err(invalid("unknown input mode")),

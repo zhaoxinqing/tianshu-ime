@@ -25,8 +25,28 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
     case sogou = 6
     case smartABC = 7
     case jiajia = 8
+    case fourteenQuanpin = 12
+    case fourteenXiaohe = 13
+    case fourteenZiranma = 14
+    case fourteenMicrosoft = 15
+    case fourteenSogou = 16
+    case fourteenSmartABC = 17
+    case fourteenJiajia = 18
 
     public var isShuangpin26: Bool { (3...8).contains(rawValue) }
+    public var isFourteen: Bool { (12...18).contains(rawValue) }
+    public var isShuangpin14: Bool { (13...18).contains(rawValue) }
+    public var isLetterShuangpin: Bool { isShuangpin26 || isShuangpin14 }
+    public var baseProfile: Self { isShuangpin14 ? Self(rawValue: rawValue - 10) ?? .xiaohe : self }
+    public var groups: [String] {
+        ["QW", "ER", "TY", "UI", "OP", "AS", "DF", "GH", "JK",
+         self == .fourteenMicrosoft || self == .fourteenSogou ? "L;" : "L", "ZX", "CV", "BN", "M"]
+    }
+
+    public func preciseLetter(on label: String, dx: CGFloat, dy: CGFloat) -> Character? {
+        guard isFourteen, label.count == 2, groups.contains(label), abs(dx) >= 18, abs(dx) > abs(dy) * 1.3 else { return nil }
+        return dx < 0 ? label.lowercased().first : label.lowercased().last
+    }
 
     public var displayName: String {
         switch self {
@@ -39,6 +59,8 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
         case .sogou: return "全键双拼 · 搜狗双拼"
         case .smartABC: return "全键双拼 · 智能 ABC"
         case .jiajia: return "全键双拼 · 拼音加加"
+        case .fourteenQuanpin: return "14键全拼"
+        default: return baseProfile.displayName.replacingOccurrences(of: "全键", with: "14键")
         }
     }
 
@@ -53,11 +75,13 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
         case .sogou: return "搜狗"
         case .smartABC: return "ABC"
         case .jiajia: return "加加"
+        case .fourteenQuanpin: return "14全拼"
+        default: return "14" + baseProfile.shortLabel
         }
     }
 
     public var panelId: String {
-        self == .qwertyQuanpin || isShuangpin26 ? MigalaPanels.fullPinyin : MigalaPanels.chinese
+        self == .qwertyQuanpin || isShuangpin26 || isFourteen ? MigalaPanels.fullPinyin : MigalaPanels.chinese
     }
 
     public func next(preferred: MigalaInputMode = .xiaohe) -> MigalaInputMode {
@@ -65,7 +89,8 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
         case .t9Shuangpin: return .t9Quanpin
         case .t9Quanpin: return .qwertyQuanpin
         case .qwertyQuanpin: return preferred.isShuangpin26 ? preferred : .xiaohe
-        default: return .t9Shuangpin
+        case .fourteenQuanpin: return preferred.isShuangpin26 ? Self(rawValue: preferred.rawValue + 10) ?? .fourteenXiaohe : .fourteenXiaohe
+        default: return isShuangpin26 ? .fourteenQuanpin : .t9Shuangpin
         }
     }
 
