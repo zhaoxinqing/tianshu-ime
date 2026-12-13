@@ -319,8 +319,6 @@ public final class KeyboardCanvasView: UIView {
         let selected: UIColor
         let accentPill: UIColor
         let shuangpinInk: UIColor
-        let aiPill: UIColor
-        let aiAccent: UIColor
         let typoOrange: UIColor
         let returnSurface: UIColor
         let returnPressed: UIColor
@@ -386,8 +384,6 @@ public final class KeyboardCanvasView: UIView {
             self.pressed = UIColor(hexString: isDark ? "#636366" : "#BCC1CC")
             self.selected = UIColor(hexString: isDark ? "#3A3A3C" : "#E2E6EE")
             self.accentPill = acc.withAlphaComponent(isDark ? (56.0 / 255.0) : (34.0 / 255.0))
-            self.aiPill = UIColor(hexString: isDark ? "#2E234E" : "#EDE9FE")
-            self.aiAccent = UIColor(hexString: isDark ? "#C4B5FD" : "#6D28D9")
             self.typoOrange = UIColor(hexString: isDark ? "#FBBF24" : "#D97706")
             self.returnSurface = acc
 
@@ -479,17 +475,7 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func drawPreeditBar(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
-        let right = rightEdge - 8
-        var labelRight = right
-        if uiState.aiPromotedText != nil {
-            let tag = "✦ AI"
-            let font = UIFont.systemFont(ofSize: 9 * theme.fontScale, weight: .bold)
-            let tagW = (tag as NSString).size(withAttributes: [.font: font]).width + 6
-            let tagRect = CGRect(x: right - tagW, y: 1.5, width: tagW, height: layoutEngine.preeditHeight - 3)
-            UIBezierPath(roundedRect: tagRect, cornerRadius: 4.5).fill(with: p.aiPill)
-            drawLabel(tag, in: tagRect, size: 9, color: p.aiAccent, bold: true)
-            labelRight = tagRect.minX - 5
-        }
+        let labelRight = rightEdge - 8
 
         ctx.setFillColor(p.candidateDivider.cgColor)
         ctx.fill(CGRect(x: leftEdge + 8, y: layoutEngine.preeditHeight - 0.6, width: max(0, rightEdge - leftEdge - 16), height: 0.6))
@@ -695,25 +681,13 @@ public final class KeyboardCanvasView: UIView {
                 fill = p.surface
             }
             UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: fill)
-            if !down && key.accent && (key.control == "sp_letter" || key.action == .toggleShuangpinHints) {
+            if !down && key.accent && (key.control == "sp_letter" || key.control == "group_letter" || key.action == .toggleShuangpinHints) {
                 UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: p.accentPill)
             }
         } else {
-            if key.control == "ai_badge" {
-                let pillRect = CGRect(x: keyRect.minX, y: keyRect.midY - 11, width: keyRect.width, height: 22)
-                UIBezierPath(roundedRect: pillRect, cornerRadius: 11).fill(with: down ? p.pressed : p.aiPill)
-            } else if key.control == "clipboard_paste" {
+            if key.control == "clipboard_paste" {
                 let pillRect = CGRect(x: keyRect.minX, y: keyRect.minY, width: keyRect.width + 22, height: keyRect.height)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 13).fill(with: down ? p.pressed : p.surface)
-            } else if key.control == "mode_icon" {
-                let iconBox = CGRect(x: keyRect.midX - 15, y: keyRect.midY - 15, width: 30, height: 30)
-                UIBezierPath(roundedRect: iconBox, cornerRadius: 8).fill(with: down ? p.pressed : p.accentPill)
-            } else if key.aiHighlight {
-                let vInset: CGFloat = keyRect.height >= 40 ? 7 : 3
-                let pillRect = keyRect.insetBy(dx: 3, dy: vInset)
-                UIBezierPath(roundedRect: pillRect, cornerRadius: 7).fill(with: down ? p.pressed : p.aiPill)
-                keyRect = pillRect
-            } else if key.control.hasPrefix("stroke") && (key.control != "stroke_status" || key.accent) {
                 let pillRect = keyRect.insetBy(dx: 3, dy: 7)
                 UIBezierPath(roundedRect: pillRect, cornerRadius: 8)
                     .fill(with: down ? p.pressed : (key.accent ? p.accentPill : p.surface))
@@ -733,7 +707,7 @@ public final class KeyboardCanvasView: UIView {
                 keyRect = pillRect
             }
 
-            if key.gesture == .stripScroll && !key.accent && !key.aiHighlight && !down {
+            if key.gesture == .stripScroll && !key.accent && !down {
                 ctx.setFillColor(p.candidateDivider.cgColor)
                 ctx.fill(CGRect(x: visualBounds.maxX - 0.7, y: visualBounds.midY - 6.5, width: 0.7, height: 13))
             }
@@ -756,8 +730,6 @@ public final class KeyboardCanvasView: UIView {
             textColor = .white
         } else if key.mutedText {
             textColor = p.muted
-        } else if key.control == "ai_badge" || key.aiHighlight {
-            textColor = p.aiAccent
         } else if key.gesture == .sideScroll && key.accent {
             textColor = p.accent
         } else if key.control.hasPrefix("stroke") && key.accent {
@@ -768,7 +740,31 @@ public final class KeyboardCanvasView: UIView {
             textColor = p.foreground
         }
 
-        if key.control == "sp_letter" {
+        if key.control == "group_letter" {
+            let show = uiState.settings.chineseMode.isShuangpin14 && uiState.settings.shuangpinHints
+            let hintHeight: CGFloat = show ? min(17, keyRect.height * 0.37) : 0
+            let letterHeight = keyRect.height - hintHeight
+            let cell = keyRect.width / CGFloat(key.label.count)
+            let ink: UIColor = p.dark ? .white : p.accent
+            let inset: CGFloat = key.cornerHint.isEmpty ? 0 : 5
+            let fontSize = min(20, letterHeight * 0.76, cell - 3)
+            for (index, letter) in key.label.enumerated() {
+                let left = keyRect.minX + CGFloat(index) * cell
+                let box = CGRect(x: left - 1.5, y: keyRect.minY + inset, width: cell + 3, height: letterHeight - inset)
+                drawLabel(String(letter), in: box, size: fontSize, color: key.accent ? ink : p.foreground, bold: key.accent, shrink: true)
+            }
+            if !key.hint.isEmpty {
+                let font = UIFont.boldSystemFont(ofSize: min(12 * theme.fontScale, hintHeight * 0.88))
+                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+                let label = key.hint as NSString
+                let size = label.size(withAttributes: attributes)
+                ctx.saveGState()
+                ctx.translateBy(x: keyRect.midX, y: keyRect.maxY - hintHeight / 2)
+                ctx.scaleBy(x: min(1, max(0, keyRect.width - 5) / max(1, size.width)), y: 1)
+                label.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
+                ctx.restoreGState()
+            }
+        } else if key.control == "sp_letter" {
             let pieces = key.hint.components(separatedBy: "\n")
             let onset = pieces.count > 1 ? pieces[0] : ""
             let rhyme = pieces.last ?? ""
@@ -799,7 +795,7 @@ public final class KeyboardCanvasView: UIView {
             } else if key.control == "stroke_undo" {
                 drawStrokeStatus(key.label, ctx: ctx, bounds: keyRect, color: textColor)
             } else if key.control == "mode_icon" {
-                drawInputModeIcon(ctx: ctx, bounds: key.bounds, mode: uiState.settings.chineseMode, color: p.accent)
+                drawInputModeIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.control == "tool_phrases" {
                 drawPhrasesIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.control == "tool_edit" {
@@ -821,18 +817,14 @@ public final class KeyboardCanvasView: UIView {
                 drawBackspaceIcon(ctx: ctx, bounds: keyRect, color: p.foreground)
             } else {
                 let displayLabel: String
-                if key.aiHighlight && (isSelectCandidate || isSelectPrediction) {
-                    displayLabel = "✦ \(key.label)"
-                } else if key.gesture == .sideScroll && key.accent {
+                if key.gesture == .sideScroll && key.accent {
                     displayLabel = "✓ \(key.label)"
                 } else {
                     displayLabel = key.label
                 }
 
                 let fontSize: CGFloat
-                if key.control == "ai_badge" {
-                    fontSize = 10.5
-                } else if key.control == "clipboard_paste" {
+                if key.control == "clipboard_paste" {
                     fontSize = 12
                 } else if key.control == "clipboard_dismiss" || key.control == "clear_predictions" {
                     fontSize = 14
@@ -863,7 +855,7 @@ public final class KeyboardCanvasView: UIView {
                 }
 
                 let isBold = key.action == .enter
-                    || (key.plain && (key.accent || key.aiHighlight))
+                    || (key.plain && key.accent)
                     || (key.gesture == .sideScroll && !key.mutedText)
                 let canShrink = key.action == .enter
                     || key.action == .toggleShuangpinHints
@@ -897,7 +889,11 @@ public final class KeyboardCanvasView: UIView {
             drawLabel(key.hint, in: botBox, size: 9.8, color: p.muted, shrink: true)
         }
 
-        if !key.cornerHint.isEmpty {
+        if key.control == "group_letter" && !key.cornerHint.isEmpty {
+            let ink: UIColor = p.dark ? .white : p.accent
+            (key.cornerHint as NSString).draw(at: CGPoint(x: keyRect.minX + 1.5, y: keyRect.minY + 1),
+                                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 8.5), .foregroundColor: ink])
+        } else if !key.cornerHint.isEmpty {
             let cFont = UIFont.systemFont(ofSize: 9.5 * theme.fontScale, weight: .regular)
             let cSize = (key.cornerHint as NSString).size(withAttributes: [.font: cFont])
             let pt = CGPoint(x: keyRect.maxX - cSize.width - 4.5, y: keyRect.minY + 1.8)
@@ -916,65 +912,30 @@ public final class KeyboardCanvasView: UIView {
         ctx.setLineJoin(.round)
     }
 
-    private func drawInputModeIcon(ctx: CGContext, bounds: CGRect, mode: MigalaInputMode, color: UIColor) {
+    private func drawInputModeIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
         let cx = bounds.midX
         let cy = bounds.midY
-        switch mode {
-        case .xiaohe, .ziranma, .microsoft, .sogou, .smartABC, .jiajia, .fourteenQuanpin, .fourteenXiaohe,
-             .fourteenZiranma, .fourteenMicrosoft, .fourteenSogou, .fourteenSmartABC, .fourteenJiajia:
-            drawLabel(mode.shortLabel, in: bounds, size: 12, color: color, bold: true, shrink: true)
-        case .t9Shuangpin:
-            let step: CGFloat = 4.6
-            let r: CGFloat = 1.35
-            ctx.setFillColor(color.cgColor)
-            for row in -1...1 {
-                for col in -1...1 {
-                    if row == 1 && col == 1 { continue }
-                    let x = cx + CGFloat(col) * step - 0.8
-                    let y = cy + CGFloat(row) * step
-                    ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-                }
-            }
-            configureStroke(ctx, color: color, width: 1.25)
-            ctx.strokeEllipse(in: CGRect(x: cx + 3.2 - 2.2, y: cy + 4.4 - 2.2, width: 4.4, height: 4.4))
-            ctx.strokeEllipse(in: CGRect(x: cx + 5.8 - 2.2, y: cy + 4.4 - 2.2, width: 4.4, height: 4.4))
-
-        case .t9Quanpin:
-            let step: CGFloat = 4.8
-            let r: CGFloat = 1.55
-            for row in -1...1 {
-                for col in -1...1 {
-                    let x = cx + CGFloat(col) * step
-                    let y = cy + CGFloat(row) * step
-                    let cell = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
-                    UIBezierPath(roundedRect: cell, cornerRadius: 0.7).fill(with: color)
-                }
-            }
-
-        case .qwertyQuanpin:
-            let frame = CGRect(x: cx - 8.5, y: cy - 6, width: 17, height: 12)
-            let outline = UIBezierPath(roundedRect: frame, cornerRadius: 2.4)
-            color.setStroke()
-            outline.lineWidth = 1.5
-            outline.stroke()
-
-            ctx.setFillColor(color.cgColor)
-            let dotR: CGFloat = 0.9
-            for i in -2...2 {
-                let x = cx + CGFloat(i) * 2.8
-                let y = cy - 2.6
-                ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-            }
-            for i in -1...1 {
-                let x = cx + CGFloat(i) * 3.0
-                let y = cy + 0.1
-                ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-            }
-            configureStroke(ctx, color: color, width: 1.5)
-            ctx.move(to: CGPoint(x: cx - 3.8, y: cy + 3.1))
-            ctx.addLine(to: CGPoint(x: cx + 3.8, y: cy + 3.1))
-            ctx.strokePath()
+        let frame = CGRect(x: cx - 8.5, y: cy - 6, width: 17, height: 12)
+        let outline = UIBezierPath(roundedRect: frame, cornerRadius: 2.4)
+        color.setStroke()
+        outline.lineWidth = 1.5
+        outline.stroke()
+        ctx.setFillColor(color.cgColor)
+        let dotR: CGFloat = 0.9
+        for i in -2...2 {
+            let x = cx + CGFloat(i) * 2.8
+            let y = cy - 2.6
+            ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
         }
+        for i in -1...1 {
+            let x = cx + CGFloat(i) * 3.0
+            let y = cy + 0.1
+            ctx.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
+        }
+        configureStroke(ctx, color: color, width: 1.5)
+        ctx.move(to: CGPoint(x: cx - 3.8, y: cy + 3.1))
+        ctx.addLine(to: CGPoint(x: cx + 3.8, y: cy + 3.1))
+        ctx.strokePath()
     }
 
     private func drawPhrasesIcon(ctx: CGContext, bounds: CGRect, color: UIColor) {
@@ -1328,7 +1289,6 @@ public final class KeyboardCanvasView: UIView {
         for touch in touches {
             let pt = touch.location(in: self)
             let hit = hitTestKey(at: pt)
-            if hit?.control == "ai_badge" { continue }
 
             if let existing = activePress {
                 if isHoldableVoiceKey(existing.key) || existing.heldSpaceVoice {

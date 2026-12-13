@@ -665,6 +665,9 @@ func runAllChecks() throws {
         coord.applySettings(restored)
         let groups = visibleKeys().filter { mode.groups.contains($0.label) }
         verify(groups.count == 14 && groups.allSatisfy { $0.bounds.width >= 30 }, "14 keys in narrow one-handed layout")
+        verify(groups.allSatisfy { $0.control == "group_letter" && !$0.hint.contains("\n") }, "Single-row group hints")
+        verify(groups.allSatisfy { !$0.hint.contains("/") && !$0.hint.contains("零") && $0.hint.split(separator: " ").allSatisfy { $0.count > 1 } }, "Compact 14-key labels")
+        if mode.isShuangpin14 { verify(groups.contains { $0.cornerHint == "零" }, "Zero initial corner") }
         verify(mode.preciseLetter(on: "BN", dx: 23, dy: 1) == "n" && mode.preciseLetter(on: "UI", dx: -24, dy: 1) == "u", "Directional precision")
         verify(mode.preciseLetter(on: "BN", dx: 12, dy: 0) == nil, "Tap jitter")
         if code == "MLTM" { verify(mode.preciseLetter(on: "L;", dx: 20, dy: 0) == ";", "Semicolon gesture") }
@@ -672,7 +675,7 @@ func runAllChecks() throws {
         if mode.isShuangpin14 {
             verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && $0.accent }, "Legal group highlighted")
             tapKey(.toggleShuangpinHints)
-            verify(!visibleKeys().contains { $0.control == "sp_letter" }, "14-key mnemonic disabled")
+            verify(!visibleKeys().contains { $0.control == "group_letter" && (!$0.hint.isEmpty || $0.accent) }, "14-key mnemonic disabled")
         }
         typeCode(String(code.dropFirst()))
         tapKey(.backspace)

@@ -81,8 +81,7 @@ final class MigalaCoreKitTests: XCTestCase {
             let keys = layout.build(panel: panel, width: 390, height: 266, state: state, candidateWidth: { _ in 60 })
             let toolbar = keys.filter { $0.bounds.maxY <= KeyboardLayoutEngine.defaultHeaderPt }
             XCTAssertFalse(toolbar.contains { $0.control == "tool_settings" || $0.action == .openSettings })
-            let badge = try XCTUnwrap(toolbar.first { $0.control == "ai_badge" })
-            XCTAssertNil(badge.action)
+            XCTAssertFalse(toolbar.contains { $0.control == "ai_badge" })
             for (control, action): (String, KeyboardAction) in [
                 ("globe_switch", .nextInputMode),
                 ("mode_icon", .togglePinyin),
@@ -94,7 +93,7 @@ final class MigalaCoreKitTests: XCTestCase {
             ] {
                 let key = try XCTUnwrap(toolbar.first { $0.control == control })
                 XCTAssertEqual(key.action, action)
-                XCTAssertFalse(key.bounds.intersects(badge.bounds))
+                if control == "mode_icon" { XCTAssertFalse(key.accent) }
             }
             let spacebar = try XCTUnwrap(keys.first { $0.control == "space_key" })
             XCTAssertEqual(spacebar.gesture, .cursorAndSpaceVoice)

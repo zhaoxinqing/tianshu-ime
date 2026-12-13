@@ -28,7 +28,6 @@ public struct LayoutKey: Equatable, Sendable {
     public let accent: Bool
     public let plain: Bool
     public let mutedText: Bool
-    public let aiHighlight: Bool
     public let typoHighlight: Bool
     public let clip: CGRect?
 
@@ -44,7 +43,6 @@ public struct LayoutKey: Equatable, Sendable {
         accent: Bool = false,
         plain: Bool = false,
         mutedText: Bool = false,
-        aiHighlight: Bool = false,
         typoHighlight: Bool = false,
         clip: CGRect? = nil
     ) {
@@ -59,7 +57,6 @@ public struct LayoutKey: Equatable, Sendable {
         self.accent = accent
         self.plain = plain
         self.mutedText = mutedText
-        self.aiHighlight = aiHighlight
         self.typoHighlight = typoHighlight
         self.clip = clip
     }
@@ -285,7 +282,6 @@ public final class KeyboardLayoutEngine {
                     accent: k.accent,
                     plain: k.plain,
                     mutedText: k.mutedText,
-                    aiHighlight: k.aiHighlight,
                     typoHighlight: k.typoHighlight,
                     clip: k.clip?.offsetBy(dx: offsetX, dy: 0)
                 )
@@ -379,23 +375,9 @@ public final class KeyboardLayoutEngine {
                 bounds: CGRect(x: leftCursor, y: top, width: iconW, height: h),
                 action: .togglePinyin,
                 control: "mode_icon",
-                accent: true,
                 plain: true
             ))
             leftCursor += iconW + 4 * pt
-
-            if state.aiModelActive {
-                let aiW = 46 * pt
-                keys.append(LayoutKey(
-                    label: "✦ AI",
-                    bounds: CGRect(x: leftCursor, y: top, width: aiW, height: h),
-                    action: nil,
-                    control: "ai_badge",
-                    plain: true,
-                    aiHighlight: true
-                ))
-                leftCursor += aiW + 4 * pt
-            }
         }
 
         var rightCursor = width - padX
@@ -499,9 +481,8 @@ public final class KeyboardLayoutEngine {
             let clearW = 36 * pt
             let stripRight = max(stripLeft, width - clearW - 2 * pt)
             let stripRect = CGRect(x: stripLeft, y: 0, width: stripRight - stripLeft, height: headerHeight)
-            let widths = state.predictions.enumerated().map { idx, word -> CGFloat in
-                let extra: CGFloat = (idx == 0 && state.aiPromotedText == word) ? 14 * pt : 0
-                return min(max(candidateWidth(word) + extra, 44 * pt), max(44 * pt, stripRect.width))
+            let widths = state.predictions.map { word -> CGFloat in
+                return min(max(candidateWidth(word), 44 * pt), max(44 * pt, stripRect.width))
             }
             let sumW = widths.reduce(0, +)
             stripLimit = max(0, sumW - stripRect.width)
@@ -510,16 +491,14 @@ public final class KeyboardLayoutEngine {
             for (idx, word) in state.predictions.enumerated() {
                 let w = widths[idx]
                 let right = left + w
-                let promoted = idx == 0 && state.aiPromotedText == word
                 if right > stripLeft && left < stripRight {
                     keys.append(LayoutKey(
                         label: word,
                         bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
                         action: .selectPrediction(word),
                         gesture: .stripScroll,
-                        accent: idx == 0 && !promoted,
+                        accent: idx == 0,
                         plain: true,
-                        aiHighlight: promoted,
                         clip: stripRect
                     ))
                 }
@@ -548,8 +527,7 @@ public final class KeyboardLayoutEngine {
             let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
-                let extra: CGFloat = (index == 0 && state.aiPromotedText == cand.text) ? 14 * pt : 0
-                return min(max(candidateWidth(cand.text) + extra, 46 * pt), max(46 * pt, edge))
+                return min(max(candidateWidth(cand.text), 46 * pt), max(46 * pt, edge))
             }
             stripLimit = max(0, widths.reduce(0, +) - edge)
             let clamped = min(max(stripOffset, 0), stripLimit)
@@ -558,7 +536,6 @@ public final class KeyboardLayoutEngine {
                 let cand = candidates[index]
                 let w = widths[displayIndex]
                 let right = left + w
-                let promoted = index == 0 && state.aiPromotedText == cand.text
                 if right > 0 && left < edge {
                     keys.append(LayoutKey(
                         label: cand.text,
@@ -567,7 +544,6 @@ public final class KeyboardLayoutEngine {
                         gesture: .stripScroll,
                         accent: displayIndex == 0 || cand.pinned,
                         plain: true,
-                        aiHighlight: promoted,
                         typoHighlight: cand.corrected,
                         clip: stripRect
                     ))
@@ -613,9 +589,8 @@ public final class KeyboardLayoutEngine {
 
             for (displayIndex, index) in indices.enumerated() {
                 let candidate = candidates[index]
-                let promoted = index == 0 && state.aiPromotedText == candidate.text
-                let label = promoted ? "✦ \(candidate.text)" : candidate.text
-                let bold = displayIndex == 0 || candidate.pinned || promoted
+                let label = candidate.text
+                let bold = displayIndex == 0 || candidate.pinned
                 let desiredWidth = expandedCandidateWidth?(label, bold) ?? candidateWidth(label)
                 let span = label.contains(where: \.isNewline) ? columns :
                     min(columns, max(1, Int(ceil(desiredWidth / cellWidth))))
@@ -644,7 +619,6 @@ public final class KeyboardLayoutEngine {
                     gesture: .gridScroll,
                     accent: displayIndex == 0 || candidate.pinned,
                     plain: true,
-                    aiHighlight: index == 0 && state.aiPromotedText == candidate.text,
                     typoHighlight: candidate.corrected,
                     clip: viewport
                 ))
@@ -983,10 +957,17 @@ public final class KeyboardLayoutEngine {
             }
             for (index, group) in mode.groups.enumerated() {
                 guard let token = group.first else { continue }
-                let hint = hints?[String(token)] ?? ""
+                let reading = hints?[String(token)] ?? ""
+                var labels = [String]()
+                for item in reading.components(separatedBy: CharacterSet(charactersIn: "/·\n")) {
+                    if !item.isEmpty && item != "零" && !(item.count == 1 && "aeiouü".contains(item)) && !labels.contains(item) {
+                        labels.append(item)
+                    }
+                }
                 keys.append(LayoutKey(label: group, bounds: cell(index / 5, index % 5 + (index >= 10 ? 1 : 0)),
-                                      action: .pinyin(token), hint: hint, control: show ? "sp_letter" : "",
-                                      accent: pending && !hint.isEmpty))
+                                      action: .pinyin(token), hint: labels.joined(separator: " "),
+                                      cornerHint: reading.contains("零") ? "零" : "", control: "group_letter",
+                                      accent: pending && !reading.isEmpty))
             }
             if isDouble && (pending || !composition.active) {
                 keys.append(LayoutKey(label: "助记", bounds: cell(2, 0), action: .toggleShuangpinHints, accent: show))
