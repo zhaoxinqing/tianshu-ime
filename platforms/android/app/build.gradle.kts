@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.2.9-14.1"
+        versionCode = 19
+        versionName = "1.2.10"
     }
     buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {

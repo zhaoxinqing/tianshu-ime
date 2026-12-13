@@ -28,7 +28,6 @@ internal data class Key(
     val accent: Boolean = false,
     val plain: Boolean = false,
     val mutedText: Boolean = false,
-    val aiHighlight: Boolean = false,
     val typoHighlight: Boolean = false,
     val clip: RectF? = null,
 )
@@ -228,7 +227,6 @@ internal class KeyboardLayout(
         val top = 4 * dp
         val bottom = headerHeight - 4 * dp
 
-        // Left cluster: [Settings Icon] [Input Mode Icon] [✦ AI Badge?] [Clipboard Pill?]
         var leftCursor = padX
         keys += Key("⚙", RectF(leftCursor, top, leftCursor + iconW, bottom), KeyboardAction.OpenSettings, plain = true)
         leftCursor += iconW + 2 * dp
@@ -241,21 +239,8 @@ internal class KeyboardLayout(
                 KeyboardAction.TogglePinyin,
                 control = "mode_icon",
                 plain = true,
-                accent = true,
             )
             leftCursor += iconW + 4 * dp
-            if (state.aiModelActive) {
-                val aiW = 46 * dp
-                keys += Key(
-                    "✦ AI",
-                    RectF(leftCursor, top, leftCursor + aiW, bottom),
-                    KeyboardAction.OpenSettings,
-                    control = "ai_badge",
-                    plain = true,
-                    aiHighlight = true,
-                )
-                leftCursor += aiW + 4 * dp
-            }
         }
 
         // Right cluster: [Phrases] [Edit Cursor] [One-Handed] [Mic] [Dismiss]
@@ -355,31 +340,27 @@ internal class KeyboardLayout(
                     KeyboardAction.TogglePinyin,
                     control = "mode_icon",
                     plain = true,
-                    accent = true,
                 )
                 stripLeft = 6 * dp + iconW
             }
             val clearW = 36 * dp
             val stripRight = (width - clearW - 2 * dp).coerceAtLeast(stripLeft)
             val strip = RectF(stripLeft, 0f, stripRight, headerHeight)
-            val widths = state.predictions.mapIndexed { idx, word ->
-                val extra = if (idx == 0 && state.aiPromotedText == word) 14 * dp else 0f
-                (candidateWidth(word) + extra).coerceIn(44 * dp, maxOf(44 * dp, stripRight - stripLeft))
+            val widths = state.predictions.map { word ->
+                candidateWidth(word).coerceIn(44 * dp, maxOf(44 * dp, stripRight - stripLeft))
             }
             stripLimit = (widths.sum() - (stripRight - stripLeft)).coerceAtLeast(0f)
             var left = stripLeft - stripOffset.coerceIn(0f, stripLimit)
             state.predictions.forEachIndexed { idx, word ->
                 val right = left + widths[idx]
-                val promoted = idx == 0 && state.aiPromotedText == word
                 if (right > stripLeft && left < stripRight) {
                     keys += Key(
                         word,
                         RectF(left, 0f, right, headerHeight),
                         KeyboardAction.SelectPrediction(word),
                         gesture = Gesture.StripScroll,
-                        accent = idx == 0 && !promoted,
+                        accent = idx == 0,
                         plain = true,
-                        aiHighlight = promoted,
                         clip = strip,
                     )
                 }
@@ -407,15 +388,13 @@ internal class KeyboardLayout(
             val strip = RectF(0f, 0f, edge, headerHeight)
             val widths = indices.map { index ->
                 val cand = candidates[index]
-                val extra = if (index == 0 && state.aiPromotedText == cand.text) 14 * dp else 0f
-                (candidateWidth(cand.text) + extra).coerceIn(46 * dp, maxOf(46 * dp, edge))
+                candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, edge))
             }
             stripLimit = (widths.sum() - edge).coerceAtLeast(0f)
             var left = -stripOffset.coerceIn(0f, stripLimit)
             indices.forEachIndexed { displayIndex, index ->
                 val candidate = candidates[index]
                 val right = left + widths[displayIndex]
-                val promoted = index == 0 && state.aiPromotedText == candidate.text
                 if (right > 0 && left < edge) {
                     keys += Key(
                         candidate.text,
@@ -424,7 +403,6 @@ internal class KeyboardLayout(
                         gesture = Gesture.StripScroll,
                         accent = displayIndex == 0 || candidate.pinned,
                         plain = true,
-                        aiHighlight = promoted,
                         typoHighlight = candidate.corrected,
                         clip = strip,
                     )
@@ -472,9 +450,8 @@ internal class KeyboardLayout(
 
             indices.forEachIndexed { displayIndex, index ->
                 val candidate = candidates[index]
-                val promoted = index == 0 && state.aiPromotedText == candidate.text
-                val label = if (promoted) "✦ ${candidate.text}" else candidate.text
-                val bold = displayIndex == 0 || candidate.pinned || promoted
+                val label = candidate.text
+                val bold = displayIndex == 0 || candidate.pinned
                 val desiredWidth = expandedCandidateWidth(label, bold)
                 val span = if ('\n' in label) columns else
                     kotlin.math.ceil(desiredWidth / cellWidth).toInt().coerceIn(1, columns)
@@ -491,7 +468,6 @@ internal class KeyboardLayout(
                     gesture = Gesture.GridScroll,
                     accent = displayIndex == 0 || candidate.pinned,
                     plain = true,
-                    aiHighlight = promoted,
                     typoHighlight = candidate.corrected,
                     clip = viewport,
                 )
@@ -761,9 +737,13 @@ internal class KeyboardLayout(
             }
             mode.groups.forEachIndexed { index, group ->
                 val token = group.first()
-                val hint = hints?.optString(token.toString()).orEmpty()
+                val reading = hints?.optString(token.toString()).orEmpty()
+                val hint = reading.split('/', '·', '\n').filterNot {
+                    it.isBlank() || it == "零" || (it.length == 1 && it[0] in "aeiouü")
+                }.distinct().joinToString(" ")
                 keys += Key(group, cell(index / 5, index % 5 + if (index >= 10) 1 else 0), KeyboardAction.Pinyin(token),
-                    hint = hint, control = if (show) "sp_letter" else "", accent = pending && hint.isNotEmpty())
+                    hint = hint, cornerHint = if ('零' in reading) "零" else "", control = "group_letter",
+                    accent = pending && reading.isNotEmpty())
             }
             keys += when {
                 double && (pending || !composition.active) -> Key("助记", cell(2, 0), KeyboardAction.ToggleShuangpinHints, accent = show)

@@ -238,6 +238,14 @@ open class ProductionCommitTest {
             harness.open(widthDp = 320, learn = false)
             assertEquals(mode, ImePreferences(context).settings().chineseMode)
             val labels = code.map { token -> mode.groups.first { it.first() == token } }
+            val groups = harness.keys().filter { ReflectionHelpers.getField<String>(it, "control") == "group_letter" }
+            assertEquals(14, groups.size)
+            assertTrue(groups.none { ReflectionHelpers.getField<String>(it, "hint").contains('\n') })
+            assertTrue(groups.all { key ->
+                val hint = ReflectionHelpers.getField<String>(key, "hint")
+                '/' !in hint && '零' !in hint && hint.split(' ').none { it.length == 1 }
+            })
+            if (mode.isShuangpin14) assertTrue(groups.any { ReflectionHelpers.getField<String>(it, "cornerHint") == "零" })
             harness.tap(labels.first())
             if (mode.isShuangpin14) {
                 val next = harness.keys().first { harness.label(it) == labels[1] }

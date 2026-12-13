@@ -13,6 +13,8 @@
 
 ## 主要功能
 
+- **14 键全拼与双拼**　轻点输入整组，左右滑选精确字母，双拼助记同排高亮。点工具栏键盘图标循环切换输入方式。
+
 - **[全键双拼与键帽助记](docs/qwerty-shuangpin.md)**　可选小鹤、自然码、微软、搜狗、智能 ABC、拼音加加；按首键后突出可用韵母，助记可独立关闭。
 - **中文输入**　支持九宫格天枢双拼（兼容米旮旯 3 键位）、九宫格全拼和 26 键全拼，可整句输入、使用简拼和逐字改音。九宫格双拼输完完整编码后，展开候选可逐字按首笔筛选。
 - **中英混输**　支持英文补全和常见拼写纠错。用户词库在本机学习，可手动备份和导入。
@@ -21,21 +23,21 @@
 
 ## 下载
 
-当前版本为 **[v1.2.9](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.9)**。
+当前版本为 **[v1.2.10](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.10)**。
 
 | 文件 | 用途 |
 | --- | --- |
-| [Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.9/tianshu-ime-v1.2.9-release.apk) | 正式签名安装包，适用于 Android 8.0 及以上 |
-| [iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.9/TianshuIME-iOS-v1.2.9-build138.ipa) | Build 138，适用于 iOS 16.0 及以上，需用 SideStore 等工具重签安装 |
-| [文字重排模型 ZIP](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.9/tianshu-qwen3-distil-q4.zip) | 双端通用，按需导入，约 19 MiB |
-| [SHA256SUMS.txt](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.9/SHA256SUMS.txt) | APK、IPA 和模型 ZIP 的 SHA-256 校验值 |
+| [Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/tianshu-ime-v1.2.10-release.apk) | 正式签名安装包，适用于 Android 8.0 及以上 |
+| [iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/TianshuIME-iOS-v1.2.10-build141.ipa) | Build 141，适用于 iOS 16.0 及以上，需用 SideStore 等工具重签安装 |
+| [文字重排模型 ZIP](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/tianshu-qwen3-distil-q4.zip) | 双端通用，按需导入，约 19 MiB |
+| [SHA256SUMS.txt](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/SHA256SUMS.txt) | APK、IPA 和模型 ZIP 的 SHA-256 校验值 |
 
 ## 快速开始
 
 ### Android
 
 1. 安装 APK 并打开天枢输入法，在「快速启用」中进入系统设置启用键盘，再选择天枢输入法。
-2. 在「输入测试沙盒」试打，按习惯选择九宫格双拼、九宫格全拼、26 键全拼或全键双拼。
+2. 在「输入测试沙盒」试打，按习惯选择九宫格双拼、九宫格全拼、14 键或 26 键全拼、双拼。
 3. 需要语音时，按[离线语音指南](docs/android-m3-voice.md)准备 SenseVoice 或 Whisper 模型 ZIP，在 App 中导入并授权麦克风。
 
 ### iOS

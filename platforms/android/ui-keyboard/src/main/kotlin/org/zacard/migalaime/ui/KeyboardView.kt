@@ -159,8 +159,6 @@ internal class KeyboardView(
     private val selected = Color.parseColor(if (dark) "#3A3A3C" else "#E2E6EE")
     private val accentPill = Color.argb(if (dark) 56 else 34, Color.red(accent), Color.green(accent), Color.blue(accent))
     private val shuangpinInk = Color.parseColor(if (dark) "#E0E0E6" else "#424752")
-    private val aiPill = Color.parseColor(if (dark) "#2E234E" else "#EDE9FE")
-    private val aiAccent = Color.parseColor(if (dark) "#C4B5FD" else "#6D28D9")
     private val typoOrange = Color.parseColor(if (dark) "#FBBF24" else "#D97706")
     private val returnSurface = accent
     private val returnPressed = Color.argb(
@@ -473,20 +471,7 @@ internal class KeyboardView(
     }
 
     private fun drawPreeditBar(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
-        val right = rightEdge - 8 * dp
-        var labelRight = right
-        if (state.aiPromotedText != null) {
-            text.textSize = 9f * dp * theme.fontScale
-            text.typeface = Typeface.DEFAULT_BOLD
-            val tag = "✦ AI"
-            val tagW = text.measureText(tag) + 7 * dp
-            val tagLeft = right - tagW
-            labelBounds.set(tagLeft, 1.4f * dp, right, layout.preeditHeight - 1.6f * dp)
-            paint.color = aiPill
-            canvas.drawRoundRect(labelBounds, 4.5f * dp, 4.5f * dp, paint)
-            drawLabel(canvas, tag, labelBounds, 9f, aiAccent, bold = true)
-            labelRight = tagLeft - 5 * dp
-        }
+        val labelRight = rightEdge - 8 * dp
         paint.color = candidateDivider
         canvas.drawRect(leftEdge + 8 * dp, layout.preeditHeight - 0.5f * dp, rightEdge - 8 * dp, layout.preeditHeight, paint)
 
@@ -613,40 +598,15 @@ internal class KeyboardView(
                 else -> surface
             }
             canvas.drawRoundRect(bounds, radius, radius, paint)
-            if (!down && key.accent && (key.control == "sp_letter" || key.action == KeyboardAction.ToggleShuangpinHints)) {
+            if (!down && key.accent && (key.control == "sp_letter" || key.control == "group_letter" || key.action == KeyboardAction.ToggleShuangpinHints)) {
                 paint.color = accentPill
                 canvas.drawRoundRect(bounds, radius, radius, paint)
             }
         } else {
             when {
-                key.control == "ai_badge" -> {
-                    val pillH = 22 * dp
-                    val cy = bounds.centerY()
-                    labelBounds.set(bounds.left, cy - pillH / 2, bounds.right, cy + pillH / 2)
-                    paint.color = if (down) pressed else aiPill
-                    canvas.drawRoundRect(labelBounds, 11 * dp, 11 * dp, paint)
-                }
                 key.control == "clipboard_paste" -> {
                     paint.color = if (down) pressed else surface
                     canvas.drawRoundRect(bounds.left, bounds.top, bounds.right + 22 * dp, bounds.bottom, 13 * dp, 13 * dp, paint)
-                }
-                key.control == "mode_icon" -> {
-                    val s = 30 * dp
-                    val cx = bounds.centerX()
-                    val cy = bounds.centerY()
-                    labelBounds.set(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)
-                    paint.color = if (down) pressed else accentPill
-                    canvas.drawRoundRect(labelBounds, 8 * dp, 8 * dp, paint)
-                }
-                key.aiHighlight -> {
-                    val vInset = when {
-                        bounds.height() >= 40 * dp -> 7 * dp
-                        bounds.height() >= 32 * dp -> 3 * dp
-                        else -> 4 * dp
-                    }
-                    bounds.inset(3 * dp, vInset)
-                    paint.color = if (down) pressed else aiPill
-                    canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
                 key.control.startsWith("stroke") && (key.control != "stroke_status" || key.accent) -> {
                     bounds.inset(3 * dp, 7 * dp)
@@ -664,7 +624,7 @@ internal class KeyboardView(
                     canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
             }
-            if (key.gesture == Gesture.StripScroll && !key.accent && !key.aiHighlight && !down) {
+            if (key.gesture == Gesture.StripScroll && !key.accent && !down) {
                 paint.color = candidateDivider
                 val cy = bounds.centerY()
                 canvas.drawRect(bounds.right - 0.7f * dp, cy - 6.5f * dp, bounds.right, cy + 6.5f * dp, paint)
@@ -694,13 +654,36 @@ internal class KeyboardView(
             primaryReturn -> Color.WHITE
             key.plain && state.voiceStatus.isNotEmpty() -> Color.WHITE
             key.mutedText -> muted
-            key.control == "ai_badge" || key.aiHighlight -> aiAccent
             key.control.startsWith("stroke") && key.accent -> accent
             key.gesture == Gesture.SideScroll && key.accent -> accent
             key.plain && key.accent && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "clipboard_paste") -> accent
             else -> foreground
         }
-        if (key.control == "sp_letter") {
+        if (key.control == "group_letter") {
+            val show = state.settings.chineseMode.isShuangpin14 && state.settings.shuangpinHints
+            val split = if (show) bounds.bottom - minOf(17 * dp, bounds.height() * .37f) else bounds.bottom
+            val cell = bounds.width() / key.label.length
+            val ink = if (dark) Color.WHITE else accent
+            val top = bounds.top + if (key.cornerHint.isNotEmpty()) 5 * dp else 0f
+            val fontSize = minOf(20f, (split - bounds.top) * .76f / dp, (cell - 3 * dp) / dp)
+            key.label.forEachIndexed { index, letter ->
+                val left = bounds.left + index * cell
+                val right = left + cell
+                labelBounds.set(left - 1.5f * dp, top, right + 1.5f * dp, split)
+                drawLabel(canvas, letter.toString(), labelBounds, fontSize, if (key.accent) ink else foreground, bold = key.accent, shrink = true)
+            }
+            if (key.hint.isNotEmpty()) {
+                text.color = ink
+                text.typeface = Typeface.DEFAULT_BOLD
+                text.textSize = minOf(12f * dp * theme.fontScale, (bounds.bottom - split) * .88f)
+                val width = text.measureText(key.hint)
+                val scale = minOf(1f, (bounds.width() - 5 * dp).coerceAtLeast(0f) / width)
+                canvas.save()
+                canvas.scale(scale, 1f, bounds.centerX(), split)
+                canvas.drawText(key.hint, bounds.centerX() - width / 2, (split + bounds.bottom - text.ascent() - text.descent()) / 2, text)
+                canvas.restore()
+            }
+        } else if (key.control == "sp_letter") {
             val onset = key.hint.substringBefore('\n', "")
             val rhyme = key.hint.substringAfter('\n')
             val stacked = onset.isEmpty() && rhyme.length > 4
@@ -742,7 +725,7 @@ internal class KeyboardView(
                     } else drawMicrophone(canvas, bounds, if (key.plain) 0.82f else 1f)
                 }
                 key.control == "mode_icon" -> {
-                    drawInputModeIcon(canvas, bounds, state.settings.chineseMode, accent)
+                    drawInputModeIcon(canvas, bounds, if (down) accent else muted)
                 }
                 key.control == "tool_phrases" -> {
                     drawPhrasesIcon(canvas, bounds, if (down) accent else muted)
@@ -753,7 +736,7 @@ internal class KeyboardView(
                 key.control == "tool_one_handed" -> {
                     drawOneHandedToolbarIcon(canvas, bounds, state.settings.oneHanded, if (key.accent || down) accent else muted)
                 }
-                key.plain && key.action == KeyboardAction.OpenSettings && key.control != "ai_badge" -> {
+                key.plain && key.action == KeyboardAction.OpenSettings -> {
                     drawSettingsIcon(canvas, bounds, if (down) accent else muted)
                 }
                 key.plain && key.action == KeyboardAction.DismissKeyboard -> {
@@ -767,13 +750,11 @@ internal class KeyboardView(
                 }
                 else -> {
                     val displayLabel = when {
-                        key.aiHighlight && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) -> "✦ ${key.label}"
                         key.gesture == Gesture.SideScroll && key.accent -> "✓ ${key.label}"
                         else -> key.label
                     }
                     val size = when {
                         key.control.startsWith("stroke") -> 13f
-                        key.control == "ai_badge" -> 10.5f
                         key.control == "clipboard_paste" -> 12f
                         key.control == "clipboard_dismiss" || key.control == "clear_predictions" -> 14f
                         key.control == "phrase_item" -> 14.5f
@@ -791,7 +772,7 @@ internal class KeyboardView(
                         else -> 18f
                     }
                     if (key.gesture == Gesture.GridScroll && key.action is KeyboardAction.Select) {
-                        val candidate = expandedCandidateLayout(displayLabel, key.accent || key.aiHighlight, bounds.width())
+                        val candidate = expandedCandidateLayout(displayLabel, key.accent, bounds.width())
                         candidate.paint.color = color
                         canvas.translate(bounds.centerX() - candidate.width / 2f, bounds.centerY() - candidate.height / 2f)
                         candidate.draw(canvas)
@@ -803,7 +784,7 @@ internal class KeyboardView(
                         color,
                         centered = key.control != "phrase_item" && key.control != "clipboard_paste",
                         bold = key.action == KeyboardAction.Enter ||
-                            (key.plain && (key.accent || key.aiHighlight)) ||
+                            (key.plain && key.accent) ||
                             (key.gesture == Gesture.SideScroll && !key.mutedText),
                         shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear || key.action == KeyboardAction.ToggleShuangpinHints ||
                             key.control.startsWith("tab") || key.gesture == Gesture.SideScroll ||
@@ -819,7 +800,12 @@ internal class KeyboardView(
             labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
             drawLabel(canvas, key.hint, labelBounds, 9.8f, muted, shrink = true)
         }
-        if (key.cornerHint.isNotEmpty()) {
+        if (key.control == "group_letter" && key.cornerHint.isNotEmpty()) {
+            text.color = if (dark) Color.WHITE else accent
+            text.textSize = 8.5f * dp
+            text.typeface = Typeface.DEFAULT_BOLD
+            canvas.drawText(key.cornerHint, bounds.left + 1.5f * dp, bounds.top + dp - text.ascent(), text)
+        } else if (key.cornerHint.isNotEmpty()) {
             text.color = muted
             text.textSize = 9.5f * dp * theme.fontScale
             text.typeface = Typeface.DEFAULT
@@ -882,60 +868,23 @@ internal class KeyboardView(
         drawLabel(canvas, conciseStatus, labelBounds, 13.5f, titleColor, bold = true, shrink = true)
     }
 
-    private fun drawInputModeIcon(canvas: Canvas, bounds: RectF, mode: ChineseInputMode, color: Int) {
+    private fun drawInputModeIcon(canvas: Canvas, bounds: RectF, color: Int) {
         val cx = bounds.centerX()
         val cy = bounds.centerY()
         iconPaint.color = color
         iconFillPaint.color = color
-        when (mode) {
-            ChineseInputMode.FourteenQuanpin, ChineseInputMode.FourteenXiaohe, ChineseInputMode.FourteenZiranma,
-            ChineseInputMode.FourteenMicrosoft, ChineseInputMode.FourteenSogou, ChineseInputMode.FourteenSmartABC, ChineseInputMode.FourteenJiajia,
-            ChineseInputMode.Xiaohe, ChineseInputMode.Ziranma, ChineseInputMode.Microsoft,
-            ChineseInputMode.Sogou, ChineseInputMode.SmartABC, ChineseInputMode.Jiajia ->
-                drawLabel(canvas, mode.shortLabel, bounds, 12f, color, bold = true, shrink = true)
-            ChineseInputMode.T9Shuangpin -> {
-                // Crisp 3x3 nine-grid dots + twin overlap ring in lower-right for "双拼"
-                val step = 4.6f * dp
-                val r = 1.35f * dp
-                for (row in -1..1) {
-                    for (col in -1..1) {
-                        if (row == 1 && col == 1) continue
-                        canvas.drawCircle(cx + col * step - 0.8f * dp, cy + row * step, r, iconFillPaint)
-                    }
-                }
-                iconPaint.strokeWidth = 1.25f * dp
-                canvas.drawCircle(cx + 3.2f * dp, cy + 4.4f * dp, 2.2f * dp, iconPaint)
-                canvas.drawCircle(cx + 5.8f * dp, cy + 4.4f * dp, 2.2f * dp, iconPaint)
-            }
-            ChineseInputMode.T9Quanpin -> {
-                // Crisp 3x3 nine-grid rounded cells for T9 Quanpin
-                val step = 4.8f * dp
-                val r = 1.55f * dp
-                for (row in -1..1) {
-                    for (col in -1..1) {
-                        val x = cx + col * step
-                        val y = cy + row * step
-                        iconBounds.set(x - r, y - r, x + r, y + r)
-                        canvas.drawRoundRect(iconBounds, 0.7f * dp, 0.7f * dp, iconFillPaint)
-                    }
-                }
-            }
-            ChineseInputMode.QwertyQuanpin -> {
-                // Crisp iOS-style 26-key mini keyboard outline + 3 staggered keycap rows
-                iconPaint.strokeWidth = 1.5f * dp
-                iconBounds.set(cx - 8.5f * dp, cy - 6 * dp, cx + 8.5f * dp, cy + 6 * dp)
-                canvas.drawRoundRect(iconBounds, 2.4f * dp, 2.4f * dp, iconPaint)
-                val dotR = 0.9f * dp
-                for (i in -2..2) {
-                    canvas.drawCircle(cx + i * 2.8f * dp, cy - 2.6f * dp, dotR, iconFillPaint)
-                }
-                for (i in -1..1) {
-                    canvas.drawCircle(cx + i * 3.0f * dp, cy + 0.1f * dp, dotR, iconFillPaint)
-                }
-                iconPaint.strokeWidth = 1.5f * dp
-                canvas.drawLine(cx - 3.8f * dp, cy + 3.1f * dp, cx + 3.8f * dp, cy + 3.1f * dp, iconPaint)
-            }
+        iconPaint.strokeWidth = 1.5f * dp
+        iconBounds.set(cx - 8.5f * dp, cy - 6 * dp, cx + 8.5f * dp, cy + 6 * dp)
+        canvas.drawRoundRect(iconBounds, 2.4f * dp, 2.4f * dp, iconPaint)
+        val dotR = 0.9f * dp
+        for (i in -2..2) {
+            canvas.drawCircle(cx + i * 2.8f * dp, cy - 2.6f * dp, dotR, iconFillPaint)
         }
+        for (i in -1..1) {
+            canvas.drawCircle(cx + i * 3.0f * dp, cy + 0.1f * dp, dotR, iconFillPaint)
+        }
+        iconPaint.strokeWidth = 1.5f * dp
+        canvas.drawLine(cx - 3.8f * dp, cy + 3.1f * dp, cx + 3.8f * dp, cy + 3.1f * dp, iconPaint)
     }
 
     private fun drawStrokeIcon(canvas: Canvas, stroke: Int, x: Float, y: Float, size: Float, color: Int) {

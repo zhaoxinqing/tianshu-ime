@@ -232,7 +232,7 @@ class KeyboardViewTest {
         assertTrue(view.keys.any { it.action == KeyboardAction.DismissKeyboard })
         assertFalse(view.keys.any { it.control == "ai_badge" })
         view.render(KeyboardUiState(aiModelActive = true))
-        assertTrue(view.keys.any { it.control == "ai_badge" && it.aiHighlight })
+        assertFalse(view.keys.any { it.control == "ai_badge" || (it.control == "mode_icon" && it.accent) })
         // Bug #1 regression guard: left column NEVER disappears even when pinyinChoices is empty or has < 4 items!
         view.render(KeyboardUiState(Composition("12", listOf(1, 2), pinyinChoices = emptyList())))
         assertEquals(4, view.keys.filter { it.gesture == Gesture.SideScroll }.size)
@@ -240,7 +240,7 @@ class KeyboardViewTest {
         assertEquals(4, view.keys.filter { it.gesture == Gesture.SideScroll }.size)
         val aiCand = Candidate("挂号", "gua hao", CandidateKind.Word, 2)
         view.render(KeyboardUiState(Composition("guahao", candidates = listOf(aiCand)), aiModelActive = true, aiPromotedText = "挂号"))
-        assertTrue(view.keys.any { it.label == "挂号" && it.aiHighlight })
+        assertTrue(view.keys.any { it.label == "挂号" && it.accent })
         view.render(KeyboardUiState())
         val idleSide = view.keys.filter { it.gesture == Gesture.SideScroll }
         assertEquals(listOf("，", "。", "？", "！"), idleSide.map { it.label })
@@ -611,7 +611,7 @@ class KeyboardViewTest {
                 settings = KeyboardSettings(haptics = false),
             ),
         )
-        assertTrue(zh.keys.any { it.label == "挂号" && it.aiHighlight && it.action == KeyboardAction.SelectPrediction("挂号") })
+        assertTrue(zh.keys.any { it.label == "挂号" && it.accent && it.action == KeyboardAction.SelectPrediction("挂号") })
         zh.tap("挂号")
         zh.tap("清空")
         assertEquals(listOf(KeyboardAction.SelectPrediction("挂号"), KeyboardAction.Clear), actions)
