@@ -309,8 +309,10 @@ open class MigalaKeyboardViewController: UIInputViewController {
             advanceToNextInputMode()
         case .togglePinyin:
             cancelAllVoiceSessions()
-            let next = preferences.settings().chineseMode.next()
-            preferences.setChineseMode(next)
+            preferences.cycleChineseMode()
+            coordinator.applySettings(preferences.settings())
+        case .toggleShuangpinHints:
+            preferences.update { $0.shuangpinHints.toggle() }
             coordinator.applySettings(preferences.settings())
         case .setMode(let mode):
             cancelAllVoiceSessions()

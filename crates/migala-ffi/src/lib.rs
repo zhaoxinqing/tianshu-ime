@@ -147,8 +147,21 @@ fn parse_mode(mode: i32) -> Result<InputMode> {
         0 => Ok(InputMode::T9Shuangpin),
         1 => Ok(InputMode::T9Quanpin),
         2 => Ok(InputMode::QwertyQuanpin),
+        3..=8 => Ok(InputMode::QwertyShuangpin(
+            migala_core::QwertyScheme::try_from(mode).map_err(invalid)?,
+        )),
         _ => Err(invalid("unknown input mode")),
     }
+}
+
+fn qwerty_hints(mode: i32) -> Result<String> {
+    let profile = migala_core::QwertyScheme::try_from(mode).map_err(invalid)?;
+    Ok(serde_json::to_string(profile.hints())?)
+}
+
+#[no_mangle]
+pub extern "C" fn migala_qwerty_hints_json(mode: i32) -> *mut c_char {
+    guarded(|| Ok(owned_string(qwerty_hints(mode)))).unwrap_or(ptr::null_mut())
 }
 
 #[no_mangle]

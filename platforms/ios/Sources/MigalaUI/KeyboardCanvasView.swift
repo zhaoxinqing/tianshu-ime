@@ -37,7 +37,16 @@ public enum PreeditFormatter {
             return DisplayState(segments: [], pendingInitialLabel: "")
         }
         let mode = state.settings.chineseMode
-        if mode == .t9Shuangpin {
+        if mode.isShuangpin26 {
+            let raw = Array(comp.preedit.filter { $0 != "'" })
+            let readings = (comp.candidates.first?.pinyin ?? "").split(separator: " ").map(String.init)
+            let segments = (0..<(raw.count / 2)).map { index in
+                let locked = comp.locks[index]
+                let reading = index < readings.count ? readings[index] : String(raw[index * 2...index * 2 + 1])
+                return Segment(text: locked ?? reading, locked: locked != nil, focused: comp.focusSlot == index)
+            }
+            return DisplayState(segments: segments, pendingInitialLabel: raw.count % 2 == 1 ? String(raw.suffix(1)) : "")
+        } else if mode == .t9Shuangpin {
             var pairs: [[Int]] = []
             var idx = 0
             while idx < comp.digits.count {
@@ -305,6 +314,7 @@ public final class KeyboardCanvasView: UIView {
         let pressed: UIColor
         let selected: UIColor
         let accentPill: UIColor
+        let shuangpinInk: UIColor
         let aiPill: UIColor
         let aiAccent: UIColor
         let typoOrange: UIColor
@@ -382,6 +392,7 @@ public final class KeyboardCanvasView: UIView {
             self.returnPressed = UIColor(red: ar * 0.82, green: ag * 0.82, blue: ab * 0.82, alpha: 1.0)
 
             self.muted = UIColor(hexString: isDark ? "#98989F" : "#555962")
+            self.shuangpinInk = UIColor(hexString: isDark ? "#E0E0E6" : "#424752")
             self.voiceSurface = UIColor(hexString: isDark ? "#FF453A" : "#FF3B30")
             self.voiceErrorSurface = UIColor(hexString: isDark ? "#6B4B24" : "#8A5B1C")
             self.separator = UIColor(hexString: isDark ? "#323236" : "#BEC3CE")
@@ -680,6 +691,9 @@ public final class KeyboardCanvasView: UIView {
                 fill = p.surface
             }
             UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: fill)
+            if !down && key.accent && (key.control == "sp_letter" || key.action == .toggleShuangpinHints) {
+                UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: p.accentPill)
+            }
         } else {
             if key.control == "ai_badge" {
                 let pillRect = CGRect(x: keyRect.minX, y: keyRect.midY - 11, width: keyRect.width, height: 22)
@@ -750,7 +764,24 @@ public final class KeyboardCanvasView: UIView {
             textColor = p.foreground
         }
 
-        if key.hint.isEmpty {
+        if key.control == "sp_letter" {
+            let pieces = key.hint.components(separatedBy: "\n")
+            let onset = pieces.count > 1 ? pieces[0] : ""
+            let rhyme = pieces.last ?? ""
+            let lines = onset.isEmpty && rhyme.count > 4 ? rhyme.components(separatedBy: "/") : [rhyme]
+            let height = min(keyRect.height * 0.24, 11.5)
+            let top = keyRect.minY + height
+            let split = keyRect.maxY - height
+            let size = min(10, height * 0.96)
+            func line(_ label: String, _ start: CGFloat, _ end: CGFloat, _ size: CGFloat, _ ink: UIColor, _ bold: Bool = false) {
+                let box = CGRect(x: keyRect.minX - 2.5, y: start, width: keyRect.width + 5, height: end - start)
+                drawLabel(label, in: box, size: size, color: ink, bold: bold, shrink: true)
+            }
+            if !onset.isEmpty { line(onset, keyRect.minY, top, size, p.dark ? .white : p.accent, true) }
+            if lines.count == 2 { line(lines[0], keyRect.minY, top, size, p.shuangpinInk) }
+            line(key.label, top, split, min(20, (split - top) * 0.96), p.foreground, key.accent)
+            line(lines.last ?? "", split, keyRect.maxY, size, key.accent ? p.foreground : p.shuangpinInk, key.accent)
+        } else if key.hint.isEmpty {
             if key.action == .voice {
                 if uiState.voiceRecording && (!key.plain || !uiState.voiceStatus.isEmpty) {
                     let sq = CGRect(x: keyRect.midX - 5.5, y: keyRect.midY - 5.5, width: 11, height: 11)
@@ -813,6 +844,8 @@ public final class KeyboardCanvasView: UIView {
                     fontSize = 17.5
                 } else if key.plain {
                     fontSize = 16.5
+                } else if key.action == .toggleShuangpinHints {
+                    fontSize = 13
                 } else if key.action == .enter {
                     fontSize = 16
                 } else if key.action == .clear || isSwitchAction || key.action == .returnPanel || key.action == .pinyin("'") {
@@ -829,6 +862,7 @@ public final class KeyboardCanvasView: UIView {
                     || (key.plain && (key.accent || key.aiHighlight))
                     || (key.gesture == .sideScroll && !key.mutedText)
                 let canShrink = key.action == .enter
+                    || key.action == .toggleShuangpinHints
                     || key.action == .clear
                     || key.control.hasPrefix("tab")
                     || key.gesture == .sideScroll
@@ -882,6 +916,8 @@ public final class KeyboardCanvasView: UIView {
         let cx = bounds.midX
         let cy = bounds.midY
         switch mode {
+        case .xiaohe, .ziranma, .microsoft, .sogou, .smartABC, .jiajia:
+            drawLabel(mode.shortLabel, in: bounds, size: 12, color: color, bold: true, shrink: true)
         case .t9Shuangpin:
             let step: CGFloat = 4.6
             let r: CGFloat = 1.35
@@ -1270,7 +1306,7 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func isPopupLetter(_ key: LayoutKey) -> Bool {
-        guard !key.plain, key.control.isEmpty, key.label.count == 1, let ch = key.label.first else {
+        guard !key.plain, key.control.isEmpty || key.control == "sp_letter", key.label.count == 1, let ch = key.label.first else {
             return false
         }
         return ch.isASCII && ch.isLetter

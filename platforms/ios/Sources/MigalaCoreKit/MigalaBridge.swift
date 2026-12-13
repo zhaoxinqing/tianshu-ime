@@ -77,6 +77,11 @@ private struct RawSnapshotDTO: Decodable {
 
 /// Swift C-ABI wrapper over `migala_ffi.h` (`CMigalaFFI`) for iOS `KeyboardExtension` & `HostApp`.
 public final class MigalaCoreBridge {
+    static func qwertyHints(_ mode: MigalaInputMode) -> [String: [String: String]] {
+        guard let json = takeOwnedString(migala_qwerty_hints_json(mode.rawValue)) else { return [:] }
+        return (try? JSONDecoder().decode([String: [String: String]].self, from: Data(json.utf8))) ?? [:]
+    }
+
     static func candidateFirstStrokes(_ candidate: Candidate, slot: Int) -> UInt8 {
         guard let slot = UInt32(exactly: slot) else { return 0 }
         return candidate.text.withCString { word in

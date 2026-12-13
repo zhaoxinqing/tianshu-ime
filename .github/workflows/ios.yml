@@ -5,6 +5,7 @@ on:
     branches:
       - ios
       - main
+      - test/qwerty-shuangpin-ios
     tags:
       - "v*"
   pull_request:
@@ -239,3 +240,8 @@ jobs:
           name: MigalaFFI-xcframework
           path: platforms/ios/build/ipa-out/MigalaFFI.xcframework.zip
           if-no-files-found: error
+
+      - name: Run SwiftPM XCTest suites
+        if: github.ref == 'refs/heads/test/qwerty-shuangpin-ios'
+        working-directory: platforms/ios
+        run: swift test -Xlinker -L../../target/release -Xlinker -lmigala_ffi

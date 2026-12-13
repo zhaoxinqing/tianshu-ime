@@ -20,6 +20,7 @@ pub enum InputMode {
     T9Shuangpin,
     T9Quanpin,
     QwertyQuanpin,
+    QwertyShuangpin(crate::QwertyScheme),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -160,7 +161,7 @@ impl InputSession {
 
     pub fn position(&self) -> Position {
         match self.mode {
-            InputMode::T9Shuangpin => match self.digits.len() {
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => match self.total_units() {
                 0 => Position::Idle,
                 len if len % 2 == 1 => Position::OddPos,
                 _ => Position::EvenPos,
@@ -193,13 +194,15 @@ impl InputSession {
     pub(crate) fn total_units(&self) -> usize {
         match self.mode {
             InputMode::T9Shuangpin | InputMode::T9Quanpin => self.digits.len(),
-            InputMode::QwertyQuanpin => self.letters.len(),
+            InputMode::QwertyQuanpin | InputMode::QwertyShuangpin(_) => self.letters.len(),
         }
     }
 
     pub(crate) fn syllable_count(&self, top_candidate: Option<&Candidate>) -> usize {
         match self.mode {
-            InputMode::T9Shuangpin => self.digits.len().div_ceil(2),
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+                self.total_units().div_ceil(2)
+            }
             InputMode::T9Quanpin | InputMode::QwertyQuanpin => {
                 if self.total_units() == 0 {
                     0
@@ -292,6 +295,29 @@ impl InputSession {
                 (_, Some(key @ 2..=9)) => self.push_quanpin_digit(key),
                 _ => KeyAction::NoOp,
             },
+            InputMode::QwertyShuangpin(profile) => match key {
+                ' ' if self.letters.is_empty() => KeyAction::Space,
+                ' ' => KeyAction::Commit,
+                '\'' if self.position() == Position::EvenPos => {
+                    let boundary = self.letters.len() / 2;
+                    if self.boundaries.last() != Some(&boundary) {
+                        self.boundaries.push(boundary);
+                    }
+                    KeyAction::LockDelimiter
+                }
+                ch if ch.is_ascii_alphabetic() || ch == ';' => {
+                    let mut code = self.letters[self.letters.len() / 2 * 2..].to_owned();
+                    code.push(ch.to_ascii_lowercase());
+                    if self.letters.len() + self.committed_syllables() * 2 >= MAX_SYLLABLES * 2
+                        || profile.decode(&code).is_empty()
+                    {
+                        return KeyAction::NoOp;
+                    }
+                    self.last_edited_slot = None;
+                    self.push_letter(ch)
+                }
+                _ => KeyAction::NoOp,
+            },
             InputMode::QwertyQuanpin => match key {
                 ' ' if self.letters.is_empty() => KeyAction::Space,
                 ' ' => KeyAction::Commit,
@@ -315,8 +341,8 @@ impl InputSession {
     pub fn backspace(&mut self) {
         self.focus_slot = None;
         match self.mode {
-            InputMode::T9Shuangpin => {
-                let slots = self.digits.len() / 2;
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+                let slots = self.total_units() / 2;
                 if self.position() == Position::EvenPos {
                     if self.boundaries.last() == Some(&slots) {
                         self.boundaries.pop();
@@ -331,9 +357,15 @@ impl InputSession {
                         return;
                     }
                 }
-                self.digits.pop();
-                self.locks.retain(|(slot, _)| *slot < self.digits.len() / 2);
-                if self.digits.is_empty() {
+                if self.mode == InputMode::T9Shuangpin {
+                    self.digits.pop();
+                } else {
+                    self.letters.pop();
+                    self.raw_letters.pop();
+                }
+                let remaining = self.total_units();
+                self.locks.retain(|(slot, _)| *slot < remaining / 2);
+                if remaining == 0 {
                     self.committed_segments.clear();
                 }
             }
@@ -394,14 +426,15 @@ impl InputSession {
         syllable: SyllableId,
     ) -> Result<()> {
         match self.mode {
-            InputMode::T9Shuangpin => {
-                let pair = self
-                    .pair(slot)
-                    .ok_or_else(|| invalid("no complete syllable at this slot"))?;
-                let base_matches = scheme.decode(pair).contains(&syllable);
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+                let completed = self.total_units() / 2;
+                if slot >= completed {
+                    return Err(invalid("no complete syllable at this slot"));
+                }
+                let options = self.shuangpin_options(scheme, slot);
+                let base_matches = options.contains(&syllable);
                 let fuzzy_matches = !self.fuzzy.is_empty()
-                    && scheme
-                        .decode(pair)
+                    && options
                         .iter()
                         .any(|&b| self.fuzzy.expand(b).iter().any(|&(fid, _)| fid == syllable));
                 if !base_matches && !fuzzy_matches {
@@ -414,7 +447,6 @@ impl InputSession {
                 self.last_edited_slot = Some(slot);
                 // Advance focus forward to next unlocked completed slot (`slot + 1 .. completed`),
                 // without wrapping backward to `0` when user edited a later syllable!
-                let completed = self.digits.len() / 2;
                 let next_unlocked =
                     ((slot + 1)..completed).find(|s| !self.locks.iter().any(|(idx, _)| idx == s));
                 self.focus_slot = Some(next_unlocked.unwrap_or(slot));
@@ -483,20 +515,36 @@ impl InputSession {
         }
     }
 
-    pub(crate) fn pair(&self, slot: usize) -> Option<DigitPair> {
-        let index = slot.checked_mul(2)?;
-        let [a, b] = *self.digits.get(index..index.checked_add(2)?)? else {
-            return None;
-        };
-        DigitPair::new(a, b)
+    pub(crate) fn shuangpin_options<'a>(
+        &self,
+        scheme: &'a ShuangpinScheme,
+        slot: usize,
+    ) -> &'a [SyllableId] {
+        let start = slot * 2;
+        let end = (start + 2).min(self.total_units());
+        if let InputMode::QwertyShuangpin(profile) = self.mode {
+            return profile.decode(&self.letters[start..end]);
+        }
+        match self.digits[start..end] {
+            [initial, rhyme] => {
+                DigitPair::new(initial, rhyme).map_or(&[], |pair| scheme.decode(pair))
+            }
+            [initial] => scheme.prefix(initial),
+            _ => &[],
+        }
     }
 
     fn consume_units(&mut self, units: usize, syllables: usize) {
         self.focus_slot = None;
         self.last_edited_slot = None;
         match self.mode {
-            InputMode::T9Shuangpin => {
-                self.digits.drain(..units.min(self.digits.len()));
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+                if self.mode == InputMode::T9Shuangpin {
+                    self.digits.drain(..units.min(self.digits.len()));
+                } else {
+                    self.letters.drain(..units.min(self.letters.len()));
+                    self.raw_letters.drain(..units.min(self.raw_letters.len()));
+                }
                 self.locks
                     .retain_mut(|(slot, _)| match slot.checked_sub(syllables) {
                         Some(index) => {
@@ -572,6 +620,13 @@ impl InputSession {
 
     fn preedit(&self) -> String {
         match self.mode {
+            InputMode::QwertyShuangpin(_) => {
+                let mut text = self.letters.clone();
+                for slot in self.boundaries.iter().rev() {
+                    text.insert(slot * 2, '\'');
+                }
+                text
+            }
             InputMode::T9Shuangpin => {
                 let mut text = String::new();
                 for (slot, pair) in self.digits.chunks(2).enumerate() {
@@ -772,7 +827,7 @@ impl MigalaEngine {
 
     pub fn snapshot(&self) -> SessionSnapshot<'_> {
         let locks: Vec<(usize, &'static str)> = match self.session.mode {
-            InputMode::T9Shuangpin => self
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => self
                 .session
                 .locks
                 .iter()
@@ -815,9 +870,11 @@ impl MigalaEngine {
         self.input_key_with_learning(key, false)
     }
 
-    /// Accept a QWERTY full-pinyin letter (`a..z` or `'`), switching mode to `QwertyQuanpin` if needed.
     pub fn input_pinyin_letter(&mut self, letter: char) -> Result<KeyAction> {
-        if self.session.mode != InputMode::QwertyQuanpin {
+        if matches!(
+            self.session.mode,
+            InputMode::T9Quanpin | InputMode::T9Shuangpin
+        ) {
             self.set_mode(InputMode::QwertyQuanpin);
         }
         self.input_key_with_learning(letter, false)
@@ -862,6 +919,9 @@ impl MigalaEngine {
         let handled_natively = match self.session.mode {
             InputMode::T9Shuangpin | InputMode::T9Quanpin => digit(key).is_some(),
             InputMode::QwertyQuanpin => key.is_ascii_alphabetic() || matches!(key, '\'' | ' '),
+            InputMode::QwertyShuangpin(_) => {
+                key.is_ascii_alphabetic() || matches!(key, ';' | '\'' | ' ')
+            }
         };
         if self.extension_input.is_some() || !handled_natively {
             let mut raw = self
@@ -977,8 +1037,8 @@ impl MigalaEngine {
     pub fn focus_syllable(&mut self, syl_index: usize) -> Result<()> {
         self.reset_event();
         match self.session.mode {
-            InputMode::T9Shuangpin => {
-                let completed = self.session.digits.len() / 2;
+            InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+                let completed = self.session.total_units() / 2;
                 if syl_index < completed {
                     self.session.focus_slot = Some(syl_index);
                     self.session.last_edited_slot = Some(syl_index);

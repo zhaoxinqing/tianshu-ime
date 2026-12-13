@@ -5,7 +5,7 @@ import MigalaJumpFreeVoice
 import MigalaUI
 
 @inline(__always)
-private func verify(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #file, line: UInt = #line) {
+func verify(_ condition: @autoclosure () -> Bool, _ message: String, file: StaticString = #file, line: UInt = #line) {
     if !condition() {
         fputs("FAIL [\(file):\(line)]: \(message)\n", stderr)
         exit(1)
@@ -19,11 +19,13 @@ private func waitUntil(timeout: TimeInterval = 2.5, _ condition: () -> Bool) {
     }
 }
 
-private final class VerifyMockEditor: MigalaEditorClient {
+final class VerifyMockEditor: MigalaEditorClient {
     var route: EditorRoute
     var before: String = ""
     var after: String = ""
     var selection: String?
+    var inserted: [String] = []
+    var deletionCount = 0
 
     init(route: EditorRoute = EditorRoute()) {
         self.route = route
@@ -32,8 +34,14 @@ private final class VerifyMockEditor: MigalaEditorClient {
     func documentContextBeforeInput() -> String? { before }
     func documentContextAfterInput() -> String? { after }
     func selectedText() -> String? { selection }
-    func insertText(_ text: String) { before += text }
-    func deleteBackward() { if !before.isEmpty { before.removeLast() } }
+    func insertText(_ text: String) {
+        inserted.append(text)
+        before += text
+    }
+    func deleteBackward() {
+        deletionCount += 1
+        if !before.isEmpty { before.removeLast() }
+    }
 
     func adjustTextPosition(byCharacterOffset offset: Int) {
         if offset < 0 {
@@ -591,6 +599,97 @@ func runAllChecks() throws {
     verify(editor.before == beforeLastSelection + realCandidates[lastIndex].text, "Selecting the last candidate commits the exact original text")
     verify(latestState.predictions.isEmpty, "Chinese selection keeps predictions cleared while disabled")
 
+    defaults.removeObject(forKey: "chineseMode")
+    defaults.set(true, forKey: "fullPinyin")
+    defaults.set(false, forKey: "showKeyHints")
+    verify(prefs.settings().chineseMode == .qwertyQuanpin, "Legacy full pinyin setting")
+    prefs.cycleChineseMode()
+    verify(prefs.settings().chineseMode == .xiaohe && prefs.settings().shuangpinHints, "Default 26-key double pinyin")
+    let samples: [(MigalaInputMode, String)] = [
+        (.xiaohe, "mktm"), (.ziranma, "mytm"), (.microsoft, "m;tm"),
+        (.sogou, "m;tm"), (.smartABC, "mytw"), (.jiajia, "mqtj"),
+    ]
+    func visibleKeys() -> [LayoutKey] {
+        layout.build(panel: latestPanel, width: 320, height: 212, state: latestState, candidateWidth: measure)
+    }
+    func tapKey(_ action: KeyboardAction) {
+        guard let key = visibleKeys().first(where: { $0.action == action }) else {
+            verify(false, "Missing action \(action)")
+            return
+        }
+        verify(key.bounds.width > 25 && key.bounds.maxX <= 320.01, "Narrow one-handed geometry")
+        coord.accept(key.action!)
+    }
+    func typeCode(_ code: String) {
+        for key in code {
+            let expected = latestState.composition.preedit + String(key)
+            tapKey(.pinyin(key))
+            waitUntil { latestState.composition.preedit == expected }
+            verify(latestState.composition.preedit == expected, "Native code \(expected)")
+        }
+    }
+    for (mode, code) in samples {
+        editor.before = ""
+        prefs.update { $0.chineseMode = mode; $0.oneHanded = .right; $0.shuangpinHints = true }
+        let restored = ImePreferences(defaults: defaults, notifyDarwin: false).settings()
+        verify(restored.chineseMode == mode, "Persisted scheme")
+        coord.applySettings(restored)
+        verify(visibleKeys().contains { $0.action == .pinyin(";") } == code.contains(";"), "Semicolon availability")
+        typeCode("m")
+        verify(PreeditFormatter.buildDisplay(for: latestState).pendingInitialLabel == "m", "Pending initial")
+        verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && $0.accent && $0.hint == "ing" }, "Legal final")
+        tapKey(.toggleShuangpinHints)
+        verify(!visibleKeys().contains { $0.control == "sp_letter" }, "Hints disabled")
+        typeCode(String(code.dropFirst()))
+        tapKey(.backspace)
+        waitUntil { latestState.composition.preedit == String(code.dropLast()) }
+        typeCode(String(code.suffix(1)))
+        verify(editor.before.isEmpty, "No literal key inserted")
+        guard let index = latestState.composition.candidates.firstIndex(where: { $0.text == "明天" }) else {
+            verify(false, "Missing 明天 for \(code)")
+            return
+        }
+        tapKey(.select(index: index, candidate: latestState.composition.candidates[index]))
+        waitUntil { editor.before == "明天" && !latestState.composition.active }
+        verify(editor.before == "明天", "Layout to editor \(mode)")
+    }
+    prefs.update { $0.chineseMode = .microsoft; $0.shuangpinHints = false }
+    prefs.setChineseMode(.qwertyQuanpin)
+    prefs.cycleChineseMode()
+    let restored = ImePreferences(defaults: defaults, notifyDarwin: false).settings()
+    verify(restored.chineseMode == .microsoft && !restored.shuangpinHints, "Cycle remembers profile and opt-out")
+    coord.applySettings(restored)
+    editor.before = ""
+    typeCode("vsgo")
+    for expected in ["中", "中国"] {
+        let word = String(expected.suffix(1))
+        guard let index = latestState.composition.candidates.firstIndex(where: { $0.text == word }) else {
+            verify(false, "Missing segment \(word)")
+            return
+        }
+        coord.accept(.select(index: index, candidate: latestState.composition.candidates[index]))
+        let remaining = word == "中" ? "go" : ""
+        waitUntil { editor.before == expected && latestState.composition.preedit == remaining }
+        verify(editor.before == expected && latestState.composition.preedit == remaining, "Segmented commit")
+    }
+    typeCode("m")
+    coord.applySettings(KeyboardSettings(chineseMode: .qwertyQuanpin))
+    verify(!latestState.composition.active && !visibleKeys().contains { $0.action == .pinyin(";") }, "Mode switch resets")
+    let noLearn = VerifyMockEditor(route: EditorRoute(allowLearning: false))
+    coord.start(editor: noLearn)
+    coord.applySettings(KeyboardSettings(chineseMode: .microsoft))
+    let backup = MigalaCoreBridge.backupUserDict(path: container2.userDictURL.path)
+    verify(backup != nil, "Readable dictionary before no-learning input")
+    typeCode("m;")
+    let single = latestState.composition.candidates.first?.text
+    tapKey(.enter)
+    waitUntil { !latestState.composition.active }
+    verify(single?.count == 1 && noLearn.before == single && latestState.predictions.isEmpty, "No-learning single-character commit")
+    verify(backup == MigalaCoreBridge.backupUserDict(path: container2.userDictURL.path), "No-learning editor leaves dictionary untouched")
+    coord.start(editor: editor)
+    coord.applySettings(KeyboardSettings(chineseMode: .qwertyQuanpin, neuralRerankEnabled: false, nextWordPredictionEnabled: false))
+    print("  ✓ QWERTY 6 profiles: narrow layout, native codes, persistence, hints, semicolon and segmented editor commits")
+
     // Verify offline English word prediction, contractions (`dont -> don't`), typo rescue (`Teh -> The`), Space non-corruption & learning
     editor.before = ""
     coord.accept(.switchPanel(MigalaPanels.english))
@@ -742,4 +841,5 @@ func runAllChecks() throws {
     print("ALL 5 IOS CORE & JUMP-FREE VOICE VERIFICATION SUITES PASSED!")
 }
 
+verifyCoordinatorOrdering()
 try runAllChecks()

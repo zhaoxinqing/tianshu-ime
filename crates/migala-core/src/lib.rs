@@ -6,6 +6,7 @@ mod full_pinyin;
 pub mod fuzzy;
 pub mod neural_lm;
 mod predict;
+mod qwerty;
 mod scheme;
 mod session;
 mod stroke;
@@ -13,6 +14,7 @@ mod user_dict;
 
 pub use fuzzy::FuzzyConfig;
 pub use neural_lm::NeuralLm;
+pub use qwerty::QwertyScheme;
 pub use scheme::{digit, syllables, DigitPair, ShuangpinScheme, ShuangpinSchemeLoader, SyllableId};
 pub use session::{
     Candidate, CandidateFilter, CandidateKind, ContextualReranker, EngineInterceptor, InputMode,

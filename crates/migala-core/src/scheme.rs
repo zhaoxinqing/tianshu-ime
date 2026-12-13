@@ -16,7 +16,7 @@ const FINALS: [&str; 34] = [
     "ie", "in", "ing", "iong", "iu", "o", "ong", "ou", "u", "ua", "uai", "uan", "uang", "ue", "ui",
     "un", "uo", "v", "ve",
 ];
-const ZERO_INITIALS: [&str; 12] = [
+pub(crate) const ZERO_INITIALS: [&str; 12] = [
     "a", "ai", "an", "ang", "ao", "e", "ei", "en", "eng", "er", "o", "ou",
 ];
 
@@ -274,7 +274,7 @@ fn invert<'a>(
     Ok(result)
 }
 
-fn split_syllable(spelling: &str) -> Result<(&str, &str)> {
+pub(crate) fn split_syllable(spelling: &str) -> Result<(&str, &str)> {
     if ZERO_INITIALS.contains(&spelling) {
         return Ok(("", spelling));
     }

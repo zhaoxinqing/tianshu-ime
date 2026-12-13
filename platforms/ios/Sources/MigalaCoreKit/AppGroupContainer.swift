@@ -345,7 +345,8 @@ public final class ImePreferences: @unchecked Sendable {
             quickPhrases: phrases,
             voiceStandbyPolicy: standby,
             voiceEnginePreference: voicePref,
-            nextWordPredictionEnabled: defaults.object(forKey: Keys.nextWordPrediction) as? Bool ?? true
+            nextWordPredictionEnabled: defaults.object(forKey: Keys.nextWordPrediction) as? Bool ?? true,
+            shuangpinHints: defaults.object(forKey: Keys.shuangpinHints) as? Bool ?? true
         )
     }
 
@@ -357,6 +358,10 @@ public final class ImePreferences: @unchecked Sendable {
 
     public func save(_ s: KeyboardSettings) {
         defaults.set(Int(s.chineseMode.rawValue), forKey: Keys.chineseMode)
+        if s.chineseMode.isShuangpin26 {
+            defaults.set(Int(s.chineseMode.rawValue), forKey: Keys.lastShuangpin)
+        }
+        defaults.set(s.shuangpinHints, forKey: Keys.shuangpinHints)
         defaults.set(s.chineseMode == .qwertyQuanpin, forKey: Keys.fullPinyin)
         defaults.set(s.showKeyHints, forKey: Keys.showKeyHints)
         defaults.set(s.haptics, forKey: Keys.haptics)
@@ -382,6 +387,11 @@ public final class ImePreferences: @unchecked Sendable {
         update { $0.chineseMode = mode }
     }
 
+    public func cycleChineseMode() {
+        let preferred = MigalaInputMode.fromCode(defaults.integer(forKey: Keys.lastShuangpin))
+        setChineseMode(settings().chineseMode.next(preferred: preferred))
+    }
+
     public func setOneHanded(_ mode: OneHandedMode) {
         update { $0.oneHanded = mode }
     }
@@ -397,6 +407,8 @@ public final class ImePreferences: @unchecked Sendable {
 
     private enum Keys {
         static let chineseMode = "chineseMode"
+        static let lastShuangpin = "lastShuangpin"
+        static let shuangpinHints = "shuangpinHints"
         static let fullPinyin = "fullPinyin"
         static let neuralRerank = "neuralRerankEnabled"
         static let nextWordPrediction = "nextWordPredictionEnabled"

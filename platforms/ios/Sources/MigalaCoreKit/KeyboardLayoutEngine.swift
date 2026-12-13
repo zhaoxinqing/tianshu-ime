@@ -126,6 +126,8 @@ public final class KeyboardLayoutEngine {
     public private(set) var gridLimit: CGFloat = 0
 
     private var keys: [LayoutKey] = []
+    private var hintMode: MigalaInputMode?
+    private var qwertyHints: [String: [String: String]] = [:]
     private var strokeCandidates: [Candidate] = []
     private var strokeQuery: StrokeFilter?
     private var strokeSyllables = 0
@@ -952,23 +954,44 @@ public final class KeyboardLayoutEngine {
         let row = max(0, height - top) / 4.0
         let unit = width / 10.0
 
-        for (line, letters) in ["qwertyuiop", "asdfghjkl", "zxcvbnm"].enumerated() {
+        let mode = state.settings.chineseMode
+        let isDouble = mode.isShuangpin26
+        if isDouble && hintMode != mode {
+            qwertyHints = MigalaCoreBridge.qwertyHints(mode)
+            hintMode = mode
+        }
+        let raw = state.composition.preedit.replacingOccurrences(of: "'", with: "")
+        let pending = isDouble && raw.count % 2 == 1
+        let show = isDouble && state.settings.shuangpinHints
+        let hints = show ? qwertyHints[pending ? String(raw.suffix(1)) : ""] : nil
+        let middle = isDouble && qwertyHints[""]?[";"] != nil ? "asdfghjkl;" : "asdfghjkl"
+        for (line, letters) in ["qwertyuiop", middle, "zxcvbnm"].enumerated() {
             let chars = Array(letters)
             let start = (width - CGFloat(chars.count) * unit) / 2.0
             for (idx, letter) in chars.enumerated() {
-                let ch: Character = shift == .lower ? letter : Character(letter.uppercased())
-                let sec = qwertyRowSecondary[line][idx]
+                let ch: Character = isDouble || shift == .lower ? letter : Character(letter.uppercased())
+                let sec = idx < qwertyRowSecondary[line].count ? qwertyRowSecondary[line][idx] : nil
+                let hint = hints?[String(letter)] ?? ""
                 keys.append(LayoutKey(
                     label: String(ch),
                     bounds: CGRect(x: start + CGFloat(idx) * unit, y: top + CGFloat(line) * row, width: unit, height: row),
                     action: .pinyin(ch),
-                    secondaryAction: .text(sec),
-                    cornerHint: (state.settings.showKeyHints && line == 0) ? sec : ""
+                    secondaryAction: sec.map { .text($0) },
+                    hint: hint,
+                    cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : "",
+                    control: show ? "sp_letter" : "",
+                    accent: pending && !hint.isEmpty
                 ))
             }
         }
 
-        if !state.composition.active || shift != .lower {
+        if isDouble && (pending || !state.composition.active) {
+            keys.append(LayoutKey(
+                label: "助记",
+                bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
+                action: .toggleShuangpinHints, accent: show
+            ))
+        } else if !isDouble && (!state.composition.active || shift != .lower) {
             keys.append(LayoutKey(
                 label: shift == .caps ? "⇪" : "⇧",
                 bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),

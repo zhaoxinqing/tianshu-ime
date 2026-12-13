@@ -94,6 +94,7 @@ public final class HostSettingsViewModel: ObservableObject {
 
     private var bootstrapObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
+    private var settingsObserver: UUID?
 
     public init() {
         let c = AppGroupContainer()
@@ -128,6 +129,13 @@ public final class HostSettingsViewModel: ObservableObject {
                 self.authorizeInKeyboardOfflineVoice()
             }
         }
+        self.settingsObserver = DarwinNotifier.shared.observe(DarwinNotifier.prefsChanged) { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                let current = self.preferences.settings()
+                if self.settings != current { self.settings = current }
+            }
+        }
         self.activeObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
@@ -140,6 +148,9 @@ public final class HostSettingsViewModel: ObservableObject {
     }
 
     deinit {
+        if let settingsObserver {
+            DarwinNotifier.shared.removeObserver(name: DarwinNotifier.prefsChanged, token: settingsObserver)
+        }
         if let obs = bootstrapObserver {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -500,7 +511,7 @@ public struct MigalaHostRootView: View {
                     }
                 }
 
-                Text("九宫格双拼、26 键全拼、中英混输、端侧文字重排和语音输入。输入内容只保存在本机。")
+                Text("九宫格和全键盘均支持全拼、双拼。在「输入与外观」中选择全键双拼方案，试试小鹤双拼 vsgo 输入「中国」。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
@@ -755,8 +766,13 @@ public struct MigalaHostRootView: View {
             Toggle("自动联想词", isOn: $vm.settings.nextWordPredictionEnabled)
                 .onChange(of: vm.settings.nextWordPredictionEnabled) { _ in vm.saveSettings() }
 
-            Toggle("显示按键双拼声韵母与符号助记", isOn: $vm.settings.showKeyHints)
-                .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }
+            Group {
+                Toggle("全键双拼助记", isOn: $vm.settings.shuangpinHints)
+                    .onChange(of: vm.settings.shuangpinHints) { _ in vm.saveSettings() }
+
+                Toggle("九宫格与符号助记", isOn: $vm.settings.showKeyHints)
+                    .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }
+            }
 
             Toggle("按键触感震动反馈", isOn: $vm.settings.haptics)
                 .onChange(of: vm.settings.haptics) { _ in vm.saveSettings() }
@@ -798,13 +814,13 @@ public struct MigalaHostRootView: View {
 
     private var crossPlatformAssetsSection: some View {
         Section("词库与备份") {
-            Text("当前键位方案：\(vm.currentSchemeName)")
+            Text("九宫格键位方案：\(vm.currentSchemeName)")
                 .font(.subheadline)
             Text("键位、常用短语和个人词库可与 Android 互通。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Button("导入自定义双拼键位 JSON") { vm.beginImport(.customSchemeJson) }
-            Button("导出当前双拼键位 JSON") { vm.prepareSchemeExport() }
+            Button("导入九宫格双拼键位 JSON") { vm.beginImport(.customSchemeJson) }
+            Button("导出九宫格双拼键位 JSON") { vm.prepareSchemeExport() }
             Button("恢复内置默认米旮旯3键位") {
                 try? vm.assetStore.resetToDefaultScheme()
                 vm.alertTitle = "已恢复默认键位"

@@ -19,12 +19,26 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
     case t9Shuangpin = 0
     case t9Quanpin = 1
     case qwertyQuanpin = 2
+    case xiaohe = 3
+    case ziranma = 4
+    case microsoft = 5
+    case sogou = 6
+    case smartABC = 7
+    case jiajia = 8
+
+    public var isShuangpin26: Bool { (3...8).contains(rawValue) }
 
     public var displayName: String {
         switch self {
         case .t9Shuangpin: return "九宫格天枢双拼"
         case .t9Quanpin: return "九宫格全拼"
         case .qwertyQuanpin: return "26键全拼"
+        case .xiaohe: return "全键双拼 · 小鹤双拼"
+        case .ziranma: return "全键双拼 · 自然码"
+        case .microsoft: return "全键双拼 · 微软双拼"
+        case .sogou: return "全键双拼 · 搜狗双拼"
+        case .smartABC: return "全键双拼 · 智能 ABC"
+        case .jiajia: return "全键双拼 · 拼音加加"
         }
     }
 
@@ -33,21 +47,30 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
         case .t9Shuangpin: return "天枢双拼"
         case .t9Quanpin: return "九宫全拼"
         case .qwertyQuanpin: return "26全拼"
+        case .xiaohe: return "小鹤"
+        case .ziranma: return "自然码"
+        case .microsoft: return "微软"
+        case .sogou: return "搜狗"
+        case .smartABC: return "ABC"
+        case .jiajia: return "加加"
         }
     }
 
     public var panelId: String {
-        self == .qwertyQuanpin ? MigalaPanels.fullPinyin : MigalaPanels.chinese
+        self == .qwertyQuanpin || isShuangpin26 ? MigalaPanels.fullPinyin : MigalaPanels.chinese
     }
 
-    public func next() -> MigalaInputMode {
-        let all = Self.allCases
-        let idx = all.firstIndex(of: self) ?? 0
-        return all[(idx + 1) % all.count]
+    public func next(preferred: MigalaInputMode = .xiaohe) -> MigalaInputMode {
+        switch self {
+        case .t9Shuangpin: return .t9Quanpin
+        case .t9Quanpin: return .qwertyQuanpin
+        case .qwertyQuanpin: return preferred.isShuangpin26 ? preferred : .xiaohe
+        default: return .t9Shuangpin
+        }
     }
 
     public static func fromCode(_ code: Int) -> MigalaInputMode {
-        MigalaInputMode(rawValue: Int32(code)) ?? .t9Shuangpin
+        Int32(exactly: code).flatMap(Self.init(rawValue:)) ?? .t9Shuangpin
     }
 }
 
@@ -342,6 +365,11 @@ public struct SchemeKeyHints: Equatable, Codable, Sendable {
 
 public struct KeyboardSettings: Equatable, Codable, Sendable {
     public var showKeyHints: Bool
+    private var shuangpinHintsOptOut: Bool?
+    public var shuangpinHints: Bool {
+        get { shuangpinHintsOptOut != true }
+        set { shuangpinHintsOptOut = newValue ? nil : true }
+    }
     public var haptics: Bool
     public var hapticStrength: Int
     public var heightPercent: Int
@@ -375,9 +403,11 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         quickPhrases: [String] = DefaultQuickPhrases,
         voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
         voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice,
-        nextWordPredictionEnabled: Bool = true
+        nextWordPredictionEnabled: Bool = true,
+        shuangpinHints: Bool = true
     ) {
         self.showKeyHints = showKeyHints
+        self.shuangpinHintsOptOut = shuangpinHints ? nil : true
         self.haptics = haptics
         self.hapticStrength = min(max(hapticStrength, 1), 3)
         self.heightPercent = min(max(heightPercent, 75), 130)
@@ -457,6 +487,7 @@ public struct KeyboardUiState: Equatable, Sendable {
 public enum KeyboardAction: Equatable, Sendable {
     case pinyin(Character)
     case togglePinyin
+    case toggleShuangpinHints
     case setMode(MigalaInputMode)
     case setOneHanded(OneHandedMode)
     case openSettings
