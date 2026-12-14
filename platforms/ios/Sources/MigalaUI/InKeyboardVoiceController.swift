@@ -71,10 +71,8 @@ final class InKeyboardVoiceController {
         activeRunId != nil
     }
 
-    /// Pre-loads the 2×2 local HTML page when keyboard appears (0 mic usage -> 0 Dynamic Island dot!)
-    /// so tapping `🎤` or holding `空格` opens the microphone ~150 ms faster.
-    func prepareIdleIfAuthorized() {
-        guard activeRunId == nil,
+    func attachExistingCaptureIfAuthorized() {
+        guard let existing = Self.sharedCapture, activeRunId == nil,
               let host = hostView,
               hasFullAccess(),
               hasMemoryHeadroom,
@@ -82,11 +80,7 @@ final class InKeyboardVoiceController {
               SFSpeechRecognizer.authorizationStatus() == .authorized else {
             return
         }
-        if let existing = Self.sharedCapture {
-            existing.attach(to: host)
-        } else {
-            Self.sharedCapture = KeyboardWebAudioCapture(host: host)
-        }
+        existing.attach(to: host)
     }
 
     func parkOnDisappear() {

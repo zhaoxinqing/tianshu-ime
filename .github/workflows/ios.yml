@@ -8,7 +8,7 @@ on:
       - test/qwerty-shuangpin-ios
       - test/ai-ranking-ios
       - test/fourteen-key-ios
-      - beta/v1.2.11-beta.1-ios
+      - beta/v1.2.11-beta.2-ios
     tags:
       - "v*"
   pull_request:
@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.11-beta.1-build142
+  IPA_BASENAME: TianshuIME-iOS-v1.2.11-beta.2-build143
 
 jobs:
   build-ios:
@@ -208,8 +208,8 @@ jobs:
               "AUTHORS-rime-stroke", "LICENSE-rime-stroke"
           )) + pathlib.Path("LICENSE").read_bytes()
           for bundle in (app, keyboard):
-              if (bundle / "StrokeDataLicenses.txt").read_bytes() != expected_notice:
-                  sys.exit(f"{bundle.name}: stroke data notices differ from the source notices")
+              if (bundle / "ThirdPartyLicenses.txt").read_bytes() != expected_notice:
+                  sys.exit(f"{bundle.name}: third-party notices differ from the source notices")
           for bundle, suffix in ((app, ""), (keyboard, ".keyboard"), (widget, ".voicewidget")):
               info = plistlib.loads((bundle / "Info.plist").read_bytes())
               signed = plistlib.loads(subprocess.check_output(
@@ -219,8 +219,8 @@ jobs:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
               if info.get("CFBundleShortVersionString") != "1.2.11":
                   sys.exit(f"{bundle.name}: expected version 1.2.11, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "142":
-                  sys.exit(f"{bundle.name}: expected build 142, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleVersion") != "143":
+                  sys.exit(f"{bundle.name}: expected build 143, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

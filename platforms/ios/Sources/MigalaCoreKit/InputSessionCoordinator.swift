@@ -80,7 +80,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     // UITextDocumentProxy exposes surrounding text, not an absolute document offset.
     private struct Position: Equatable {
         var before: String?
-        let after: String?
+        var after: String?
         var selection: String?
         // Only retain characters displaced by our own inserts. A delayed delete
         // can bring them back into the 48-character proxy window.
@@ -98,6 +98,42 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             next.displaced = String((displaced + combined.dropLast(48)).suffix(32))
             next.selection = nil
             return next
+        }
+
+        // Predict from the live proxy window before truncating it. Repeated text
+        // can move while both 48-character samples remain byte-for-byte equal.
+        func moving(_ delta: Int, in editor: MigalaEditorClient) -> Position? {
+            guard editor.isCurrentDocument, !editor.route.privateInput,
+                  let left = editor.documentContextBeforeInput(),
+                  let right = editor.documentContextAfterInput() else { return nil }
+            let selected = editor.selectedText() ?? ""
+            guard before == String(left.suffix(48)), after == String(right.prefix(48)),
+                  (selection ?? "") == String(selected.prefix(48)) else { return nil }
+            var next = self
+            next.selection = nil
+            next.displaced = ""
+            let amount = max(0, abs(delta) - (selected.isEmpty ? 0 : 1))
+            if delta < 0 {
+                next.before = String(left.dropLast(amount).suffix(48))
+                next.after = String((left.suffix(amount) + selected.prefix(48) + right.prefix(48)).prefix(48))
+            } else {
+                next.before = String((left.suffix(48) + selected.suffix(48) + right.prefix(amount)).suffix(48))
+                next.after = String(right.dropFirst(amount).prefix(48))
+            }
+            return next == self ? nil : next
+        }
+
+        // A fixed-width proxy can refill the departing edge with another
+        // identical character. The predicted shorter position is still useful
+        // for a delayed callback, but must not block another gesture or write.
+        func mayRefill(to next: Position) -> Bool {
+            guard selection == nil, next.selection == nil, let before, let after,
+                  let left = next.before, let right = next.after,
+                  !before.isEmpty, before.count == after.count else { return false }
+            if left.count < before.count {
+                return before.hasSuffix(left) && right.hasPrefix(after)
+            }
+            return right.count < after.count && after.hasPrefix(right) && left.hasSuffix(before)
         }
 
         func deletingBackward() -> Position? {
@@ -130,6 +166,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         let mixed: Bool
     }
     private var pendingEdits: [PendingEditorChange] = []
+    private var possibleCursorEcho: Position?
     private var readbackCheck: DispatchWorkItem?
     private var refusalNotice: Int64?
     private var writing = false
@@ -146,12 +183,18 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func resetEdits() {
+        possibleCursorEcho = nil
         pendingEdits.removeAll()
         clearReadbackCheck()
     }
 
     private func acknowledge(_ current: Position?) -> Bool {
         if current == position { return true }
+        if let echo = possibleCursorEcho, current == echo {
+            possibleCursorEcho = nil
+            position = echo
+            return true
+        }
         guard let current, let index = pendingEdits.firstIndex(where: { $0.expected == current }) else { return false }
         position = pendingEdits[index].expected
         pendingEdits.removeFirst(index + 1)
@@ -193,6 +236,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private func applyEdit(_ editor: MigalaEditorClient, expected: Position?, mixed: Bool,
                            followUpOnly: Position? = nil, _ operation: () -> Void) {
         let session = state.sessionId
+        possibleCursorEcho = nil
         if let expected {
             if pendingEdits.count == 32 { pendingEdits.removeFirst() }
             pendingEdits.append(PendingEditorChange(expected: expected, mixed: mixed))
@@ -234,7 +278,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         applyEdit(editor, expected: expected, mixed: mixed, followUpOnly: followUpOnly) { editor.insertText(value) }
         guard self.editor === editor, editor.isCurrentDocument, state.sessionId == session,
               let before, let after = editor.documentContextBeforeInput() else { return false }
-        if after == before + value && editor.selectedText()?.isEmpty != false {
+        // Allow a fixed-size proxy window only when a changed readback contains
+        // the entire insertion and a matching overlap from the original text.
+        let slid = mixed && after != before && after.count == before.count && after.count >= value.count + 8
+            && after == String(before.dropFirst(value.count)) + value
+        if (after == before + value || slid) && editor.selectedText()?.isEmpty != false {
             return !hadPendingEditorChanges && suffix != nil && editor.documentContextAfterInput() == suffix
         }
         guard mixed else { return false }
@@ -267,8 +315,64 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         return false
     }
 
+    public func warmEngine() {
+        let revision = desiredSchemeRevision
+        worker.async { [weak self] in
+            guard let self, self.engine == nil else { return }
+            self.engine = self.engineFactory()
+            self.engineSchemeRevision = revision
+        }
+    }
+
+    // This is a live gesture, never a queued edit. Capture the session at DOWN
+    // and revalidate the readable position before every change of direction.
+    public func beginCursorDrag() -> ((Int) -> Bool)? {
+        guard let editor, editor.isCurrentDocument, !editor.route.privateInput,
+              !state.privateInput, !state.decoding, !state.composition.active,
+              pendingEdits.isEmpty, let origin = Position(editor), origin == position else { return nil }
+        let session = state.sessionId
+        var moved = false
+        return { [weak self, weak editor] delta in
+            guard let self, let editor, self.editor === editor,
+                  self.state.sessionId == session, editor.isCurrentDocument,
+                  !editor.route.privateInput, !self.state.decoding, !self.state.composition.active,
+                  self.state.voiceStatus.isEmpty, self.validatePosition(),
+                  let current = self.pendingEdits.last?.expected ?? self.position else { return false }
+            let left = delta < 0
+            let steps = min(128, max(-128, delta))
+            let available = left ? current.before : current.after
+            guard current.selection != nil || available != nil else { return false }
+            if current.selection == nil && available?.isEmpty == true { return true }
+            // The proxy owns selection collapse and grapheme offsets. Dispatch
+            // one adjustment for this sample, even when several steps coalesce.
+            guard editor.isCurrentDocument, !editor.route.privateInput else { return false }
+            // A proxy may still return the old position until its selection
+            // notification. Reuse the insert acknowledgement path so that a
+            // delayed notification cannot retire a new first syllable.
+            let expected = current.moving(steps, in: editor)
+            guard self.state.sessionId == session, editor.isCurrentDocument, !editor.route.privateInput else { return false }
+            self.applyEdit(editor, expected: expected, mixed: false) {
+                editor.adjustTextPosition(byCharacterOffset: steps)
+            }
+            guard self.state.sessionId == session, editor.isCurrentDocument else { return false }
+            if let expected, self.position == current, self.pendingEdits.count == 1,
+               self.pendingEdits.first?.expected == expected,
+               current.mayRefill(to: expected) {
+                self.possibleCursorEcho = expected
+                self.pendingEdits.removeLast()
+            }
+            if !moved {
+                moved = true
+                self.syncEditedContext("")
+                self.publish()
+            }
+            return true
+        }
+    }
+
     public func start(
         editor: MigalaEditorClient,
+        settings: KeyboardSettings? = nil,
         schemeRevision: Int64 = 0,
         needsInputModeSwitchKey: Bool = false,
         clipboardSnippet: String? = nil
@@ -281,6 +385,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         compositionRevision &+= 1
         reranker?.cancelPending()
 
+        if let settings {
+            if settings.nextWordPredictionEnabled != state.settings.nextWordPredictionEnabled {
+                predictionRevision &+= 1
+            }
+            state.settings = settings
+        }
         let schemeChanged = desiredSchemeRevision != schemeRevision
         desiredSchemeRevision = schemeRevision
         self.editor = editor
@@ -312,10 +422,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         state.aiModelActive = aiActive
         state.aiPromotedText = nil
         state.clipboardSuggestion = safeClip
-        publish()
-
         if route.allowChinese || route.allowEnglishSuggestions {
-            let token = generation
             let mode = state.settings.chineseMode
             let fuzzy = state.settings.fuzzyFlags
             let rev = desiredSchemeRevision
@@ -325,9 +432,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 native.clear()
                 self.rawEngineCandidates = []
                 native.setContext(leftContext)
-                _ = token
             }
         }
+        publish()
     }
 
     public func finish() {

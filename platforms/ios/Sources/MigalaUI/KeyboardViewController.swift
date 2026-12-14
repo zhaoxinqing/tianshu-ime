@@ -126,13 +126,12 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
 open class MigalaKeyboardViewController: UIInputViewController {
     private lazy var container = AppGroupContainer()
     private lazy var preferences = ImePreferences()
-    private lazy var assetStore = LocalAssetStore(container: container) { [weak self] in
+    private lazy var assetStore = LocalAssetStore(container: container) { [container] in
         if let bundleURL = Bundle.main.url(forResource: "migala3", withExtension: "json"),
            let str = try? String(contentsOf: bundleURL, encoding: .utf8) {
             return str
         }
-        if let fallback = self?.container.bundledSchemeFallbackURL,
-           let str = try? String(contentsOf: fallback, encoding: .utf8) {
+        if let str = try? String(contentsOf: container.bundledSchemeFallbackURL, encoding: .utf8) {
             return str
         }
         return #"{"schemeId":"migala3","displayName":"天枢双拼","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
@@ -158,7 +157,16 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func viewDidLoad() {
         super.viewDidLoad()
-        provisionStaticAssetsIfNeeded()
+        let worker = DispatchQueue(label: "org.zacard.migalaime.session-engine", qos: .userInteractive)
+        let assets = assetStore
+        let shared = container
+        // Installation, opening and all input operations share a FIFO. No view
+        // or proxy access on this queue, including during an immediate first tap.
+        worker.async {
+            let dict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
+            let scheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
+            _ = try? shared.ensureStaticAssetsInstalled(bundledDictURL: dict, bundledSchemeURL: scheme)
+        }
 
         proxyAdapter = TextDocumentProxyAdapter(controller: self)
         let handleVoiceUiSnapshot: (KeyboardVoiceClient.UiSnapshot) -> Void = { [weak self] snap in
@@ -199,17 +207,17 @@ open class MigalaKeyboardViewController: UIInputViewController {
         )
 
         coordinator = InputSessionCoordinator(
-            engineFactory: { [weak self] in
-                guard let self else { return nil }
-                let schemeJson = try? self.assetStore.currentScheme().json
+            engineFactory: {
+                let schemeJson = try? assets.currentScheme().json
                 return MigalaCoreBridge(
-                    dictPath: self.container.sysDictURL.path,
-                    userDictPath: self.container.userDictURL.path,
+                    dictPath: shared.sysDictURL.path,
+                    userDictPath: shared.userDictURL.path,
                     schemeJson: schemeJson
                 )
             },
-            schemeProvider: { [weak self] in try? self?.assetStore.currentScheme() },
+            schemeProvider: { try? assets.currentScheme() },
             reranker: rerankerSession,
+            worker: worker,
             onRender: { [weak self] panel, state in
                 guard let self else { return }
                 let dark = self.traitCollection.userInterfaceStyle == .dark
@@ -222,6 +230,8 @@ open class MigalaKeyboardViewController: UIInputViewController {
             }
         )
 
+        coordinator.warmEngine()
+        canvasView.beginCursorDrag = { [weak self] in self?.coordinator.beginCursorDrag() }
         canvasView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(canvasView)
         let baseH = (KeyboardLayoutEngine.defaultHeaderPt + KeyboardLayoutEngine.defaultBodyPt)
@@ -244,7 +254,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         }
 
         registerCrossProcessObservers()
-        coordinator.applySettings(preferences.settings())
     }
 
     open override func viewDidLayoutSubviews() {
@@ -255,15 +264,16 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        canvasView.finishInputView()
         activeDocument = textDocumentProxy.documentIdentifier
         proxyAdapter.document = activeDocument
-        coordinator.applySettings(preferences.settings())
         coordinator.start(
             editor: proxyAdapter,
+            settings: preferences.settings(),
             needsInputModeSwitchKey: needsInputModeSwitchKey
         )
-        inKeyboardVoice.prepareIdleIfAuthorized()
+        // KeyboardWebAudioCapture creates a WKWebView. Cold creation belongs
+        // to the existing voice-start path, never the first typing frame.
+        inKeyboardVoice.attachExistingCaptureIfAuthorized()
     }
 
     open override func viewDidDisappear(_ animated: Bool) {
@@ -405,12 +415,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         if heightConstraint?.constant != scaled {
             heightConstraint?.constant = scaled
         }
-    }
-
-    private func provisionStaticAssetsIfNeeded() {
-        let bundledDict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
-        let bundledScheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
-        _ = try? container.ensureStaticAssetsInstalled(bundledDictURL: bundledDict, bundledSchemeURL: bundledScheme)
     }
 
     private func registerCrossProcessObservers() {

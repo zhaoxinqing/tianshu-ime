@@ -84,13 +84,6 @@ public final class MigalaCoreBridge {
         return (try? JSONDecoder().decode([String: [String: String]].self, from: Data(json.utf8))) ?? [:]
     }
 
-    static func candidateFirstStrokes(_ candidate: Candidate, slot: Int) -> UInt8 {
-        guard let slot = UInt32(exactly: slot) else { return 0 }
-        return candidate.text.withCString { word in
-            migala_candidate_first_strokes(word, slot)
-        }
-    }
-
     private var engineHandle: UInt64 = 0
     private var rerankerHandle: UInt64 = 0
 

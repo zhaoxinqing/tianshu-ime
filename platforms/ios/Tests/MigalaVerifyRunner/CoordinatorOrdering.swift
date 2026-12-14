@@ -430,7 +430,110 @@ private func verifyCandidateVersions() {
     }
 }
 
+private func verifyCursorDrag() {
+    for window in [16, 47, 48, 49] {
+        let host = OrderingHarness(mode: .fourteenXiaohe)
+        let client = host.editor
+        let session = host.coordinator
+        let text = String(repeating: "a", count: 60)
+        client.readWindow = window
+        client.afterWindow = window
+        client.before = text
+        client.after = text
+        session.start(editor: client)
+        verify(session.beginCursorDrag()?(-1) == true && session.beginCursorDrag()?(1) == true,
+               "Repeated truncated readback permits a second gesture")
+        host.input("nihc")
+        session.accept(.mixed("A"))
+        host.pump()
+        verify(client.before == text + "你好A", "Full mixed commit on sliding host")
+        verify(MigalaCoreBridge.backupUserDict(path: host.dictionaryPath)?.contains("你好") == true,
+               "Sliding host retains verified learning")
+        client.before = text
+        session.start(editor: client)
+        verify(session.beginCursorDrag()?(-1) == true, "Move before external selection")
+        host.input("n")
+        host.pump()
+        client.selection = "x"
+        session.textDidChangeExternally()
+        host.pump()
+        verify(!session.state.composition.active, "External selection retires pending code")
+    }
+    let delayed = OrderingHarness(mode: .fourteenXiaohe)
+    delayed.editor.before = "aaaa"
+    delayed.editor.after = "aaaa"
+    delayed.editor.deferMove = true
+    delayed.coordinator.start(editor: delayed.editor)
+    verify(delayed.coordinator.beginCursorDrag()?(-1) == true, "Ambiguous deferred move")
+    delayed.input("n")
+    delayed.editor.deferMove = false
+    delayed.editor.adjustTextPosition(byCharacterOffset: -1)
+    delayed.coordinator.textDidChangeExternally()
+    delayed.pump()
+    verify(delayed.coordinator.state.composition.preedit == "n", "Repeated text delayed callback keeps n")
+    print("  DRAG fixed windows, verified learning, external selection and delayed echo PASS")
+    let h = OrderingHarness(mode: .fourteenXiaohe)
+    let c = h.coordinator
+    let e = h.editor
+    for length in [47, 48, 49, 60] {
+        for step in [-1, 1] {
+            e.before = String(repeating: "a", count: length)
+            e.after = e.before
+            c.start(editor: e)
+            let drag = c.beginCursorDrag()!
+            let count = min(length, 55)
+            for _ in 0..<count { verify(drag(step), "Repeated window step") }
+            verify(e.before.count == length + step * count && e.after.count == length - step * count,
+                   "Repeated window caret")
+            verify(c.beginCursorDrag() != nil, "Next gesture after identical readback")
+        }
+    }
+    let long = String(repeating: "中a", count: 2500)
+    e.before = long + "👩🏾‍💻🇨🇳e\u{301}"
+    e.after = "完"
+    c.start(editor: e)
+    e.onMove = { [weak c] in c?.textDidChangeExternally() }
+    let drag = c.beginCursorDrag()!
+    verify(drag(-3) && e.before == long, "Emoji clusters")
+    verify(drag(4) && e.after == "" && drag(1), "Reverse and clamp")
+    c.textDidChangeExternally()
+    h.input("n")
+    c.textDidChangeExternally()
+    h.pump()
+    verify(c.state.composition.preedit == "n" && c.beginCursorDrag() == nil, "Self callback preserves first key")
+    e.before = "ax"
+    e.after = "yz"
+    e.selection = "中"
+    c.start(editor: e)
+    verify(!drag(1), "Expired gesture")
+    let collapse = c.beginCursorDrag()!
+    verify(collapse(-1) && e.after == "中yz", "Existing selection")
+    e.before = "outside"
+    verify(!collapse(1) && e.before == "outside", "External selection")
+    e.before = "ab"
+    e.after = "cd"
+    c.start(editor: e)
+    e.deferMove = true
+    verify(c.beginCursorDrag()!(-1), "Delayed adjustment")
+    h.input("n")
+    e.deferMove = false
+    e.adjustTextPosition(byCharacterOffset: -1)
+    h.pump()
+    verify(c.state.composition.preedit == "n", "Delayed movement preserves first key")
+    let privateEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, allowChinese: false,
+                                                            allowLearning: false, privateInput: true))
+    c.start(editor: privateEditor)
+    verify(c.beginCursorDrag() == nil && privateEditor.reads == 0, "Private document")
+    c.warmEngine()
+    c.start(editor: e, settings: KeyboardSettings(chineseMode: .fourteenXiaohe))
+    h.input("nihc")
+    h.pump()
+    verify(h.choose("你好") == "你好", "Immediate burst after switching fields")
+    print("  DRAG graphemes, reverse, boundary, selection, synchronous/delayed callbacks, privacy, burst PASS")
+}
+
 func verifyCoordinatorOrdering() {
+    verifyCursorDrag()
     verifyInsertionAcknowledgements()
     verifyMixedDelivery()
     verifyCandidateVersions()
