@@ -2,6 +2,7 @@ package org.zacard.migalaime.app
 
 import android.content.Context
 import android.view.ViewGroup
+import org.zacard.migalaime.spi.MixedPosition
 import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardFrame
 import org.zacard.migalaime.spi.KeyboardFrameTransformer
@@ -17,6 +18,8 @@ internal class KeyboardHost(
     context: Context,
     providers: List<KeyboardPanelProvider>,
     private val onAction: (KeyboardAction) -> Unit,
+    private val captureCandidatePosition: (() -> (() -> Boolean))? = null,
+    private val captureMixedPosition: () -> MixedPosition? = { null },
     private val transformer: KeyboardFrameTransformer = KeyboardFrameTransformer { frame, _ -> frame },
 ) : ViewGroup(context) {
     private val panels = providers.associateBy { it.panelId }
@@ -29,9 +32,14 @@ internal class KeyboardHost(
     fun render(panel: String, state: KeyboardUiState) {
         if (panelId != panel || currentTheme != state.settings.themePreset || view == null) {
             val provider = checkNotNull(panels[panel]) { "Unknown keyboard panel $panel" }
+            view?.finishInputView()
             removeAllViews()
             currentTheme = state.settings.themePreset
-            view = provider.createView(context, keyboardTheme(context, currentTheme), onAction).also { addView(it) }
+            view = provider.createView(context, keyboardTheme(context, currentTheme), onAction).also {
+                it.captureCandidatePosition = captureCandidatePosition
+                it.captureMixedPosition = captureMixedPosition
+                addView(it)
+            }
             panelId = panel
         }
         if (heightPercent != state.settings.heightPercent) {
@@ -42,6 +50,7 @@ internal class KeyboardHost(
     }
 
     fun resetPanel() {
+        view?.finishInputView()
         removeAllViews()
         view = null
     }

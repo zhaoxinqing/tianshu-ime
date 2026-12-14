@@ -38,14 +38,6 @@ enum class ChineseInputMode(val nativeCode: Int, val displayName: String, val sh
     val groups: List<String> get() = listOf("QW", "ER", "TY", "UI", "OP", "AS", "DF", "GH", "JK",
         if (this == FourteenMicrosoft || this == FourteenSogou) "L;" else "L", "ZX", "CV", "BN", "M")
 
-    fun next(preferred: ChineseInputMode = Xiaohe): ChineseInputMode = when (this) {
-        T9Shuangpin -> T9Quanpin
-        T9Quanpin -> QwertyQuanpin
-        QwertyQuanpin -> preferred.takeIf { it.isShuangpin26 } ?: Xiaohe
-        FourteenQuanpin -> fromCode((preferred.takeIf { it.isShuangpin26 } ?: Xiaohe).nativeCode + 10)
-        else -> if (isShuangpin26) FourteenQuanpin else T9Shuangpin
-    }
-
     companion object {
         fun fromCode(code: Int): ChineseInputMode = entries.firstOrNull { it.nativeCode == code } ?: T9Shuangpin
     }
@@ -126,6 +118,7 @@ data class Candidate(
     val score: Float = 0f,
     val corrected: Boolean = false,
     val userBoosted: Boolean = false,
+    val consumedUnits: Int? = null,
 )
 
 data class PinyinChoice(val slot: Int, val spelling: String)
@@ -141,6 +134,23 @@ data class Composition(
     val rankingSlots: List<Int>? = null,
 ) {
     val active: Boolean get() = preedit.isNotEmpty()
+
+    fun canMix(mode: ChineseInputMode, top: Candidate? = candidates.firstOrNull()): Boolean {
+        if (!active) return true
+        if (top == null) return false
+        val units = preedit.count { it != '\'' }
+        if (top.consumedUnits != units) return false
+        // A whole span may still be a decoder completion, e.g. niha → ni hao.
+        return if (mode.isLetterShuangpin || mode == ChineseInputMode.T9Shuangpin) {
+            units == top.consumedSyllables * 2
+        } else units == top.pinyin.count { it.isLetter() }
+    }
+
+    fun utility(mode: ChineseInputMode): UtilityKind = when {
+        !active -> UtilityKind.Comma
+        mode.isLetterShuangpin && preedit.count { it != '\'' } % 2 == 1 -> UtilityKind.Clear
+        else -> UtilityKind.Split
+    }
 }
 
 data class KeyboardSettings(
@@ -180,20 +190,32 @@ data class KeyboardUiState(
     val aiModelActive: Boolean = false,
     val aiPromotedText: String? = null,
     val clipboardSuggestion: String? = null,
+    val sessionId: Long = 0,
+    val decoding: Boolean = false,
+    val inputVersion: Long = 0,
+    val predictionId: Long = 0,
+    val notice: String = "",
+    val noticeId: Long = 0,
 )
 
+enum class UtilityKind { Comma, Period, Clear, Split }
+
+// Opaque, session-bound handle. The keyboard view never receives editor text.
+fun interface MixedPosition { fun isCurrent(): Boolean }
+
 sealed interface KeyboardAction {
+    data class Utility(val kind: UtilityKind, val version: Long, val mode: ChineseInputMode) : KeyboardAction
     data class Pinyin(val letter: Char) : KeyboardAction
-    data object TogglePinyin : KeyboardAction
-    data object ToggleShuangpinHints : KeyboardAction
+    data class Mixed(val value: String, val position: MixedPosition? = null) : KeyboardAction
     data class SetMode(val mode: ChineseInputMode) : KeyboardAction
     data class SetOneHanded(val mode: OneHandedMode) : KeyboardAction
     data object OpenSettings : KeyboardAction
     data object DismissKeyboard : KeyboardAction
     data class Digit(val value: Int) : KeyboardAction
     data class Text(val value: String, val cursorInsidePair: Boolean = false) : KeyboardAction
-    data class Select(val index: Int, val candidate: Candidate) : KeyboardAction
-    data class SelectPrediction(val text: String) : KeyboardAction
+    data class Select(val index: Int, val candidate: Candidate, val version: Long? = null) : KeyboardAction
+    data class DismissPredictions(val id: Long) : KeyboardAction
+    data class SelectPrediction(val text: String, val id: Long = 0) : KeyboardAction
     data class Lock(val choice: PinyinChoice) : KeyboardAction
     data class FocusSlot(val index: Int) : KeyboardAction
     data class Pin(val candidate: Candidate) : KeyboardAction

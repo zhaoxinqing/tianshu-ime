@@ -166,6 +166,7 @@ internal class NativeSessionEngine(
                 item.optDouble("score", 0.0).toFloat(),
                 item.optBoolean("corrected", false),
                 item.optBoolean("user_boosted", false),
+                item.optInt("consumed_units", -1).takeIf { it >= 0 },
             )
         }
     }

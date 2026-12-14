@@ -1,6 +1,7 @@
 package org.zacard.migalaime.app
 
 import android.view.inputmethod.InputConnection
+import org.zacard.migalaime.spi.MixedPosition
 import org.zacard.migalaime.spi.Candidate
 import org.zacard.migalaime.spi.ChineseInputMode
 import org.zacard.migalaime.spi.Composition
@@ -8,6 +9,7 @@ import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardSettings
 import org.zacard.migalaime.spi.KeyboardUiState
 import org.zacard.migalaime.spi.Panels
+import org.zacard.migalaime.spi.UtilityKind
 import java.io.Closeable
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicLong
@@ -49,6 +51,9 @@ internal class InputSessionCoordinator(
     private var engineMode: ChineseInputMode? = null // worker only
     private var engineFuzzyFlags: Int = -1 // worker only
     private var composition = Composition()
+    private var inputVersion = 0L // worker, changes only with the decoded composition
+    private var lastDecode = 0L // UI, last queued mutation awaiting delivery
+    private var predictionId = 0L // UI, invalidates even a repeated prediction with the same text
     private var preferredTopCandidate: Candidate? = null // worker only
     private var englishPrefix = "" // worker only
     private var englishWordBroken = false // worker only
@@ -64,6 +69,7 @@ internal class InputSessionCoordinator(
 
     fun start(bridge: EditorActionBridge, schemeRevision: Long = 0, clipboardSnippet: String? = null) {
         generation++
+        state = state.copy(sessionId = generation, inputVersion = 0, notice = "", decoding = false)
         englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
@@ -94,7 +100,7 @@ internal class InputSessionCoordinator(
         )
         publish()
         if (bridge.route.allowChinese) {
-            submit { token ->
+            submit(tracksInput = false) { token ->
                 val native = prepareEngine(token)
                 native.setContext(leftContext)
                 Effect()
@@ -104,6 +110,7 @@ internal class InputSessionCoordinator(
 
     fun finish() {
         val token = ++generation
+        state = state.copy(sessionId = token, inputVersion = 0, notice = "", decoding = false)
         englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
@@ -210,14 +217,17 @@ internal class InputSessionCoordinator(
         composingEnd: Int = -1,
     ) {
         val bridge = editor ?: return
-        val englishActive = panel == Panels.English && state.composition.active
-        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd, activeKeyboardSession = englishActive)) {
+        if (bridge.matches(connection) && bridge.selectionChanged(oldStart, oldEnd, start, end, composingStart, composingEnd,
+                activeKeyboardSession = true)) {
+            // Retire gestures even when the first decoder result hasn't reached the panel yet.
+            state = state.copy(sessionId = generation + 1, notice = "")
             invalidateComposition(clearContext = true)
         }
     }
 
     private fun invalidateComposition(clearContext: Boolean = false) {
         val token = ++generation
+        state = state.copy(inputVersion = 0, decoding = false)
         englishEpoch.incrementAndGet()
         compositionRevision.incrementAndGet()
         reranker?.cancelPending()
@@ -238,7 +248,9 @@ internal class InputSessionCoordinator(
             englishPrefix = ""
             englishWordBroken = false
             engineGeneration = token
-            Effect(composition = Composition())
+            inputVersion = 0
+            composition = Composition()
+            Effect(composition = composition)
         }
     }
 
@@ -261,9 +273,62 @@ internal class InputSessionCoordinator(
         publish()
     }
 
+    fun captureCandidatePosition(): () -> Boolean = editor?.captureCandidatePosition() ?: { false }
+
+    fun captureMixedPosition(): MixedPosition? = editor?.captureMixedPosition()
+
     fun accept(action: KeyboardAction) {
         val bridge = editor?.takeIf { it.isCurrent() } ?: return
+        if (action is KeyboardAction.DismissPredictions) {
+            if (action.id == predictionId && state.predictions.isNotEmpty() && !state.composition.active) {
+                predictionId++
+                predictionToken = if (state.settings.nextWordPredictionEnabled) Any() else null
+                state = state.copy(predictions = emptyList(), aiPromotedText = null)
+                publish()
+            }
+            return
+        }
+        if (action is KeyboardAction.SelectPrediction && (action.id != predictionId || state.composition.active ||
+                action.text.isEmpty() || action.text !in state.predictions)) return
+        // Keep the old strip inert until the next frame so its coordinates cannot activate toolbar buttons.
+        if (action is KeyboardAction.Pinyin || action is KeyboardAction.Digit || action is KeyboardAction.Mixed ||
+            action is KeyboardAction.Select || action is KeyboardAction.Text || action is KeyboardAction.Utility || action is KeyboardAction.SelectPrediction ||
+            action == KeyboardAction.Backspace || action == KeyboardAction.Clear || action == KeyboardAction.Enter) {
+            predictionId++
+            predictionToken = if (state.settings.nextWordPredictionEnabled) Any() else null
+        }
         when (action) {
+            is KeyboardAction.Utility -> {
+                if (!Panels.isChinese(panel) || !bridge.route.allowChinese || bridge.route.privateInput) return
+                submit { token ->
+                    val native = prepareEngine(token)
+                    val expected = if (action.kind == UtilityKind.Period) UtilityKind.Comma else action.kind
+                    if (engineMode != action.mode || action.version != inputVersion || composition.utility(action.mode) != expected) {
+                        return@submit Effect(notice = "拼音已更新，请重按")
+                    }
+                    when (action.kind) {
+                        UtilityKind.Comma -> Effect(direct = KeyboardAction.Text("，"))
+                        UtilityKind.Period -> Effect(direct = KeyboardAction.Text("。"))
+                        UtilityKind.Clear -> ChineseAction(KeyboardAction.Clear, native).apply()
+                        UtilityKind.Split -> ChineseAction(KeyboardAction.Pinyin('\''), native).apply()
+                    }
+                }
+            }
+            is KeyboardAction.Mixed -> {
+                if (!Panels.isChinese(panel) || !bridge.route.allowChinese || bridge.route.privateInput) return
+                val position = action.position ?: bridge.captureMixedPosition()
+                if (!position.isCurrent()) return
+                state = state.copy(clipboardSuggestion = null)
+                submit { token ->
+                    val native = prepareEngine(token)
+                    if (!composition.active) {
+                        native.setContext(null)
+                        Effect(composition = Composition(), direct = action.copy(position = position))
+                    } else {
+                        ChineseAction(action, native).mixed(action.value).copy(mixedPosition = position)
+                    }
+                }
+            }
             KeyboardAction.DismissClipboard -> {
                 if (state.clipboardSuggestion != null) {
                     state = state.copy(clipboardSuggestion = null)
@@ -309,28 +374,12 @@ internal class InputSessionCoordinator(
             }
             KeyboardAction.Voice -> if (!bridge.route.privateInput) voice()
             is KeyboardAction.SelectPrediction -> {
-                if (state.composition.active) return
-                val text = action.text
-                if (text.isEmpty() || text !in state.predictions) return
-                val result = bridge.commit(text)
-                if (result.blocked || result == EditorActionBridge.CommitResult.Unconfirmed) {
-                    state = state.copy(predictions = emptyList(), aiPromotedText = null)
-                    publish()
-                    reportCommitIssue(result)
-                    return
-                }
-                if (bridge.route.allowLearning && !bridge.route.privateInput) {
-                    val nextCtx = (rollingContext + text).takeLast(MAX_ROLLING_CONTEXT)
-                    rollingContext = nextCtx
-                    submit { token ->
-                        val native = prepareEngine(token)
-                        native.setContext(nextCtx)
-                        Effect(composition = Composition(), predictContext = nextCtx)
-                    }
-                } else {
-                    rollingContext = ""
-                    state = state.copy(predictions = emptyList(), aiPromotedText = null)
-                    publish()
+                if (!bridge.route.allowLearning || bridge.route.privateInput) return
+                val next = (rollingContext + action.text).takeLast(MAX_ROLLING_CONTEXT)
+                submit { token ->
+                    prepareEngine(token)
+                    if (composition.active) return@submit Effect()
+                    Effect(composition = composition, commit = action.text, candidate = true, predictContext = next)
                 }
             }
             KeyboardAction.Clear -> {
@@ -362,6 +411,12 @@ internal class InputSessionCoordinator(
                     return
                 }
                 val source = panel
+                val submitted = if (action is KeyboardAction.Select && action.version == null) {
+                    action.copy(version = state.inputVersion)
+                } else action
+                val position = if (submitted is KeyboardAction.Select && Panels.isChinese(source)) {
+                    bridge.captureCandidatePosition()
+                } else null
                 val allowEn = bridge.route.allowEnglishSuggestions
                 val epochSnap = englishEpoch.get()
                 submit { token ->
@@ -377,7 +432,7 @@ internal class InputSessionCoordinator(
                         engine?.setContext(null)
                         return@submit Effect(direct = action)
                     }
-                    ChineseAction(action, prepareEngine(token)).apply()
+                    ChineseAction(submitted, prepareEngine(token)).apply().copy(candidatePosition = position)
                 }
             }
         }
@@ -395,7 +450,7 @@ internal class InputSessionCoordinator(
             state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
         }
         if (Panels.isChinese(panel)) {
-            submit { token ->
+            submit(tracksInput = false) { token ->
                 if (!composition.active) Effect()
                 else ChineseAction(KeyboardAction.Enter, prepareEngine(token)).finishComposition()
             }
@@ -438,6 +493,7 @@ internal class InputSessionCoordinator(
         }
         if (engineGeneration != token) {
             value.clear()
+            inputVersion = 0
             composition = Composition()
             preferredTopCandidate = null
             englishPrefix = ""
@@ -447,12 +503,18 @@ internal class InputSessionCoordinator(
         return value
     }
 
-    private fun submit(operation: (Long) -> Effect) {
+    private fun submit(tracksInput: Boolean = true, operation: (Long) -> Effect) {
         val token = generation
         val predictionRequest = predictionToken
         val settings = state.settings
         val display = displayEpoch
         if (closed) return
+        // A held choice must wait for every preceding edit, including delete, clear and selection.
+        val request = if (tracksInput && Panels.isChinese(panel)) ++lastDecode else null
+        if (request != null && !state.decoding) {
+            state = state.copy(decoding = true)
+            publish()
+        }
         worker.execute {
             if (generation != token) return@execute
             if (pendingCommit != null && pendingCommit != token) {
@@ -463,7 +525,7 @@ internal class InputSessionCoordinator(
             val run = {
                 desiredMode = settings.chineseMode
                 desiredFuzzyFlags = settings.fuzzyFlags
-                runOperation(token, predictionRequest, display, operation)
+                runOperation(token, predictionRequest, display) { operation(it).copy(decoded = request) }
             }
             if (pendingCommit == token) queuedOperations.addLast(run) else run()
         }
@@ -479,6 +541,9 @@ internal class InputSessionCoordinator(
             // Nova #1/#2: Run Stage-2 AI rerank inside a 10 ms synchronous anti-flicker window
             // on the background decoder thread (zero UI block!), falling back to async if > 10 ms.
             val stage1Comp = effect.composition
+            val previousVersion = inputVersion
+            if (stage1Comp != null && stage1Comp != composition) inputVersion++
+            effect = effect.copy(version = inputVersion, previousVersion = previousVersion)
             if (!effect.candidate && stage1Comp != null && stage1Comp.active && allowAiVolatile && reranker != null) {
                 val ctxSnapshot = rollingContextVolatile
                 val syncOutcome = reranker.rerankWithSyncWindow(ctxSnapshot, stage1Comp, syncBudgetMs = 10L) { _, lateOutcome ->
@@ -497,7 +562,7 @@ internal class InputSessionCoordinator(
                         aiPromoted = syncOutcome.candidates.firstOrNull()?.text?.takeIf { syncOutcome.promoted },
                     )
                 }
-            } else if (stage1Comp != null && !stage1Comp.active && effect.direct == null &&
+            } else if (stage1Comp != null && !stage1Comp.active && !effect.mixed && effect.direct == null &&
                 predictionRequest != null && predictionRequest === predictionToken &&
                 (effect.commit != null || effect.predictContext != null)
             ) {
@@ -540,7 +605,14 @@ internal class InputSessionCoordinator(
                         state = state.copy(schemeHints = hints)
                         publish()
                     }
-                    deliver(bridge, effect, token, compRev, predictionRequest, display)
+                    try {
+                        deliver(bridge, effect, token, compRev, predictionRequest, display)
+                    } finally {
+                        if (generation == token && effect.decoded == lastDecode && state.decoding) {
+                            state = state.copy(decoding = false)
+                            publish()
+                        }
+                    }
                 } else if (effect.candidate) {
                     settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
@@ -607,12 +679,16 @@ internal class InputSessionCoordinator(
             pendingCommit = null
             try {
                 if (effect.checkpoint) engine?.settle(!result.blocked)
-                if (result == EditorActionBridge.CommitResult.Confirmed || result == EditorActionBridge.CommitResult.Dispatched) {
+                if (!result.blocked && result != EditorActionBridge.CommitResult.Unconfirmed) {
                     if (!effect.checkpoint) engine?.clear()
+                    if (effect.mixed) engine?.setContext(null)
+                    effect.predictContext?.let { engine?.setContext(it) }
                     effect.composition?.let { composition = it }
                 } else if (result == EditorActionBridge.CommitResult.Unconfirmed) {
                     engine?.clear()
                     composition = Composition()
+                } else {
+                    inputVersion = effect.previousVersion
                 }
                 while (pendingCommit == null && queuedOperations.isNotEmpty()) queuedOperations.removeFirst()()
             } catch (_: Exception) {
@@ -636,6 +712,7 @@ internal class InputSessionCoordinator(
             if (generation != token) return@postToUi
             reranker?.cancelPending()
             editor?.discardComposition()
+            state = state.copy(decoding = false, inputVersion = 0)
             state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
             publish()
             reportEngineError()
@@ -650,8 +727,11 @@ internal class InputSessionCoordinator(
         predictionRequest: Any?,
         display: Long,
     ) {
+        effect.notice?.let { showNotice(it) }
         if (effect.commit != null) {
-            val result = if (effect.candidate) bridge.commitCandidate(effect.commit)
+            val result = if (effect.candidatePosition?.invoke() == false) EditorActionBridge.CommitResult.ContextChanged
+            else if (effect.mixed) bridge.commitMixed(effect.commit, effect.mixedPosition)
+            else if (effect.candidate) bridge.commitCandidate(effect.commit)
             else bridge.commit(effect.commit)
             if (editor !== bridge || generation != token) {
                 if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
@@ -668,7 +748,11 @@ internal class InputSessionCoordinator(
                 return
             }
             if (effect.candidate) settleCommit(token, effect, result)
-            if (bridge.route.allowLearning && !bridge.route.privateInput) {
+            if (result == EditorActionBridge.CommitResult.Truncated) showNotice("输入框截断了内容，请检查")
+            if (effect.mixed && result == EditorActionBridge.CommitResult.Dispatched) showNotice("未确认输入，请检查原文")
+            if (effect.mixed) {
+                rollingContext = ""
+            } else if (bridge.route.allowLearning && !bridge.route.privateInput) {
                 rollingContext = (rollingContext + effect.commit).takeLast(MAX_ROLLING_CONTEXT)
             } else {
                 rollingContext = ""
@@ -702,6 +786,8 @@ internal class InputSessionCoordinator(
             val showAiPromotion = activeAi && (it.active || effect.aiPromoted in nextPredictions)
             state = state.copy(
                 composition = it,
+                inputVersion = effect.version,
+                predictionId = predictionId,
                 predictions = nextPredictions,
                 aiPromotedText = effect.aiPromoted.takeIf { showAiPromotion },
                 aiModelActive = activeAi,
@@ -783,6 +869,13 @@ internal class InputSessionCoordinator(
     private fun deliverDirect(bridge: EditorActionBridge, action: KeyboardAction, dictated: Boolean = false): Boolean {
         var textDispatched = false
         when (action) {
+            is KeyboardAction.Mixed -> {
+                rollingContext = ""
+                val result = bridge.commitMixed(action.value, action.position)
+                if (result == EditorActionBridge.CommitResult.Dispatched) showNotice("未确认输入，请检查原文")
+                textDispatched = !result.blocked && result != EditorActionBridge.CommitResult.Unconfirmed
+                reportCommitIssue(result)
+            }
             is KeyboardAction.Text -> {
                 // Smart decimal point: typing Chinese '。' right after an ASCII digit (e.g. `3` + `。`) commits `.` (`3.14`)!
                 val resolved = if (!dictated && action.value == "。" && !action.cursorInsidePair && bridge.endsWithAsciiDigit()) {
@@ -830,7 +923,13 @@ internal class InputSessionCoordinator(
         return textDispatched
     }
 
+    private fun showNotice(message: String) {
+        state = state.copy(notice = message, noticeId = state.noticeId + 1)
+        publish()
+    }
+
     private fun reportCommitIssue(result: EditorActionBridge.CommitResult) = when (result) {
+        EditorActionBridge.CommitResult.Truncated -> showNotice("输入框截断了内容，请检查")
         EditorActionBridge.CommitResult.Blocked -> reportUnsupportedCommit()
         EditorActionBridge.CommitResult.SelectionRequired -> reportSelectionRequired()
         EditorActionBridge.CommitResult.EditorComposing -> reportEditorComposing()
@@ -859,8 +958,15 @@ internal class InputSessionCoordinator(
         val composition: Composition? = null,
         val commit: String? = null,
         val direct: KeyboardAction? = null,
+        val notice: String? = null,
+        val version: Long = 0,
+        val previousVersion: Long = 0,
+        val decoded: Long? = null,
+        val mixed: Boolean = false,
+        val mixedPosition: MixedPosition? = null,
         val learning: ConfirmedPhrase? = null,
         val candidate: Boolean = false,
+        val candidatePosition: (() -> Boolean)? = null,
         val checkpoint: Boolean = false,
         val aiPromoted: String? = null,
         val predictions: List<String> = emptyList(),
@@ -972,6 +1078,9 @@ internal class InputSessionCoordinator(
     private inner class ChineseAction(private val action: KeyboardAction, private val native: SessionEngine) {
         fun apply(): Effect {
             var checkpoint = false
+            if (action is KeyboardAction.Select && action.version != inputVersion) {
+                return Effect(notice = "拼音已更新，请重新选词")
+            }
             val selectedTop = preferredTopCandidate
             preferredTopCandidate = null
             when (val operation = action) {
@@ -982,9 +1091,11 @@ internal class InputSessionCoordinator(
                     native.key(operation.value)
                 }
                 is KeyboardAction.Select -> {
-                    val index = if (composition.candidates.getOrNull(operation.index) == operation.candidate) operation.index
-                    else composition.candidates.indexOfFirst { it.sameWord(operation.candidate) }
-                    if (index < 0) return Effect()
+                    val index = resolve(operation.candidate, operation.index)
+                    if (index == null) {
+                        preferredTopCandidate = selectedTop
+                        return Effect(notice = "候选已更新，请重新选词")
+                    }
                     native.checkpoint()
                     checkpoint = true
                     native.select(index)
@@ -1028,12 +1139,27 @@ internal class InputSessionCoordinator(
             )
         }
 
+        // Never turn an unfinished pair or a prefix candidate into a literal or an implicit selection.
+        fun mixed(value: String): Effect {
+            val rejected = Effect(notice = "$value 未输入，补全后重选")
+            val mode = engineMode ?: return rejected
+            val top = preferredTopCandidate ?: composition.candidates.firstOrNull() ?: return rejected
+            if (!composition.canMix(mode, top)) return rejected
+            val result = finishComposition(top)
+            if (!result.checkpoint || result.composition?.active != false || result.commit == null) {
+                if (result.checkpoint) native.settle(false)
+                preferredTopCandidate = top
+                return rejected
+            }
+            // One guarded editor transaction. Only the engine's Chinese learning record may be saved.
+            return result.copy(commit = result.commit + value, mixed = true)
+        }
+
         fun finishComposition(preferredTop: Candidate? = preferredTopCandidate): Effect {
             preferredTopCandidate = null
-            val index = preferredTop
-                ?.let { top -> composition.candidates.indexOfFirst { it.sameWord(top) } }
-                ?.takeIf { it >= 0 }
-                ?: composition.candidates
+            val index = if (preferredTop != null) {
+                resolve(preferredTop) ?: return Effect(notice = "候选已更新，请重新选词")
+            } else composition.candidates
                     .indexOfFirst { it.consumedSyllables == composition.syllableCount }
                     .takeIf { it >= 0 }
                 ?: if (composition.candidates.isNotEmpty()) 0 else -1
@@ -1056,7 +1182,15 @@ internal class InputSessionCoordinator(
             return Effect(Composition(), composition.preedit, candidate = true)
         }
 
-        private fun Candidate.sameWord(other: Candidate) = text == other.text && pinyin == other.pinyin && consumedSyllables == other.consumedSyllables
+        private fun resolve(candidate: Candidate, index: Int = -1): Int? {
+            val raw = composition.candidates
+            if (raw.getOrNull(index) == candidate) return index
+            return raw.indices.singleOrNull {
+                val item = raw[it]
+                item.text == candidate.text && item.pinyin == candidate.pinyin &&
+                    item.consumedSyllables == candidate.consumedSyllables && item.consumedUnits == candidate.consumedUnits
+            }
+        }
     }
 
     private companion object {

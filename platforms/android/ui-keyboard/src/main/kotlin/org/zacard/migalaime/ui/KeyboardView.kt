@@ -28,6 +28,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import android.widget.PopupMenu
+import org.zacard.migalaime.spi.MixedPosition
 import org.zacard.migalaime.spi.ChineseInputMode
 import org.zacard.migalaime.spi.ImeThemePreset
 import org.zacard.migalaime.spi.ImeThemeTokens
@@ -158,6 +159,7 @@ internal class KeyboardView(
     private val pressed = Color.parseColor(if (dark) "#636366" else "#BCC1CC")
     private val selected = Color.parseColor(if (dark) "#3A3A3C" else "#E2E6EE")
     private val accentPill = Color.argb(if (dark) 56 else 34, Color.red(accent), Color.green(accent), Color.blue(accent))
+    private val finalAccent = if (dark) Color.parseColor("#65D8FF") else accent
     private val shuangpinInk = Color.parseColor(if (dark) "#E0E0E6" else "#424752")
     private val typoOrange = Color.parseColor(if (dark) "#FBBF24" else "#D97706")
     private val returnSurface = accent
@@ -211,6 +213,7 @@ internal class KeyboardView(
     private var sideOffset = 0f
     private var stripOffset = 0f
     private var gridOffset = 0f
+    private var modeMenu = emptyList<Key>()
     private var press: Press? = null
     private var popup: PopupMenu? = null
     private var repeatCount = 0
@@ -239,7 +242,19 @@ internal class KeyboardView(
         }
     }
 
-    private data class Press(val id: Int, val key: Key, val x: Float, val y: Float) {
+    private var notice = ""
+    private val clearNotice = Runnable { notice = ""; invalidate() }
+    private fun showNotice(value: String) {
+        removeCallbacks(clearNotice)
+        notice = value
+        postDelayed(clearNotice, 1500)
+        invalidate()
+    }
+
+    private data class Press(val id: Int, val key: Key, val x: Float, val y: Float, val session: Long) {
+        var mixedPosition: MixedPosition? = null
+        var candidatePosition: (() -> Boolean)? = null
+        var blocked = false
         var lastX = x
         var lastY = y
         var dragged = false
@@ -248,6 +263,8 @@ internal class KeyboardView(
         var heldSpaceVoice = false
         var leftBounds = false
         var swipedUpSecondary = false
+        var choices = emptyList<Key>()
+        var selected: Key? = null
         var preciseLetter: Char? = null
     }
 
@@ -292,6 +309,18 @@ internal class KeyboardView(
     override fun render(state: KeyboardUiState) {
         val previous = this.state
         if (state == previous) return
+        if (state.sessionId != previous.sessionId) finishInputView()
+        if (state.noticeId != previous.noticeId && state.notice.isNotEmpty()) showNotice(state.notice)
+        press?.takeIf { it.choices.isNotEmpty() }?.let {
+            it.blocked = !state.decoding && !state.composition.canMix(state.settings.chineseMode)
+            if (it.blocked) it.selected = null
+        }
+        if (previous.settings != state.settings || previous.privateInput != state.privateInput ||
+            previous.allowChinese != state.allowChinese || previous.voiceStatus != state.voiceStatus) {
+            modeMenu = emptyList()
+            if (press?.choices?.isNotEmpty() == true || press?.key?.control == "mode_choice" ||
+                (Panels.isChinese(panel) && previous.privateInput != state.privateInput) || previous.settings.chineseMode != state.settings.chineseMode) cancelPress()
+        }
         this.state = state
         if (state.voiceStatus != previous.voiceStatus) {
             contentDescription = state.voiceStatus.takeIf { it.isNotEmpty() }
@@ -370,14 +399,15 @@ internal class KeyboardView(
             }
             pendingInitialLabel = pending?.let { layout.initials(it, state).joinToString("/") }.orEmpty()
         } else {
-            val topReading = composition.candidates.firstOrNull()?.pinyin.orEmpty().split(' ').filter { it.isNotEmpty() }
+            val topReading = if (!composition.canMix(mode)) emptyList() else
+                composition.candidates.firstOrNull()?.pinyin.orEmpty().split(' ').filter { it.isNotEmpty() }
             val lockedValues = composition.locks.values.toList()
             preeditSegments = if (topReading.isNotEmpty()) {
                 topReading.mapIndexed { idx, syl ->
                     val isLocked = idx < lockedValues.size && lockedValues[idx] == syl
                     PreeditSeg(syl, locked = isLocked, focused = idx == 0 && topReading.size > 1)
                 }
-            } else if (mode == ChineseInputMode.QwertyQuanpin || mode.isFourteen) {
+            } else if (composition.active) {
                 listOf(PreeditSeg(composition.preedit, locked = false, focused = false))
             } else {
                 emptyList()
@@ -395,7 +425,18 @@ internal class KeyboardView(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = rebuild()
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        modeMenu = emptyList()
+        if (press?.choices?.isNotEmpty() == true || press?.key?.control == "mode_choice") cancelPress()
+        rebuild()
+    }
+
+    private fun activeArea(): RectF {
+        val side = state.settings.oneHanded
+        val gap = if (width >= 260 * dp) width * .18f else 0f
+        return RectF(if (side == OneHandedMode.Right) gap else 0f, 0f,
+            if (side == OneHandedMode.Left) width - gap else width.toFloat(), height.toFloat())
+    }
 
     private fun rebuild() {
         if (width == 0 || height == 0) return
@@ -421,10 +462,9 @@ internal class KeyboardView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val oneHanded = state.settings.oneHanded
-        val useOneHanded = oneHanded != OneHandedMode.Off && width >= 260 * dp
-        val activeLeft = if (useOneHanded && oneHanded == OneHandedMode.Right) width * 0.18f else 0f
-        val activeRight = if (useOneHanded && oneHanded == OneHandedMode.Left) width * 0.82f else width.toFloat()
+        val area = activeArea()
+        val activeLeft = area.left
+        val activeRight = area.right
 
         // Clean iOS-style header strip (hidden during immersive voice mode for a unified clean canvas)
         if (state.voiceStatus.isEmpty()) {
@@ -440,20 +480,30 @@ internal class KeyboardView(
 
         if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() &&
             !(strokeFilter.active && state.composition.supportsStrokeFilter(state.settings.chineseMode))) {
-            drawPreeditBar(canvas, activeLeft, activeRight)
+            drawPreeditBar(canvas, keys.firstOrNull { it.control == "readings" }?.bounds?.right ?: activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
         for (key in keys) drawKey(canvas, key)
 
-        // Key press & swipe-up preview bubble
+        if (modeMenu.isNotEmpty()) {
+            drawOptions(canvas, modeMenu, press?.key)
+            return
+        }
         val active = press
+        if (active != null && active.choices.isNotEmpty()) {
+            if (active.blocked) drawNotice(canvas, "请先补全拼音或选词", active.choices.first().bounds.top)
+            else drawOptions(canvas, active.choices, active.selected)
+            return
+        }
+        if (notice.isNotEmpty() && active == null) drawNotice(canvas, notice, 2 * dp)
+        // Key press & swipe-up preview bubble
         val showLetterPopup = !state.privateInput && (panel == Panels.English || panel == Panels.FullPinyin) &&
             active != null && !active.leftBounds && !active.consumed && isPopupLetter(active.key)
         val showSecondaryPopup = !state.privateInput && active != null && active.swipedUpSecondary && active.key.secondaryAction != null
         if (showLetterPopup || showSecondaryPopup) {
             val cur = checkNotNull(press)
             val popupText = if (cur.swipedUpSecondary) {
-                (cur.key.secondaryAction as? KeyboardAction.Text)?.value ?: cur.key.label
+                (cur.key.secondaryAction as? KeyboardAction.Text)?.value ?: "。"
             } else {
                 cur.key.label
             }
@@ -468,6 +518,68 @@ internal class KeyboardView(
             canvas.drawRoundRect(labelBounds, 8 * dp, 8 * dp, paint)
             drawLabel(canvas, popupText, labelBounds, 25f, if (cur.swipedUpSecondary) accent else foreground, bold = cur.swipedUpSecondary)
         }
+    }
+
+    private fun noticeBounds(): RectF {
+        val area = activeArea()
+        // Leave the reading button, candidate centres and expand control accessible.
+        return RectF(area.left + 46 * dp, 1 * dp, area.right - 42 * dp, 25 * dp)
+    }
+
+    private fun drawNotice(canvas: Canvas, message: String, top: Float) {
+        val area = activeArea()
+        val half = minOf(101 * dp, area.width() / 2 - 3 * dp)
+        if (press == null) labelBounds.set(noticeBounds())
+        else labelBounds.set(area.centerX() - half, top, area.centerX() + half, top + 34 * dp)
+        paint.color = foreground
+        canvas.drawRoundRect(labelBounds, 8 * dp, 8 * dp, paint)
+        drawLabel(canvas, message, labelBounds, 13f, surface, bold = true, shrink = true)
+    }
+
+    private fun drawOptions(canvas: Canvas, items: List<Key>, selectedKey: Key?) {
+        val box = RectF(items.first().bounds).apply { union(items.last().bounds) }
+        paint.color = shadow
+        canvas.drawRoundRect(box.left, box.top, box.right, box.bottom + 2 * dp, 9 * dp, 9 * dp, paint)
+        paint.color = surface
+        canvas.drawRoundRect(box, 9 * dp, 9 * dp, paint)
+        for (item in items) {
+            val rect = item.bounds
+            val selected = item == selectedKey || item.accent
+            if (selected) {
+                paint.color = if (item.accent) accentPill else pressed
+                labelBounds.set(rect)
+                labelBounds.inset(2 * dp, 2 * dp)
+                canvas.drawRoundRect(labelBounds, 7 * dp, 7 * dp, paint)
+            }
+            if (item.control == "mode_choice") {
+                val color = if (item.accent) accent else foreground
+                labelBounds.set(rect.left, rect.top + 2 * dp, rect.right, rect.centerY())
+                val title = (if (item.accent) "✓ " else "") + item.label.substringBefore('\n')
+                drawLabel(canvas, title, labelBounds, 11f, if (item.accent) accent else shuangpinInk, shrink = true)
+                labelBounds.set(rect.left, rect.centerY(), rect.right, rect.bottom - 2 * dp)
+                drawLabel(canvas, item.label.substringAfter('\n'), labelBounds, 14f, color, bold = true, shrink = true)
+            } else {
+                drawLabel(canvas, item.label, rect, 20f, if (selected) accent else foreground, bold = selected, shrink = true)
+            }
+        }
+    }
+
+    private fun drawFinals(canvas: Canvas, key: Key, line: String, rect: RectF, size: Float) {
+        if (line.isEmpty()) return
+        text.textSize = size * theme.fontScale
+        text.typeface = Typeface.DEFAULT_BOLD
+        val total = text.measureText(line)
+        val scale = minOf(1f, (rect.width() - 2 * dp).coerceAtLeast(0f) / total)
+        canvas.save()
+        canvas.scale(scale, 1f, rect.centerX(), rect.centerY())
+        var x = rect.centerX() - total / 2
+        val y = rect.centerY() - (text.ascent() + text.descent()) / 2
+        for (part in line.split(' ')) {
+            text.color = if (part in key.activeFinals) finalAccent else shuangpinInk
+            canvas.drawText(part, x, y, text)
+            x += text.measureText("$part ")
+        }
+        canvas.restore()
     }
 
     private fun drawPreeditBar(canvas: Canvas, leftEdge: Float, rightEdge: Float) {
@@ -511,6 +623,10 @@ internal class KeyboardView(
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
+        if (key.control == "readings") {
+            drawLabel(canvas, key.label, key.bounds, 10f, accent, bold = true, shrink = true)
+            return
+        }
         if (key.control == "candidate_grid_background") return
         val bounds = keyBounds.apply { set(key.bounds) }
         // Keep full 0..50dp touch bounds for Chinese header candidates & expand button, while shifting
@@ -598,10 +714,6 @@ internal class KeyboardView(
                 else -> surface
             }
             canvas.drawRoundRect(bounds, radius, radius, paint)
-            if (!down && key.accent && (key.control == "sp_letter" || key.control == "group_letter" || key.action == KeyboardAction.ToggleShuangpinHints)) {
-                paint.color = accentPill
-                canvas.drawRoundRect(bounds, radius, radius, paint)
-            }
         } else {
             when {
                 key.control == "clipboard_paste" -> {
@@ -663,43 +775,29 @@ internal class KeyboardView(
             val show = state.settings.chineseMode.isShuangpin14 && state.settings.shuangpinHints
             val split = if (show) bounds.bottom - minOf(17 * dp, bounds.height() * .37f) else bounds.bottom
             val cell = bounds.width() / key.label.length
-            val ink = if (dark) Color.WHITE else accent
-            val top = bounds.top + if (key.cornerHint.isNotEmpty()) 5 * dp else 0f
-            val fontSize = minOf(20f, (split - bounds.top) * .76f / dp, (cell - 3 * dp) / dp)
+            val top = bounds.top + if (show) 7 * dp else 0f
+            val fontSize = minOf(17f, (split - top) * .95f / dp, activeArea().width() / (14 * dp) - 3f)
             key.label.forEachIndexed { index, letter ->
                 val left = bounds.left + index * cell
-                val right = left + cell
-                labelBounds.set(left - 1.5f * dp, top, right + 1.5f * dp, split)
-                drawLabel(canvas, letter.toString(), labelBounds, fontSize, if (key.accent) ink else foreground, bold = key.accent, shrink = true)
+                labelBounds.set(left - 1.5f * dp, top, left + cell + 1.5f * dp, split)
+                drawLabel(canvas, letter.toString(), labelBounds, fontSize, foreground)
             }
-            if (key.hint.isNotEmpty()) {
-                text.color = ink
-                text.typeface = Typeface.DEFAULT_BOLD
-                text.textSize = minOf(12f * dp * theme.fontScale, (bounds.bottom - split) * .88f)
-                val width = text.measureText(key.hint)
-                val scale = minOf(1f, (bounds.width() - 5 * dp).coerceAtLeast(0f) / width)
-                canvas.save()
-                canvas.scale(scale, 1f, bounds.centerX(), split)
-                canvas.drawText(key.hint, bounds.centerX() - width / 2, (split + bounds.bottom - text.ascent() - text.descent()) / 2, text)
-                canvas.restore()
-            }
+            labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
+            drawFinals(canvas, key, key.hint, labelBounds, minOf(12f * dp, labelBounds.height() * .85f))
         } else if (key.control == "sp_letter") {
-            val onset = key.hint.substringBefore('\n', "")
-            val rhyme = key.hint.substringAfter('\n')
-            val stacked = onset.isEmpty() && rhyme.length > 4
-            val height = (bounds.height() * 0.24f).coerceAtMost(11.5f * dp)
+            val height = minOf(bounds.height() * .26f, 12f * dp)
             val top = bounds.top + height
             val split = bounds.bottom - height
-            val size = minOf(10f, height * 0.96f / dp)
-            fun line(label: String, start: Float, end: Float, size: Float, ink: Int, bold: Boolean = false) {
-                labelBounds.set(bounds.left - 2.5f * dp, start, bounds.right + 2.5f * dp, end)
-                drawLabel(canvas, label, labelBounds, size, ink, bold = bold, shrink = true)
+            val stacked = key.cornerHint.isEmpty() && key.hint.length > 4 && ' ' in key.hint
+            val size = minOf(10f * dp, height * .87f)
+            if (stacked) {
+                labelBounds.set(bounds.left, bounds.top, bounds.right, top)
+                drawFinals(canvas, key, key.hint.substringBefore(' '), labelBounds, size)
             }
-            if (onset.isNotEmpty()) line(onset, bounds.top, top, size, if (dark) Color.WHITE else accent, true)
-            if (stacked) line(rhyme.substringBefore('/'), bounds.top, top, size, shuangpinInk)
-            line(key.label, top, split, minOf(20f, (split - top) * 0.96f / dp), foreground, key.accent)
-            line(if (stacked) rhyme.substringAfter('/') else rhyme, split, bounds.bottom, size,
-                if (key.accent) foreground else shuangpinInk, key.accent)
+            labelBounds.set(bounds.left - 2 * dp, top, bounds.right + 2 * dp, split)
+            drawLabel(canvas, key.label, labelBounds, minOf(17f, (split - top) * .9f / dp), foreground)
+            labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
+            drawFinals(canvas, key, if (stacked) key.hint.substringAfter(' ') else key.hint, labelBounds, size)
         } else if (key.hint.isEmpty()) {
             when {
                 key.control.startsWith("stroke:") -> {
@@ -763,7 +861,6 @@ internal class KeyboardView(
                         key.plain && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction) -> 17.5f
                         key.plain -> 16.5f
                         key.action == KeyboardAction.Enter -> 16f
-                        key.action == KeyboardAction.ToggleShuangpinHints -> 13f
                         key.action == KeyboardAction.Clear ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Return ||
                             key.action == KeyboardAction.Pinyin('\'') -> 14f
@@ -786,7 +883,7 @@ internal class KeyboardView(
                         bold = key.action == KeyboardAction.Enter ||
                             (key.plain && key.accent) ||
                             (key.gesture == Gesture.SideScroll && !key.mutedText),
-                        shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear || key.action == KeyboardAction.ToggleShuangpinHints ||
+                        shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
                             key.control.startsWith("tab") || key.gesture == Gesture.SideScroll ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Pinyin('\''),
                     )
@@ -800,9 +897,9 @@ internal class KeyboardView(
             labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
             drawLabel(canvas, key.hint, labelBounds, 9.8f, muted, shrink = true)
         }
-        if (key.control == "group_letter" && key.cornerHint.isNotEmpty()) {
-            text.color = if (dark) Color.WHITE else accent
-            text.textSize = 8.5f * dp
+        if ((key.control == "group_letter" || key.control == "sp_letter") && key.cornerHint.isNotEmpty()) {
+            text.color = shuangpinInk
+            text.textSize = minOf(7f * dp, bounds.height() * .20f)
             text.typeface = Typeface.DEFAULT_BOLD
             canvas.drawText(key.cornerHint, bounds.left + 1.5f * dp, bounds.top + dp - text.ascent(), text)
         } else if (key.cornerHint.isNotEmpty()) {
@@ -1151,6 +1248,22 @@ internal class KeyboardView(
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = event.getX(index)
                 val y = event.getY(index)
+                if (press == null && modeMenu.isEmpty() && notice.isNotEmpty() && noticeBounds().contains(x, y)) {
+                    clearNotice.run()
+                    return true // No press is created. MOVE and UP cannot fall through after dismissal.
+                }
+                if (press?.choices?.isNotEmpty() == true || press?.key?.control == "mode_choice") {
+                    cancelPress()
+                    modeMenu = emptyList()
+                    return true
+                }
+                if (modeMenu.isNotEmpty()) {
+                    val item = modeMenu.firstOrNull { it.bounds.contains(x, y) }
+                    if (item == null) modeMenu = emptyList()
+                    else press = Press(event.getPointerId(index), item, x, y, state.sessionId)
+                    invalidate()
+                    return true
+                }
                 val key = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
                 if (isHoldableVoiceKey(press?.key) || press?.heldSpaceVoice == true) {
                     if (key == null || (key.action == null && key.control.isEmpty())) return true
@@ -1158,9 +1271,15 @@ internal class KeyboardView(
                 } else {
                     finishPress()
                 }
+                if (modeMenu.isNotEmpty()) return true
                 stopFling()
                 if (key != null && (key.action != null || key.control.isNotEmpty() || key.gesture == Gesture.SideScroll)) {
-                    press = Press(event.getPointerId(index), key, x, y)
+                    notice = ""
+                    press = Press(event.getPointerId(index), key, x, y, state.sessionId)
+                    if (supportsChoices(key)) press?.mixedPosition = captureMixedPosition()
+                    if (key.action is KeyboardAction.Select && Panels.isChinese(panel)) {
+                        press?.candidatePosition = captureCandidatePosition?.invoke()
+                    }
                     repeatCount = 0
                     if (isScrollGesture(key.gesture)) {
                         velocityTracker?.recycle()
@@ -1176,7 +1295,7 @@ internal class KeyboardView(
                     }
                     if (key.gesture == Gesture.Backspace) postDelayed(repeat, 320)
                     if (key.action is KeyboardAction.Select) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
-                    if (key.secondaryAction != null && key.gesture == Gesture.Tap) postDelayed(secondaryHold, 340)
+                    if ((key.secondaryAction != null || supportsChoices(key)) && key.gesture == Gesture.Tap) postDelayed(secondaryHold, 340)
                 }
                 invalidate()
             }
@@ -1196,8 +1315,7 @@ internal class KeyboardView(
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
-                recycleTracker()
-                cancelPress()
+                finishInputView()
             }
         }
         return true
@@ -1209,6 +1327,22 @@ internal class KeyboardView(
     private fun move(active: Press, x: Float, y: Float) {
         val dx = x - active.x
         val dy = y - active.y
+        if (active.choices.isNotEmpty()) {
+            active.selected = if (active.blocked) null
+            else if (active.key.control == "group_letter") active.choices.firstOrNull { it.bounds.contains(x, y) }
+            else if (abs(dx) < 9 * dp && active.key.bounds.contains(x, y)) {
+                defaultChoice(active)
+            } else active.choices.firstOrNull {
+                x >= it.bounds.left && x < it.bounds.right && y >= it.bounds.top && y <= active.key.bounds.bottom
+            }
+            invalidate()
+            return
+        }
+        if (active.key.control == "mode_choice" || active.key.control == "mode_icon") {
+            active.leftBounds = !active.key.bounds.contains(x, y)
+            invalidate()
+            return
+        }
         if (isHoldableVoiceKey(active.key) || active.heldSpaceVoice) {
             val swipeLeft = dx < -24 * dp && abs(dx) > abs(dy)
             val swipeUp = active.heldSpaceVoice && dy < -32 * dp && abs(dy) > abs(dx)
@@ -1228,6 +1362,7 @@ internal class KeyboardView(
                     active.key.label[if (dx < 0) 0 else 1].lowercaseChar()
                 } else null
                 if (active.preciseLetter != null) {
+                    removeCallbacks(secondaryHold)
                     active.leftBounds = false
                     return
                 }
@@ -1335,10 +1470,29 @@ internal class KeyboardView(
         if (needsRebuild) rebuild()
     }
 
+    private fun supportsChoices(key: Key) = !state.privateInput && state.allowChinese && Panels.isChinese(panel) &&
+        (key.action is KeyboardAction.Digit || (key.action as? KeyboardAction.Pinyin)?.letter?.isLetter() == true)
+
+    private fun defaultChoice(active: Press) = active.choices.firstOrNull { it.action == active.key.secondaryAction }
+        ?: active.choices.minByOrNull { kotlin.math.abs(it.bounds.centerX() - active.x) }
+
     private fun triggerSecondaryHold() {
         val active = press ?: return
+        if (active.dragged || active.consumed || active.leftBounds || active.preciseLetter != null || active.swipedUpSecondary) return
+        if (supportsChoices(active.key)) {
+            if (active.mixedPosition?.isCurrent() == false) {
+                cancelPress()
+                return
+            }
+            if (press !== active) return
+            active.choices = layout.holdChoices(active.key, activeArea())
+            active.blocked = !state.decoding && !state.composition.canMix(state.settings.chineseMode)
+            active.selected = if (active.blocked || active.key.control == "group_letter") null else defaultChoice(active)
+            if (state.settings.haptics) systemHaptic(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+            return
+        }
         val sec = active.key.secondaryAction ?: return
-        if (active.dragged || active.consumed || active.leftBounds) return
         active.consumed = true
         if (state.settings.haptics) systemHaptic(HapticFeedbackConstants.LONG_PRESS)
         onAction(sec)
@@ -1407,6 +1561,17 @@ internal class KeyboardView(
         val active = press ?: return
         recycleTracker()
         cancelPress(cancelVoice = false)
+        if (active.session != state.sessionId || active.candidatePosition?.invoke() == false) return
+        if (active.choices.isNotEmpty()) {
+            if (active.blocked) showNotice("请先补全拼音或选词")
+            else active.selected?.let { onAction(KeyboardAction.Mixed(it.label, active.mixedPosition)) }
+            return
+        }
+        if (active.key.control == "mode_choice") {
+            modeMenu = emptyList()
+            if (!active.leftBounds) active.key.action?.let(onAction)
+            return
+        }
         if (active.heldSpaceVoice) {
             if (!active.consumed) onAction(KeyboardAction.VoiceRelease)
             return
@@ -1422,7 +1587,8 @@ internal class KeyboardView(
         }
         if (active.swipedUpSecondary && !active.consumed && active.key.secondaryAction != null) {
             performClick()
-            onAction(active.key.secondaryAction)
+            val secondary = active.key.secondaryAction
+            onAction(if (supportsChoices(active.key) && secondary is KeyboardAction.Text) KeyboardAction.Mixed(secondary.value, active.mixedPosition) else secondary)
             return
         }
         if (active.dragged || active.consumed || active.leftBounds) return
@@ -1430,7 +1596,11 @@ internal class KeyboardView(
         if (key.action == null && key.control.isEmpty()) return
         performClick()
         when {
-            key.control == "expand" -> {
+            key.control == "mode_icon" -> {
+                modeMenu = layout.modeMenu(key.bounds, activeArea(), state.settings.chineseMode)
+                invalidate()
+            }
+            key.control == "expand" || key.control == "readings" -> {
                 expanded = !expanded
                 if (strokeFilter.active) stripOffset = 0f
                 strokeFilter = StrokeFilter()
@@ -1465,11 +1635,12 @@ internal class KeyboardView(
                 rebuild()
             }
             key.action != null -> {
-                if (key.action is KeyboardAction.Select && expanded) {
+                if ((key.action is KeyboardAction.Select || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen)) && expanded) {
                     expanded = false
                     if (strokeFilter.active) stripOffset = 0f
                     strokeFilter = StrokeFilter()
                     gridOffset = 0f
+                    rebuild()
                 }
                 onAction(key.action)
                 if (shift == Shift.Once && isPopupLetter(key)) {
@@ -1589,17 +1760,25 @@ internal class KeyboardView(
         invalidate()
     }
 
-    override fun onDetachedFromWindow() {
+    override fun finishInputView() {
+        removeCallbacks(clearNotice)
+        notice = ""
+        modeMenu = emptyList()
         strokeFilter = StrokeFilter()
         expanded = false
         gridOffset = 0f
         stripOffset = 0f
         sideOffset = 0f
-        unregisterHapticObserver()
         stopFling()
         recycleTracker()
         cancelPress()
         popup?.dismiss()
+        rebuild()
+    }
+
+    override fun onDetachedFromWindow() {
+        unregisterHapticObserver()
+        finishInputView()
         super.onDetachedFromWindow()
     }
 }

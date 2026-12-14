@@ -227,7 +227,7 @@ class KeyboardViewTest {
         val idleTop = view.bounds("1").top
         assertTrue(idleTop > 0f)
         // Idle toolbar exposes settings, pure-vector mode icon, voice, and dismiss.
-        assertTrue(view.keys.any { it.action == KeyboardAction.TogglePinyin && it.control == "mode_icon" })
+        assertTrue(view.keys.any { it.action == null && it.control == "mode_icon" })
         assertTrue(view.keys.any { it.action == KeyboardAction.OpenSettings })
         assertTrue(view.keys.any { it.action == KeyboardAction.DismissKeyboard })
         assertFalse(view.keys.any { it.control == "ai_badge" })

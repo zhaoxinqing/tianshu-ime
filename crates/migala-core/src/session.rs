@@ -67,11 +67,19 @@ pub struct Candidate {
     pub kind: CandidateKind,
     pub consumed_syllables: usize,
     pub pinyin: String,
-    #[serde(skip)]
+    #[serde(rename = "consumed_units", serialize_with = "serialize_consumed_units")]
     pub(crate) segment: CommittedSegment,
     pub pinned: bool,
     pub corrected: bool,
     pub user_boosted: bool,
+}
+
+// Expose the same span select_candidate uses, without serializing the learning record.
+fn serialize_consumed_units<S: serde::Serializer>(
+    segment: &CommittedSegment,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_u64(segment.consumed_units as u64)
 }
 
 impl Candidate {

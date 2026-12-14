@@ -6,6 +6,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import org.zacard.migalaime.spi.MixedPosition
 import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.Panels
 
@@ -84,6 +85,10 @@ internal class EditorActionBridge(
     private var reportedComposing = false
     private var composingOnKeyboard = false
     private var compositionAnchor: EditorContext? = null
+    // Each confirmed write links its exact pre/post positions. Pending gestures
+    // share a chain only while all earlier writes are contiguous in this editor.
+    private class WriteChain(var current: EditorContext?)
+    private var writes = WriteChain(null)
     private var insertedSegment = false
     private val expectedSelections = ArrayDeque<Range>()
 
@@ -112,13 +117,39 @@ internal class EditorActionBridge(
 
     enum class CommitResult(val blocked: Boolean = false) {
         Blocked(true), SelectionRequired(true), EditorComposing(true), ContextChanged(true),
-        Dispatched, Unconfirmed, Confirmed,
+        Dispatched, Unconfirmed, Confirmed, Truncated,
     }
 
     fun readLeftContext(): String? {
         if (route.privateInput) return null
         val input = activeConnection() ?: return null
         return tryReadContext(input, CONTEXT, selection)?.before
+    }
+
+    // An explicit candidate tap can replace an existing selection, including on
+    // legacy hosts without callbacks. Bind the range at the start of that tap.
+    fun captureCandidatePosition(): () -> Boolean {
+        val initial = activeConnection()?.let { tryReadContext(it, CONTEXT, selection) }
+        return {
+            val current = activeConnection()?.let { tryReadContext(it, CONTEXT, selection) }
+            isCurrent() && (initial == null || current == null || current == initial)
+        }
+    }
+
+    private inner class GesturePosition(private val chain: WriteChain) : MixedPosition {
+        override fun isCurrent(): Boolean {
+            val input = activeConnection() ?: return false
+            return matchesPosition(tryReadContext(input, CONTEXT, selection))
+        }
+
+        fun matchesPosition(actual: EditorContext?): Boolean =
+            this@EditorActionBridge.isCurrent() && writes === chain && actual?.anchor() == chain.current
+    }
+
+    fun captureMixedPosition(): MixedPosition {
+        val origin = activeConnection()?.let { tryReadContext(it, CONTEXT, selection) }
+        if (writes.current != origin) writes = WriteChain(origin)
+        return GesturePosition(writes)
     }
 
     // The unconfirmed composition is owned entirely by the keyboard.
@@ -143,7 +174,16 @@ internal class EditorActionBridge(
 
     fun commitCandidate(value: String): CommitResult = insertUnicode(value, checkAnchor = true)
 
-    private fun insertUnicode(value: String, checkAnchor: Boolean, cursorInsidePair: Boolean = false): CommitResult {
+    fun commitMixed(value: String, position: MixedPosition?) =
+        insertUnicode(value, checkAnchor = true, detectTruncation = true, position = position)
+
+    private fun insertUnicode(
+        value: String,
+        checkAnchor: Boolean,
+        cursorInsidePair: Boolean = false,
+        detectTruncation: Boolean = false,
+        position: MixedPosition? = null,
+    ): CommitResult {
         if (route.privateInput) return CommitResult.Blocked
         val input = activeConnection() ?: return CommitResult.Blocked
         val token = revision
@@ -152,12 +192,16 @@ internal class EditorActionBridge(
         val before = tryReadContext(input, window, cached)
         if (!isCurrent() || token != revision) return CommitResult.Blocked
 
+        // The very same read supplies both the gesture check and replaceText range.
+        if (position != null && (position !is GesturePosition || !position.matchesPosition(before))) {
+            return CommitResult.ContextChanged
+        }
         val range = before?.selection ?: cached
         val hasSelection = before?.selected == true || (cached.known && cached.start != cached.end)
         // Guard against splitting a UTF-16 emoji surrogate pair.
         if (before?.splitsSurrogate == true) return CommitResult.SelectionRequired
         // Guard against silently inserting a stale candidate after the app rewrote surrounding text at the same caret.
-        if (checkAnchor && !hasSelection) {
+        if (checkAnchor && (!hasSelection || detectTruncation)) {
             val anchor = compositionAnchor
             if (anchor != null && before != null && before.anchor() != anchor) return CommitResult.ContextChanged
         }
@@ -189,10 +233,27 @@ internal class EditorActionBridge(
             after.after == before.after &&
             isCurrent() && token == revision
 
+        if (detectTruncation && !confirmed && before != null && after != null && !after.selected &&
+            after.after == before.after && isCurrent() && token == revision && after.before != before.before) {
+            val count = (1 until value.length).firstOrNull {
+                after.before == (before.before + value.take(it)).takeLast(window) &&
+                    (!after.absolute || !range.known || after.selection.start == range.first + it)
+            }
+            if (count != null) {
+                if (range.known) predict(Range(range.first + count, range.first + count))
+                writes = WriteChain(after.anchor().copy(selection = selection))
+                return CommitResult.Truncated
+            }
+        }
         if (after?.absolute == true && isCurrent() && token == revision) {
             predict(after.selection)
         } else if (expected.known && isCurrent() && token == revision) {
             predict(expected)
+        }
+        if (confirmed && writes.current == before?.anchor()) {
+            writes.current = after?.anchor()
+        } else {
+            writes = WriteChain(after?.anchor())
         }
         if (checkAnchor) {
             compositionAnchor = after?.anchor()
@@ -286,6 +347,10 @@ internal class EditorActionBridge(
             sendKey(input, KeyEvent.KEYCODE_DEL)
             return
         }
+        // A delete ahead of an already released choice can advance that choice
+        // only when both the deleted range and the resulting context agree.
+        val chain = writes
+        val origin = chain.current?.let { tryReadContext(input, CONTEXT + 2, selection) }
         val selected = input.getSelectedText(0)
         val before = input.getTextBeforeCursor(2, 0)
         val after = input.getTextAfterCursor(1, 0)
@@ -308,11 +373,16 @@ internal class EditorActionBridge(
             last != null && !last.isSurrogate() -> 1
             else -> null
         }
-        if (input.deleteSurroundingTextInCodePoints(1, 0)) {
-            if (units != null) predictDeletion(units)
-        } else if (units != null) {
-            if (input.deleteSurroundingText(units, 0)) predictDeletion(units)
-        } else if (before == null) sendKey(input, KeyEvent.KEYCODE_DEL)
+        val deleted = input.deleteSurroundingTextInCodePoints(1, 0) ||
+            (units != null && input.deleteSurroundingText(units, 0))
+        if (!deleted && before == null) sendKey(input, KeyEvent.KEYCODE_DEL)
+        if (!deleted || units == null) return
+        predictDeletion(units)
+        if (origin != null && !origin.selected && origin.anchor() == chain.current && writes === chain) {
+            val current = tryReadContext(input, CONTEXT, selection)
+            val expected = origin.copy(before = origin.before.dropLast(units), selection = selection).anchor()
+            if (current == expected) chain.current = current
+        }
     }
 
     private fun predictDeletion(units: Int) {
@@ -374,7 +444,7 @@ internal class EditorActionBridge(
             return false
         }
         if (old != selection || expected >= 0) {
-            val actual = activeConnection()?.let(::readSelection)
+            val actual = try { activeConnection()?.let(::readSelection) } catch (_: RuntimeException) { null }
             val stalePrediction = expected >= 0 && old != selection
             val staleComposingUpdate = selection.known && old == next
             if ((actual != null && actual != next) || (actual == null && (stalePrediction || staleComposingUpdate))) {
@@ -384,6 +454,7 @@ internal class EditorActionBridge(
         }
         reportedComposing = hasComposing
         selection = next
+        writes = WriteChain(null)
         expectedSelections.clear()
         return composingOnKeyboard || activeKeyboardSession
     }

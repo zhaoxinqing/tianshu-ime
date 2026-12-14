@@ -13,6 +13,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +39,388 @@ class ProductionLegacyCommitTest : ProductionCommitTest()
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 open class ProductionCommitTest {
+    @Test fun pendingFirstFrameCannotRebaseReleasedChoice() = Harness().use { h ->
+        h.start14()
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            activity.get().setContentView(h.view)
+            h.drain()
+            val child = h.view.getChildAt(0)
+            assertTrue(child.isAttachedToWindow)
+            val clock = shadowOf(Looper.getMainLooper())
+            for (learn in listOf(true, false)) for (end in listOf(5, 1, 4)) {
+                h.open(widthDp = 320, learn = learn)
+                h.delayed {
+                    h.code("ni", wait = false)
+                    h.event(MotionEvent.ACTION_DOWN, h.rect("AS"))
+                    clock.idleFor(350, TimeUnit.MILLISECONDS)
+                    val choices = ReflectionHelpers.getField<List<Any>>(h.press(), "choices")
+                    val target = h.bounds(choices.single { h.label(it) == "A" })
+                    h.event(MotionEvent.ACTION_MOVE, target)
+                    h.event(MotionEvent.ACTION_UP, target)
+                    if (end != 5) h.edit.setSelection(1, end)
+                }
+                assertEquals(if (end == 5) "abcde你Af" else "abcdef", h.edit.text.toString())
+                assertEquals(if (end == 5) 1 else 0, h.input.dispatched)
+            }
+            for (previous in listOf("fresh", "delete", "movement")) {
+                h.open(widthDp = 320, learn = false)
+                if (previous == "delete") h.tap("⌫")
+                if (previous == "movement") {
+                    h.edit.setSelection(2)
+                    h.selectionCallback(5, 2, -1, -1)
+                }
+                val original = h.edit.text.toString()
+                val down = h.rect("AS")
+                h.event(MotionEvent.ACTION_DOWN, down)
+                clock.idleFor(250, TimeUnit.MILLISECONDS)
+                h.edit.setSelection(1, 4)
+                clock.idleFor(100, TimeUnit.MILLISECONDS)
+                assertNull(ReflectionHelpers.getField<Any?>(child, "press"))
+                h.event(MotionEvent.ACTION_UP, down)
+                h.drain()
+                assertEquals(original, h.edit.text.toString())
+                assertEquals(0, h.input.dispatched)
+                h.hold("AS", "A")
+                assertEquals(original.replaceRange(1, 4, "A"), h.edit.text.toString())
+                assertEquals(1, h.input.dispatched)
+            }
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test fun confirmedWritesAdvanceOnlyContiguousPendingChoices() = Harness().use { h ->
+        for (learn in listOf(true, false)) {
+            h.start14()
+            h.open(widthDp = 320, learn = learn)
+            h.code("nihc")
+            h.delayed {
+                h.tap("你好", awaitUpdate = false)
+                h.hold("AS", "A", wait = false)
+                h.hold("QW", "1", wait = false)
+            }
+            assertEquals("abcde你好A1f", h.edit.text.toString())
+            assertEquals(3, h.input.dispatched)
+            h.open(widthDp = 320, learn = learn)
+            h.tap("⌫")
+            h.hold("AS", "A")
+            assertEquals("abcdAf", h.edit.text.toString())
+            h.open(widthDp = 320, learn = learn)
+            h.delayed {
+                h.tap("⌫", awaitUpdate = false)
+                h.hold("AS", "A", wait = false)
+                h.hold("QW", "1", wait = false)
+            }
+            assertEquals("abcdA1f", h.edit.text.toString())
+        }
+    }
+
+    @Test fun externalSelectionRetiresHeldAndQueuedChoices() = Harness().use { h ->
+        for (code in listOf("", "ni")) for (end in listOf(1, 4)) for (timing in 0..3) {
+            h.start14()
+            h.code(code)
+            val box = h.beginHold("AS", "A")
+            h.event(MotionEvent.ACTION_MOVE, box)
+            h.delayed {
+                if (timing >= 2) h.event(MotionEvent.ACTION_UP, box)
+                h.edit.setSelection(1, end)
+                if (timing % 2 == 0) h.service.onUpdateSelection(5, 5, 1, end, -1, -1)
+                if (timing < 2) h.event(MotionEvent.ACTION_UP, box)
+            }
+            assertEquals("abcdef", h.edit.text.toString())
+            assertEquals(0, h.input.dispatched)
+            assertEquals(1, h.edit.selectionStart)
+            assertEquals(end, h.edit.selectionEnd)
+        }
+        for (afterRelease in listOf(false, true)) {
+            h.start14()
+            h.code("ni")
+            val candidate = h.rect("你")
+            h.event(MotionEvent.ACTION_DOWN, candidate)
+            h.delayed {
+                if (afterRelease) h.event(MotionEvent.ACTION_UP, candidate)
+                h.edit.setSelection(1, 4)
+                if (!afterRelease) h.event(MotionEvent.ACTION_UP, candidate)
+            }
+            assertEquals(0, h.input.dispatched)
+        }
+        h.start14()
+        h.hold("AS", "A")
+        val digit = h.beginHold("QW", "1")
+        h.selectionCallback(5, 6, -1, -1)
+        h.event(MotionEvent.ACTION_MOVE, digit)
+        h.event(MotionEvent.ACTION_UP, digit)
+        h.drain()
+        assertEquals("abcdeA1f", h.edit.text.toString())
+    }
+
+    @Test fun noticeConsumesWholeTouchAndPredictionCloseIsScoped() = Harness().use { h ->
+        h.start14()
+        h.open(widthDp = 280)
+        h.code("n")
+        h.hold("AS", "A")
+        h.touch(MotionEvent.ACTION_DOWN, 165f, 24f)
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        h.touch(MotionEvent.ACTION_UP, 165f, 24f)
+        h.drain()
+        h.unchanged("n")
+        h.tap("你")
+        assertEquals("abcde你f", h.edit.text.toString())
+        h.tap("×")
+        assertTrue(h.keys().none { h.label(it) == "×" })
+        h.start14()
+        h.code("ni")
+        h.tap("你")
+        h.delayed {
+            h.code("h", false)
+            h.tap("×", awaitUpdate = false)
+        }
+        assertEquals("h", h.state().composition.preedit)
+        h.tap("清空")
+        assertTrue(!h.state().composition.active)
+    }
+
+    @Test fun staleStripAndGridPreserveNewCodeAndRankedSpans() = Harness().use { h ->
+        for (expanded in listOf(false, true)) {
+            h.start14(ChineseInputMode.FourteenQuanpin)
+            h.code("n")
+            if (expanded) h.tap("∨")
+            h.delayed {
+                for (ch in "ibv") h.coordinator.accept(KeyboardAction.Pinyin(ch))
+                h.tap("你", awaitUpdate = false)
+            }
+            h.unchanged("nibv")
+            assertTrue(h.state().notice.contains("重新选词"))
+        }
+        for ((index, tail) in listOf(215 to "ibv", 2 to "bv")) {
+            h.start14(ChineseInputMode.FourteenQuanpin)
+            h.open(learn = false)
+            h.code("nibv")
+            val candidates = h.state().composition.candidates
+            val ranked = NeuralRerankerSession.applyScores(candidates, listOf(0, index), floatArrayOf(-100f, 100f))
+            assertEquals("你", ranked.first().text)
+            h.coordinator.accept(KeyboardAction.Select(0, ranked.first()))
+            h.drain()
+            assertEquals(tail, h.state().composition.preedit)
+            assertEquals("abcde你f", h.edit.text.toString())
+        }
+    }
+
+    @Test fun choicesFollowEveryPendingEdit() = Harness().use { h ->
+        for ((code, action, result) in listOf(
+            Triple("n", "年", "年A1"), Triple("nih", "⌫", "你A1"),
+            Triple("n", "清空", "A1"), Triple("nih", "c", "你好A1"),
+        )) {
+            h.start14()
+            h.code(code)
+            h.delayed {
+                if (action == "c") h.code(action, false) else h.tap(action, awaitUpdate = false)
+                assertTrue(h.state().decoding)
+                h.hold("AS", "A", wait = false)
+                h.hold("QW", "1", wait = false)
+            }
+            println("ORDER $code $action -> ${h.edit.text}")
+            assertEquals("abcde${result}f", h.edit.text.toString())
+            assertTrue(!h.state().composition.active && !h.state().decoding)
+        }
+    }
+
+    @Test fun mixedReadbackGatesLearningAndReportsRejection() = Harness().use { h ->
+        h.start14()
+        for (count in 0..3) {
+            h.open(limit = 6 + count)
+            val before = h.rows()
+            h.code("nihc")
+            h.hold("AS", "A")
+            assertEquals(1, h.input.dispatched)
+            assertEquals("abcde" + "你好A".take(count) + "f", h.edit.text.toString())
+            assertEquals(count == 3, h.rows() != before)
+            assertEquals(count < 3, h.state().notice.isNotEmpty())
+        }
+    }
+
+    @Test fun revisionSessionAndPopup() = Harness().use { h ->
+        h.start14()
+        for (end in listOf("same", "different", "hidden", "cancel")) {
+            h.tap("14小鹤 ▾")
+            val menu = h.menu()
+            assertEquals(16, menu.size)
+            when (end) {
+                "cancel" -> {
+                    h.event(MotionEvent.ACTION_DOWN, h.bounds(menu.first()))
+                    h.touch(MotionEvent.ACTION_CANCEL, 0f, 0f)
+                }
+                "hidden" -> { h.service.onWindowHidden(); h.start14() }
+                else -> { h.service.onFinishInputView(true); h.open(widthDp = 320, learn = end == "same") }
+            }
+            assertTrue(h.menu().isEmpty())
+            h.tap("BN")
+            assertEquals("B", h.state().composition.preedit)
+            h.tap("⌫")
+            val target = h.beginHold("AS", "A")
+            h.event(MotionEvent.ACTION_MOVE, target)
+            when (end) {
+                "cancel" -> h.touch(MotionEvent.ACTION_CANCEL, 0f, 0f)
+                "hidden" -> h.service.onWindowHidden()
+                else -> h.open(widthDp = 320, learn = end == "same")
+            }
+            h.event(MotionEvent.ACTION_UP, target)
+            h.drain()
+            assertEquals(0, h.input.dispatched)
+            h.start14()
+        }
+        for (code in listOf("", "ni")) {
+            h.code(code)
+            for (key in listOf("AS", "QW")) {
+                for (end in listOf(key, if (key == "AS") "DF" else "ER", "return", "outside")) {
+                    val target = h.beginHold(key, if (key == "AS") "A" else "1")
+                    assertTrue(target.top >= 0f)
+                    assertTrue(ReflectionHelpers.getField<Any?>(h.press(), "selected") == null)
+                    if (end == "return" || end == "outside") h.event(MotionEvent.ACTION_MOVE, target)
+                    when (end) {
+                        "outside" -> h.touch(MotionEvent.ACTION_UP, -20f, target.centerY())
+                        "return" -> h.event(MotionEvent.ACTION_UP, h.rect(key))
+                        else -> h.event(MotionEvent.ACTION_UP, h.rect(end))
+                    }
+                    h.drain()
+                    assertEquals(code, h.state().composition.preedit)
+                    assertEquals(0, h.input.dispatched)
+                }
+            }
+        }
+    }
+
+    @Test fun revisionDelayedUtilityAndPredictions() = Harness().use { h ->
+        h.start14()
+        h.code("n", false)
+        h.tap("，")
+        h.unchanged("n")
+        assertTrue(h.state().notice.contains("重按"))
+        h.code("i", false)
+        h.tap("清空")
+        h.unchanged("ni")
+        h.tap("⌫")
+        val clear = h.rect("清空")
+        h.event(MotionEvent.ACTION_DOWN, clear)
+        h.coordinator.accept(KeyboardAction.Pinyin('i'))
+        h.drain()
+        h.event(MotionEvent.ACTION_UP, clear)
+        h.drain()
+        h.unchanged("ni")
+        h.code("h", false)
+        h.tap("分词")
+        h.unchanged("nih")
+        h.tap("清空")
+        h.unchanged("")
+        h.swipeUp("，")
+        assertEquals("abcde。f", h.edit.text.toString())
+        for (mixed in listOf(true, false)) {
+            h.start14()
+            h.code("ni")
+            h.tap("你")
+            val predicted = h.state().predictions.first()
+            h.delayed {
+                if (mixed) h.hold("AS", "A", wait = false) else h.code("h", false)
+                h.tap(predicted, awaitUpdate = false)
+                assertEquals("abcde你f", h.edit.text.toString())
+            }
+            assertEquals(if (mixed) "abcde你Af" else "abcde你f", h.edit.text.toString())
+            assertTrue(h.state().predictions.isEmpty())
+            if (!mixed) {
+                assertEquals("h", h.state().composition.preedit)
+                h.code("c")
+                assertEquals("hc", h.state().composition.preedit)
+            }
+        }
+    }
+
+    @Test fun revisionMixedCoverage() = Harness().use { h ->
+        for (input in listOf("n", "nih", "niha", "niau", "nibv", "u", "uv", "zhongg")) {
+            h.start14(if (input == "n" || input == "nih") ChineseInputMode.FourteenXiaohe else ChineseInputMode.FourteenQuanpin)
+            h.code(input)
+            val comp = h.state().composition
+            val top = comp.candidates.firstOrNull()
+            println("PROTECTED $input ${top?.text} span=${top?.consumedUnits}")
+            assertTrue(!comp.canMix(h.state().settings.chineseMode))
+            if (input in listOf("niau", "nibv")) assertEquals(3, top?.consumedUnits)
+            val box = h.beginHold("QW", "1")
+            assertTrue(ReflectionHelpers.getField<Boolean>(h.press(), "blocked"))
+            h.event(MotionEvent.ACTION_UP, box)
+            h.drain()
+            h.unchanged(input)
+            if (input == "n") {
+                h.code("i")
+                h.tap("你")
+                assertEquals("abcde你f", h.edit.text.toString())
+            }
+            if (input in listOf("niau", "nibv")) {
+                h.tap(checkNotNull(top).text)
+                assertEquals(input.takeLast(1), h.state().composition.preedit)
+            }
+        }
+        h.start14(ChineseInputMode.Xiaohe)
+        h.tap("n")
+        h.hold("m", "？")
+        h.hold("a", "@")
+        h.swipeUp("q")
+        h.unchanged("n")
+        h.tap("i")
+        h.hold("a", "@")
+        h.hold("z", "*")
+        assertEquals("abcde你@*f", h.edit.text.toString())
+        h.start14(ChineseInputMode.T9Shuangpin)
+        h.tapDigit(8)
+        h.swipeUp("2 abc")
+        h.unchanged("8")
+        h.start14()
+        h.code("ni")
+        h.delayed { h.code("h", false); h.hold("AS", "A", wait = false) }
+        h.unchanged("nih")
+        assertTrue(h.state().notice.contains("A 未输入"))
+        h.code("c")
+        h.tap("你")
+        h.hold("AS", "A")
+        assertEquals("abcde你好Af", h.edit.text.toString())
+        h.open(limit = 8, widthDp = 320)
+        val rows = h.rows()
+        h.code("nihc")
+        h.hold("AS", "A")
+        assertEquals("abcde你好f", h.edit.text.toString())
+        assertEquals(1, h.input.dispatched)
+        assertTrue(h.state().notice.contains("截断"))
+        assertTrue(!h.state().composition.active)
+        assertEquals(rows, h.rows())
+    }
+
+    @Test fun revisionFixedTargets() = Harness().use { h ->
+        for (mode in listOf(ChineseInputMode.FourteenQuanpin, ChineseInputMode.FourteenXiaohe)) {
+            h.start14(mode)
+            val base = (mode.groups.toList() + listOf("，", "⌫")).associateWith { h.rect(it) }
+            assertEquals(16, base.size)
+            fun verify(stage: String) {
+                for ((label, rect) in base) {
+                    h.event(MotionEvent.ACTION_DOWN, rect)
+                    val hit = ReflectionHelpers.getField<Any>(h.press(), "key")
+                    assertEquals(rect, h.bounds(hit))
+                    if (label == "，") assertTrue(ReflectionHelpers.getField<Any>(hit, "action") is KeyboardAction.Utility)
+                    else assertEquals(label, h.label(hit))
+                    println("HIT $mode $stage $label ${rect.centerX()},${rect.centerY()} -> ${h.label(hit)}")
+                    h.touch(MotionEvent.ACTION_CANCEL, 0f, 0f)
+                }
+            }
+            verify("idle")
+            h.code("ni")
+            verify("ni")
+            h.tap("选音 ▾")
+            h.tap("ni")
+            assertEquals("ni", h.state().composition.locks[0])
+            verify("locked")
+            h.tap("⌫")
+            verify("deleted")
+        }
+    }
+
     @Test fun clearBeforeFirstRenderDropsPendingDigit() = Harness().use { keyboard ->
         keyboard.open()
         keyboard.tap("8 tuv", awaitUpdate = false)
@@ -108,7 +491,7 @@ open class ProductionCommitTest {
         h.tap("丿")
         h.tap("说服") { key ->
             val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
-            select == KeyboardAction.Select(rawIndex, candidates[rawIndex]) &&
+            select == KeyboardAction.Select(rawIndex, candidates[rawIndex], h.state().inputVersion) &&
                 ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
         }
         assertEquals("abcde说服f", h.edit.text.toString())
@@ -163,7 +546,7 @@ open class ProductionCommitTest {
             }
             assertTrue(h.strokeLabels().isEmpty())
             h.tap(target.value.text) { key ->
-                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(target.index, target.value)
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(target.index, target.value, h.state().inputVersion)
             }
             assertEquals("abcde${target.value.text}f", h.edit.text.toString())
             assertTrue(h.state().composition.digits.isEmpty())
@@ -181,7 +564,7 @@ open class ProductionCommitTest {
         h.tap("∨")
         h.tap("丿")
         h.tap(segment.value.text) { key ->
-            ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(segment.index, segment.value)
+            ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(segment.index, segment.value, h.state().inputVersion)
         }
         assertEquals("abcde中国f", h.edit.text.toString())
         assertEquals("8146".repeat(3), h.state().composition.digits.joinToString(""))
@@ -199,29 +582,102 @@ open class ProductionCommitTest {
         assertEquals("abcde中国f", h.edit.text.toString())
         assertEquals(listOf("中国\tzhong guo\t1"), h.rows())
 
-        // 2. Cycle to T9Quanpin ("九宫全拼 ▾"): type 94664486 -> "中国"
-        h.tap("天枢双拼 ▾")
+        // 2. Select T9Quanpin ("九宫全拼 ▾"): type 94664486 -> "中国"
+        h.chooseMode(ChineseInputMode.T9Quanpin)
         "94664486".forEach { h.tapDigit(it.digitToInt()) }
         h.tap("中国")
         assertEquals("abcde中国中国f", h.edit.text.toString())
 
-        // 3. Cycle to QwertyQuanpin ("26全拼 ▾"): type "zhongguo" -> "中国"
-        h.tap("九宫全拼 ▾")
+        // 3. Select QwertyQuanpin ("26全拼 ▾"): type "zhongguo" -> "中国"
+        h.chooseMode(ChineseInputMode.QwertyQuanpin)
         "zhongguo".forEach { h.tap(it.toString()) }
         h.tap("空格")
         assertEquals("abcde中国中国中国f", h.edit.text.toString())
 
-        h.tap("26全拼 ▾")
+        h.chooseMode(ChineseInputMode.Xiaohe)
         assertEquals(ChineseInputMode.Xiaohe, h.state().settings.chineseMode)
         assertTrue(h.state().settings.shuangpinHints)
-        h.tap("小鹤 ▾")
+        h.chooseMode(ChineseInputMode.FourteenQuanpin)
         assertEquals(ChineseInputMode.FourteenQuanpin, h.state().settings.chineseMode)
-        h.tap("14全拼 ▾")
+        h.chooseMode(ChineseInputMode.FourteenXiaohe)
         assertEquals(ChineseInputMode.FourteenXiaohe, h.state().settings.chineseMode)
-        h.tap("14小鹤 ▾")
+        h.chooseMode(ChineseInputMode.T9Shuangpin)
         h.typePhrase()
         h.tap("中国")
         assertEquals("abcde中国中国中国中国f", h.edit.text.toString())
+    }
+
+    @Test fun utilityKeyFollowsCompositionAndSettings() = Harness().use { h ->
+        h.open()
+        for (mode in listOf(ChineseInputMode.FourteenXiaohe, ChineseInputMode.Xiaohe)) {
+            h.chooseMode(mode)
+            assertTrue(h.keys().none { h.label(it) == "助记" })
+            val count = h.input.dispatched
+            h.tap("，")
+            assertEquals(count + 1, h.input.dispatched)
+            assertTrue(h.edit.text.toString().endsWith("，f"))
+            val first = if (mode.isFourteen) "BN" else "n"
+            h.tap(first)
+            h.tap("清空")
+            assertTrue(!h.state().composition.active)
+            h.tap(first)
+            h.tap(if (mode.isFourteen) "UI" else "i")
+            h.tap("分词")
+            assertTrue(h.state().composition.preedit.endsWith("'"))
+            h.tap("⌫")
+            h.tap("⌫")
+            h.tap("清空")
+            assertEquals(count + 1, h.input.dispatched)
+        }
+    }
+
+    @Test fun mixedSelectionAndMenu() = Harness().use { h ->
+        h.open(widthDp = 320, learn = false)
+        for (mode in ChineseInputMode.entries) h.chooseMode(mode)
+        h.chooseMode(ChineseInputMode.FourteenXiaohe)
+        fun active(label: String): Set<String> = ReflectionHelpers.getField(
+            h.keys().first { h.label(it) == label }, "activeFinals"
+        )
+        assertTrue(active("AS").isEmpty())
+        h.tap("BN", swipe = -1)
+        assertTrue(active("AS").isEmpty())
+        assertEquals(setOf("an", "ing"), active("JK"))
+        h.tap("⌫")
+        h.tap("AS", swipe = -1)
+        assertEquals(setOf("ai"), active("UI"))
+        h.tap("⌫")
+        h.hold("AS", "A", cancel = true)
+        assertEquals("abcdef", h.edit.text.toString())
+        h.tap("BN")
+        assertEquals(setOf("ong"), active("AS"))
+        h.hold("AS", "A")
+        assertEquals("B", h.state().composition.preedit)
+        assertEquals("abcdef", h.edit.text.toString())
+        h.tap("14小鹤 ▾")
+        h.tap("14小鹤 ▾")
+        assertEquals("B", h.state().composition.preedit)
+        h.tap("⌫")
+        h.tap("BN", swipe = 1)
+        h.tap("UI", swipe = 1)
+        h.tap("GH", swipe = 1)
+        h.tap("CV", awaitUpdate = false, swipe = -1)
+        h.hold("AS", "A")
+        h.hold("QW", "1")
+        assertEquals("abcde你好A1f", h.edit.text.toString())
+        assertEquals(2, h.input.dispatched)
+        listOf("UI", "UI", "JK", "OP").forEach { h.tap(it, awaitUpdate = false) }
+        h.drain()
+        h.tap("世界")
+        assertEquals("abcde你好A1世界f", h.edit.text.toString())
+        assertTrue(h.rows().isEmpty())
+        h.tap("BN")
+        h.chooseMode(ChineseInputMode.Microsoft)
+        assertTrue(!h.state().composition.active)
+        h.hold("q", "Q")
+        h.chooseMode(ChineseInputMode.T9Shuangpin)
+        h.hold("1", "0")
+        h.hold("9 wxyz", "Z")
+        assertEquals("abcde你好A1世界Q0Zf", h.edit.text.toString())
     }
 
     @Test fun fourteenTapSwipeLockStrokeAndLearningGate() = Harness().use { harness ->
@@ -249,10 +705,14 @@ open class ProductionCommitTest {
             harness.tap(labels.first())
             if (mode.isShuangpin14) {
                 val next = harness.keys().first { harness.label(it) == labels[1] }
-                assertTrue(ReflectionHelpers.getField(next, "accent"))
-                harness.tap("助记")
+                assertEquals(false, ReflectionHelpers.getField<Boolean>(next, "accent"))
+                val finals = ReflectionHelpers.getField<Set<String>>(next, "activeFinals")
+                if (code.startsWith("M")) assertTrue("ing" in finals) else assertTrue("i" !in finals)
+                prefs.toggleShuangpinHints()
+                harness.drain()
                 assertEquals(false, harness.state().settings.shuangpinHints)
-                harness.tap("助记")
+                prefs.toggleShuangpinHints()
+                harness.drain()
             }
             labels.drop(1).forEach { harness.tap(it) }
             assertEquals(code, harness.state().composition.preedit)
@@ -269,6 +729,7 @@ open class ProductionCommitTest {
         harness.tap("BN", swipe = 1)
         harness.tap("UI", swipe = 1)
         assertEquals("ni", harness.state().composition.preedit)
+        harness.tap("选音 ▾")
         harness.tap("ni") { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock }
         assertEquals("ni", harness.state().composition.locks[0])
         harness.tap("GH")
@@ -302,9 +763,10 @@ open class ProductionCommitTest {
             assertEquals(';' in code, harness.keys().any { harness.label(it) == ";" })
             harness.tap("m")
             val finalKey = harness.keys().first { harness.label(it) == code[1].toString() }
-            assertTrue(ReflectionHelpers.getField(finalKey, "accent"))
-            assertEquals("ing", ReflectionHelpers.getField<String>(finalKey, "hint"))
-            harness.tap("助记")
+            assertEquals(false, ReflectionHelpers.getField<Boolean>(finalKey, "accent"))
+            assertEquals(setOf("ing"), ReflectionHelpers.getField<Set<String>>(finalKey, "activeFinals"))
+            prefs.toggleShuangpinHints()
+            harness.drain()
             assertEquals(false, ImePreferences(context).settings().shuangpinHints)
             assertEquals("m", harness.state().composition.preedit)
             code.drop(1).forEach { harness.tap(it.toString()) }
@@ -312,7 +774,8 @@ open class ProductionCommitTest {
             assertEquals("abcdef", harness.edit.text.toString())
             harness.tap("⌫")
             assertEquals(code.dropLast(1), harness.state().composition.preedit)
-            harness.tap("助记")
+            prefs.toggleShuangpinHints()
+            harness.drain()
             harness.tap(code.last().toString())
             harness.tap("明天")
             assertEquals("abcde明天f", harness.edit.text.toString())
@@ -329,7 +792,7 @@ open class ProductionCommitTest {
         prefs.setChineseMode(ChineseInputMode.QwertyQuanpin)
         harness.drain()
         assertTrue(harness.keys().none { harness.label(it) == ";" })
-        harness.tap("26全拼 ▾")
+        harness.chooseMode(ChineseInputMode.Microsoft)
         assertEquals(ChineseInputMode.Microsoft, harness.state().settings.chineseMode)
         harness.tap("m")
         prefs.setChineseMode(ChineseInputMode.Sogou)
@@ -341,8 +804,8 @@ open class ProductionCommitTest {
 
     @Test fun expandedGridCommitsDeepCandidateFromTheProductionDictionary() = Harness().use { h ->
         h.open()
-        h.tap("天枢双拼 ▾")
-        h.tap("九宫全拼 ▾")
+        h.chooseMode(ChineseInputMode.T9Quanpin)
+        h.chooseMode(ChineseInputMode.QwertyQuanpin)
         "shi".forEach { h.tap(it.toString()) }
         val candidates = h.state().composition.candidates
         assertTrue("Expected a deep homophone list", candidates.size > 100)
@@ -351,7 +814,7 @@ open class ProductionCommitTest {
         h.tap("∨")
         h.tap(candidate.text) { key ->
             ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll" &&
-                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(index, candidate)
+                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(index, candidate, h.state().inputVersion)
         }
         assertEquals("abcde${candidate.text}f", h.edit.text.toString())
         assertEquals(1, h.input.dispatched)
@@ -511,10 +974,10 @@ open class ProductionCommitTest {
     private class Harness : AutoCloseable {
         private val app = RuntimeEnvironment.getApplication()
         private val controller = Robolectric.buildService(MigalaInputMethodService::class.java).create()
-        private val service = controller.get()
-        private val coordinator = ReflectionHelpers.getField<InputSessionCoordinator>(service, "coordinator")
+        val service = controller.get()
+        val coordinator = ReflectionHelpers.getField<InputSessionCoordinator>(service, "coordinator")
         private val worker = ReflectionHelpers.getField<ExecutorService>(coordinator, "worker")
-        private val view = service.onCreateInputView() as KeyboardHost
+        val view = service.onCreateInputView() as KeyboardHost
         lateinit var edit: EditText
         lateinit var input: CountingConnection
 
@@ -567,6 +1030,87 @@ open class ProductionCommitTest {
         }.map(::label)
 
         fun state(): KeyboardUiState = ReflectionHelpers.getField(coordinator, "state")
+
+        fun chooseMode(mode: ChineseInputMode) {
+            tap("${state().settings.chineseMode.shortLabel} ▾")
+            val menu = ReflectionHelpers.getField<List<Any>>(view.getChildAt(0), "modeMenu")
+            assertEquals(16, menu.size)
+            assertEquals(1, menu.count { ReflectionHelpers.getField<Boolean>(it, "accent") })
+            val item = menu.single { ReflectionHelpers.getField<KeyboardAction>(it, "action") == KeyboardAction.SetMode(mode) }
+            val rect = ReflectionHelpers.getField<RectF>(item, "bounds")
+            touch(MotionEvent.ACTION_DOWN, rect.centerX(), rect.centerY())
+            touch(MotionEvent.ACTION_UP, rect.centerX(), rect.centerY())
+            drain()
+            assertEquals(mode, state().settings.chineseMode)
+        }
+
+        fun start14(mode: ChineseInputMode = ChineseInputMode.FourteenXiaohe) {
+            val prefs = ImePreferences(app)
+            prefs.setChineseMode(mode)
+            prefs.setOneHanded(OneHandedMode.Right)
+            open(widthDp = 320)
+        }
+
+        fun code(input: String, wait: Boolean = true) {
+            for (ch in input) {
+                val group = state().settings.chineseMode.groups.first { ch.uppercaseChar() in it }
+                val swipe = if (group.length == 1) 0 else if (group.first() == ch.uppercaseChar()) -1 else 1
+                tap(group, awaitUpdate = wait, swipe = swipe)
+            }
+        }
+
+        fun unchanged(code: String) {
+            assertEquals(code, state().composition.preedit)
+            assertEquals("abcdef", edit.text.toString())
+            assertEquals(0, input.dispatched)
+        }
+
+        fun delayed(block: () -> Unit) {
+            val gate = java.util.concurrent.CountDownLatch(1)
+            worker.execute { gate.await(10, TimeUnit.SECONDS) }
+            try { block() } finally { gate.countDown() }
+            repeat(3) { drain() }
+        }
+
+        fun menu(): List<Any> = ReflectionHelpers.getField(view.getChildAt(0), "modeMenu")
+        fun press(): Any = ReflectionHelpers.getField(view.getChildAt(0), "press")
+        fun bounds(key: Any): RectF = ReflectionHelpers.getField(key, "bounds")
+        fun rect(name: String) = bounds(keys().first { label(it) == name })
+        fun event(action: Int, rect: RectF) = touch(action, rect.centerX(), rect.centerY())
+
+        fun swipeUp(name: String) {
+            val key = RectF(rect(name))
+            event(MotionEvent.ACTION_DOWN, key)
+            key.offset(0f, -30 * app.resources.displayMetrics.density)
+            event(MotionEvent.ACTION_MOVE, key)
+            event(MotionEvent.ACTION_UP, key)
+            drain()
+        }
+
+        fun beginHold(label: String, value: String): RectF {
+            val child = view.getChildAt(0)
+            val rect = ReflectionHelpers.getField<RectF>(keys().first { label(it) == label }, "bounds")
+            touch(MotionEvent.ACTION_DOWN, rect.centerX(), rect.centerY())
+            val active = ReflectionHelpers.getField<Any>(child, "press")
+            // Detached Robolectric hosts lack a ViewRoot to run View.postDelayed.
+            ReflectionHelpers.getField<Runnable>(child, "secondaryHold").run()
+            val choices = ReflectionHelpers.getField<List<Any>>(active, "choices")
+            return bounds(choices.single { label(it) == value })
+        }
+
+        fun hold(label: String, value: String, cancel: Boolean = false, wait: Boolean = true) {
+            val box = beginHold(label, value)
+            val x = if (cancel) -20f else box.centerX()
+            touch(MotionEvent.ACTION_MOVE, x, box.centerY())
+            touch(MotionEvent.ACTION_UP, x, box.centerY())
+            if (wait) drain()
+        }
+
+        fun touch(action: Int, x: Float, y: Float) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, x, y, 0)
+            try { assertTrue(view.getChildAt(0).dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
 
         fun tap(label: String, awaitUpdate: Boolean = true, swipe: Int = 0, matches: (Any) -> Boolean = { true }) {
             val child = view.getChildAt(0)

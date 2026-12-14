@@ -23,6 +23,9 @@ interface KeyboardPanelProvider {
 }
 
 abstract class KeyboardPanelView(context: Context) : View(context) {
+    var captureCandidatePosition: (() -> (() -> Boolean))? = null
+    var captureMixedPosition: () -> MixedPosition? = { null }
+    open fun finishInputView() = Unit
     abstract fun render(state: KeyboardUiState)
 }
 

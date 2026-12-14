@@ -90,7 +90,8 @@ class MigalaInputMethodService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        return KeyboardHost(this, defaultKeyboardPanels(), ::handleKeyboardAction).also {
+        return KeyboardHost(this, defaultKeyboardPanels(), ::handleKeyboardAction,
+            coordinator::captureCandidatePosition, coordinator::captureMixedPosition).also {
             host = it
             coordinator.refresh()
         }
@@ -183,19 +184,11 @@ class MigalaInputMethodService : InputMethodService() {
                 stopVoice()
                 requestHideSelf(0)
             }
-            KeyboardAction.TogglePinyin -> {
-                if (voiceRun != null && !stoppingVoice) stopVoice()
-                preferences.cycleChineseMode()
-                coordinator.settings(preferences.settings())
-            }
-            KeyboardAction.ToggleShuangpinHints -> {
-                preferences.toggleShuangpinHints()
-                coordinator.settings(preferences.settings())
-            }
             is KeyboardAction.SetMode -> {
                 if (voiceRun != null && !stoppingVoice) stopVoice()
                 preferences.setChineseMode(action.mode)
                 coordinator.settings(preferences.settings())
+                coordinator.accept(KeyboardAction.Switch(action.mode.panelId))
             }
             is KeyboardAction.SetOneHanded -> {
                 preferences.setOneHanded(action.mode)
@@ -354,6 +347,7 @@ class MigalaInputMethodService : InputMethodService() {
 
     override fun onWindowHidden() {
         stopVoice()
+        coordinator.finish()
         super.onWindowHidden()
     }
 

@@ -139,7 +139,7 @@ class MainActivity : Activity() {
 
         // 2. Sandbox Card
         content.addView(card("输入测试沙盒") { card ->
-            card.addView(text("支持九宫格和全键盘的全拼、双拼。在下方选择全键双拼方案，试试小鹤双拼 vsgo 输入「中国」。点键盘上的「助记」可隐藏提示。", 13.5f).apply {
+            card.addView(text("支持九宫格和全键盘的全拼、双拼。在下方选择全键双拼方案，试试小鹤双拼 vsgo 输入「中国」。可在下方「双拼键帽助记」设置中隐藏提示。", 13.5f).apply {
                 setTextColor(secondaryText)
             })
             card.addView(field("普通文本（可在此实测打字与 AI 重排）", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH))

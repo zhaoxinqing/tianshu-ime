@@ -45,10 +45,9 @@ internal class ImePreferences(context: Context) {
             .apply()
     }
 
-    fun cycleChineseMode() {
-        val last = ChineseInputMode.fromCode(preferences.getInt(LastShuangpin, ChineseInputMode.Xiaohe.nativeCode))
-        setChineseMode(settings().chineseMode.next(last))
-    }
+    fun lastShuangpin(): ChineseInputMode = ChineseInputMode.fromCode(
+        preferences.getInt(LastShuangpin, ChineseInputMode.Xiaohe.nativeCode)
+    ).takeIf { it.isShuangpin26 } ?: ChineseInputMode.Xiaohe
 
     fun toggleShuangpinHints() {
         preferences.edit().putBoolean(ShuangpinHints, !settings().shuangpinHints).apply()
