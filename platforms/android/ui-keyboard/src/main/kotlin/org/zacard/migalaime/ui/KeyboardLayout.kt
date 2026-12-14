@@ -24,6 +24,7 @@ internal data class Key(
     val secondaryAction: KeyboardAction? = null,
     val hint: String = "",
     val activeFinals: Set<String> = emptySet(),
+    val showingFinals: Boolean = false,
     val cornerHint: String = "",
     val gesture: Gesture = Gesture.Tap,
     val control: String = "",
@@ -38,28 +39,10 @@ const val KEYBOARD_HEADER_DP = 50
 const val KEYBOARD_BODY_DP = 216
 private const val PREEDIT_DP = 14
 
-internal data class StrokeFilter(val strokes: List<Int> = emptyList()) {
-    val active: Boolean get() = strokes.isNotEmpty()
-
-    fun afterControl(control: String, syllables: Int): StrokeFilter = when (control) {
-        "stroke_undo" -> StrokeFilter(strokes.dropLast(1))
-        "stroke_clear", "stroke_clear_empty" -> StrokeFilter()
-        else -> {
-            val stroke = control.takeIf { it.startsWith("stroke:") }?.substringAfter(":")?.toIntOrNull()
-            if (stroke != null && stroke in 1..5 && strokes.size < syllables) StrokeFilter(strokes + stroke) else this
-        }
-    }
-}
-
-internal fun Composition.supportsStrokeFilter(mode: ChineseInputMode): Boolean =
-    syllableCount > 0 && ((mode == ChineseInputMode.T9Shuangpin && digits.size >= 2 && digits.size % 2 == 0) ||
-        (mode.isShuangpin14 && preedit.count { it != '\'' } == syllableCount * 2))
-
 internal class KeyboardLayout(
     private val dp: Float,
     private val expandedCandidateWidth: (String, Boolean) -> Float,
     private val expandedCandidateHeight: (String, Boolean, Float) -> Float,
-    private val candidateStrokes: (String, Int) -> Int,
 ) {
     private val keys = mutableListOf<Key>()
     private var hintMode: ChineseInputMode? = null
@@ -72,9 +55,6 @@ internal class KeyboardLayout(
         private set
     var gridLimit = 0f
         private set
-    private var strokeCandidates: List<Candidate>? = null
-    private var strokeQuery: Pair<StrokeFilter, Int>? = null
-    private var strokeIndices = emptyList<Int>()
 
     private val t9Labels = listOf("1", "2 abc", "3 def", "4 ghi", "5 jkl", "6 mno", "7 pqrs", "8 tuv", "9 wxyz")
     private val t9QuanpinHints = listOf("分词", "", "", "", "", "", "", "", "")
@@ -179,20 +159,12 @@ internal class KeyboardLayout(
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
-        strokeFilter: StrokeFilter = StrokeFilter(),
         candidateWidth: (String) -> Float,
     ): List<Key> {
         keys.clear()
         sideLimit = 0f
         stripLimit = 0f
         gridLimit = 0f
-        if (!expanded || !strokeFilter.active || !Panels.isChinese(panel) ||
-            !state.composition.supportsStrokeFilter(state.settings.chineseMode) || state.voiceStatus.isNotEmpty()) {
-            strokeCandidates = null
-            strokeQuery = null
-            strokeIndices = emptyList()
-        }
-
         val oneHanded = state.settings.oneHanded
         val useOneHanded = oneHanded != OneHandedMode.Off && width >= 260 * dp
         val activeWidth = if (useOneHanded) width * 0.82f else width
@@ -202,8 +174,8 @@ internal class KeyboardLayout(
             voicePanel(activeWidth, height, state)
         } else {
             when (panel) {
-                Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, strokeFilter, candidateWidth)
-                Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, sideOffset, stripOffset, gridOffset, strokeFilter, candidateWidth)
+                Panels.Chinese -> chinese(activeWidth, height, state, expanded, sideOffset, stripOffset, gridOffset, candidateWidth)
+                Panels.FullPinyin -> fullPinyin(activeWidth, height, state, expanded, shift, sideOffset, stripOffset, gridOffset, candidateWidth)
                 Panels.English -> english(activeWidth, height, state, expanded, shift, stripOffset, gridOffset, candidateWidth)
                 Panels.Number -> number(activeWidth, height, state, sideOffset)
                 Panels.Symbols -> symbols(activeWidth, height, state, symbolTab)
@@ -368,7 +340,6 @@ internal class KeyboardLayout(
         stripOffset: Float,
         gridOffset: Float,
         gridLeft: Float = 0f,
-        strokeFilter: StrokeFilter? = null,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty()) {
@@ -433,9 +404,7 @@ internal class KeyboardLayout(
                 control = "mode_icon", plain = true)
         }
         val candidates = state.composition.candidates
-        val indices: Iterable<Int> = if (expanded && strokeFilter != null && strokeFilter.active) {
-            filteredIndices(candidates, strokeFilter, state.composition.syllableCount)
-        } else candidates.indices
+        val indices = candidates.indices
         if (candidates.isNotEmpty()) {
             val edge = (width - 42 * dp - menuWidth).coerceAtLeast(0f)
             val strip = RectF(0f, 0f, edge, headerHeight)
@@ -479,9 +448,7 @@ internal class KeyboardLayout(
             )
         }
         if (expanded && candidates.isNotEmpty()) {
-            val gridTop = if (strokeFilter != null) {
-                buildStrokeControls(gridLeft, width, strokeFilter, state.composition.syllableCount)
-            } else headerHeight
+            val gridTop = headerHeight
             val viewport = RectF(gridLeft, gridTop, width, height)
             val availableWidth = viewport.width().coerceAtLeast(1f)
             val minHeight = 42 * dp
@@ -533,90 +500,10 @@ internal class KeyboardLayout(
                 key.bounds.offset(0f, -offset)
                 if (key.bounds.bottom > viewport.top && key.bounds.top < viewport.bottom) keys += key
             }
-            if (indices.none()) {
-                keys += Key(
-                    "无匹配 · 清除筛选",
-                    RectF(gridLeft, gridTop, width, minOf(height, gridTop + 48 * dp)),
-                    control = "stroke_clear_empty",
-                    plain = true,
-                )
-            }
             keys += Key("", viewport, gesture = Gesture.GridScroll, control = "candidate_grid_background")
             return true
         }
         return false
-    }
-
-    private fun filteredIndices(candidates: List<Candidate>, filter: StrokeFilter, syllables: Int): List<Int> {
-        val query = filter to syllables
-        if (strokeCandidates === candidates && strokeQuery == query) return strokeIndices
-        val matched = mutableListOf<Int>()
-        val unknown = mutableListOf<Int>()
-        val segmented = mutableListOf<Int>()
-        val masks = filter.strokes.map { 1 shl (it - 1) }
-        candidates.forEachIndexed { index, candidate ->
-            if (candidate.kind == CandidateKind.Extension) return@forEachIndexed
-            // Partial candidates remain available for segmented input.
-            if (candidate.kind == CandidateKind.Prefix || candidate.consumedSyllables < syllables) {
-                segmented += index
-                return@forEachIndexed
-            }
-            // A full-span candidate can still have a reading that does not map one-to-one to its text.
-            if (candidate.consumedSyllables != syllables || candidate.text.codePointCount(0, candidate.text.length) != syllables) {
-                unknown += index
-                return@forEachIndexed
-            }
-            var allKnown = true
-            for ((slot, mask) in masks.withIndex()) {
-                val strokes = candidateStrokes(candidate.text, slot)
-                if (strokes == 0) allKnown = false
-                else if (strokes and mask == 0) return@forEachIndexed
-            }
-            if (allKnown) matched += index else unknown += index
-        }
-        strokeCandidates = candidates
-        strokeQuery = query
-        strokeIndices = matched + unknown + segmented
-        return strokeIndices
-    }
-
-    private fun buildStrokeControls(left: Float, right: Float, filter: StrokeFilter, syllables: Int): Float {
-        val rowHeight = 48 * dp
-        val labels = listOf("㇐", "丨", "丿", "丶", "𠃍")
-        fun add(label: String, start: Float, end: Float, row: Int, control: String, selected: Boolean = false) {
-            val top = headerHeight + row * rowHeight
-            keys += Key(label, RectF(start, top, end, top + rowHeight), control = control, plain = true, accent = selected)
-        }
-        val count = filter.strokes.size
-        val summary = (if (count > 3) "…" else "") + filter.strokes.takeLast(3).joinToString("") { labels[it - 1] }
-        val available = right - left
-        val clearLeft = right - maxOf(rowHeight, available * 0.3f)
-        if (count >= syllables) {
-            add("$summary · 撤销", left, clearLeft, 0, "stroke_undo", selected = true)
-            add("清除", clearLeft, right, 0, "stroke_clear")
-            return headerHeight + rowHeight
-        }
-        val slotLabel = "第${count + 1}字"
-        val status = if (filter.active) "${slotLabel} $summary ↶" else "首笔 · $slotLabel"
-        val statusControl = if (filter.active) "stroke_undo" else "stroke_status"
-        if (available >= rowHeight * labels.size) {
-            add(status, left, if (filter.active) clearLeft else right, 0, statusControl, selected = filter.active)
-            if (filter.active) add("清除", clearLeft, right, 0, "stroke_clear")
-            val step = available / labels.size
-            labels.forEachIndexed { i, label ->
-                add(label, left + i * step, left + (i + 1) * step, 1, "stroke:${i + 1}")
-            }
-        } else {
-            // Keep the five touch targets across two rows on narrow one-handed layouts.
-            val step = available / 3
-            val compactStatus = if (filter.active) "$slotLabel ↶" else slotLabel
-            add(compactStatus, left, left + step, 0, statusControl, selected = filter.active)
-            labels.forEachIndexed { i, label ->
-                val column = (i + 1) % 3
-                add(label, left + column * step, left + (column + 1) * step, (i + 1) / 3, "stroke:${i + 1}")
-            }
-        }
-        return headerHeight + rowHeight * 2
     }
 
     private data class SideItem(
@@ -649,7 +536,6 @@ internal class KeyboardLayout(
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
-        strokeFilter: StrokeFilter,
         candidateWidth: (String) -> Float,
     ) {
         val top = headerHeight
@@ -682,9 +568,8 @@ internal class KeyboardLayout(
         val sideHeight = if (expanded && composition.candidates.isNotEmpty()) row * 4 else row * 3
         sideKeys(padSideToFour(rawSide), x[1], top, sideHeight, sideOffset, 4)
 
-        val visibleStrokeFilter = strokeFilter.takeIf { composition.supportsStrokeFilter(state.settings.chineseMode) }
         if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset,
-                gridLeft = x[1], strokeFilter = visibleStrokeFilter, candidateWidth = candidateWidth)) return
+                gridLeft = x[1], candidateWidth = candidateWidth)) return
 
         fun cell(column: Int, line: Int, lines: Int = 1) =
             RectF(x[column], top + line * row, x[column + 1], top + (line + lines) * row)
@@ -758,7 +643,6 @@ internal class KeyboardLayout(
         sideOffset: Float,
         stripOffset: Float,
         gridOffset: Float,
-        strokeFilter: StrokeFilter,
         candidateWidth: (String) -> Float,
     ) {
         val top = headerHeight
@@ -766,7 +650,7 @@ internal class KeyboardLayout(
         val mode = state.settings.chineseMode
         val composition = state.composition
         val readings = mode.isFourteen && composition.pinyinChoices.isNotEmpty() && composition.candidates.isNotEmpty()
-        if (readings && !strokeFilter.active) {
+        if (readings) {
             keys += Key(if (expanded) "收起 ▴" else "选音 ▾", RectF(0f, 0f, 46 * dp, preeditHeight), control = "readings")
         }
         // Only the expanded candidate grid shares space with the reading list.
@@ -778,7 +662,7 @@ internal class KeyboardLayout(
             sideKeys(items, side, top, row * 4, sideOffset, minOf(4, items.size))
         }
         if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, gridLeft = side,
-                strokeFilter = strokeFilter.takeIf { composition.supportsStrokeFilter(mode) }, candidateWidth = candidateWidth)) return
+                candidateWidth = candidateWidth)) return
         val double = mode.isLetterShuangpin
         if (double && hintMode != mode) {
             qwertyHints = JSONObject(MigalaNative.qwertyHints(mode))
@@ -793,13 +677,14 @@ internal class KeyboardLayout(
         fun mnemonic(token: Char, key: Key): Key {
             if (idle == null) return key
             val parts = idle.optString(token.toString()).split('/', '·', '\n').filter { it.isNotEmpty() }.distinct()
-            val valid = legal?.optString(token.toString()).orEmpty().split('/').filter { it.isNotEmpty() }
+            if (legal != null) {
+                // Keep the original label and action for grouped taps, directional swipes and holds.
+                val valid = legal.optString(token.toString()).split('/').filter { it.isNotEmpty() }.distinct()
+                return key.copy(hint = valid.joinToString(" "), activeFinals = valid.toSet(), showingFinals = true)
+            }
             val finals = parts.filterNot { it in onsets }.toMutableList()
-            // Zero-initial codes can add a final absent from this key's normal mapping.
-            val active = valid.map { if (it == "ue" && "üe" in finals) "üe" else it }.toSet()
-            finals.addAll(active - finals.toSet())
             if (mode.isFourteen) finals.removeAll { it.length == 1 && it[0] in "aeiouü" }
-            return key.copy(hint = finals.joinToString(" "), activeFinals = active.intersect(finals.toSet()),
+            return key.copy(hint = finals.joinToString(" "),
                 cornerHint = parts.filter { it in onsets }.joinToString(" "))
         }
         fun utilityKey(bounds: RectF): Key {

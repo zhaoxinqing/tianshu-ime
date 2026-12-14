@@ -20,6 +20,7 @@ internal class KeyboardHost(
     private val onAction: (KeyboardAction) -> Unit,
     private val captureCandidatePosition: (() -> (() -> Boolean))? = null,
     private val captureMixedPosition: () -> MixedPosition? = { null },
+    private val beginCursorDrag: () -> ((Int) -> Boolean)? = { null },
     private val transformer: KeyboardFrameTransformer = KeyboardFrameTransformer { frame, _ -> frame },
 ) : ViewGroup(context) {
     private val panels = providers.associateBy { it.panelId }
@@ -38,6 +39,7 @@ internal class KeyboardHost(
             view = provider.createView(context, keyboardTheme(context, currentTheme), onAction).also {
                 it.captureCandidatePosition = captureCandidatePosition
                 it.captureMixedPosition = captureMixedPosition
+                it.beginCursorDrag = beginCursorDrag
                 addView(it)
             }
             panelId = panel

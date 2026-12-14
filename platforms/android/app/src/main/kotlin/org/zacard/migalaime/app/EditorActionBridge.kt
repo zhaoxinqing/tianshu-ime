@@ -389,6 +389,73 @@ internal class EditorActionBridge(
         if (selection.known) predict((selection.first - units).coerceAtLeast(0))
     }
 
+    // Keep the gesture bound to its DOWN position. A legacy extracted-text
+    // snapshot can provide absolute selection even when callbacks are late.
+    private fun dragContext(input: InputConnection): EditorContext? {
+        val window = 256
+        if (Build.VERSION.SDK_INT >= 31) {
+            val around = input.getSurroundingText(window, window, 0)
+            if (around != null && around.offset >= 0) {
+                val first = minOf(around.selectionStart, around.selectionEnd)
+                val last = maxOf(around.selectionStart, around.selectionEnd)
+                if (first < 0 || last > around.text.length || last > Int.MAX_VALUE - around.offset) return null
+                return EditorContext(around.text.subSequence(maxOf(0, first - window), first).toString(),
+                    around.text.subSequence(last, last + minOf(window, around.text.length - last)).toString(),
+                    Range(first + around.offset, last + around.offset), true)
+            }
+        }
+        val request = android.view.inputmethod.ExtractedTextRequest().apply { hintMaxChars = window * 2 }
+        val extracted = input.getExtractedText(request, 0) ?: return null
+        val text = extracted.text ?: return null
+        val first = minOf(extracted.selectionStart, extracted.selectionEnd)
+        val last = maxOf(extracted.selectionStart, extracted.selectionEnd)
+        if (first < 0 || last > text.length || extracted.startOffset !in 0..(Int.MAX_VALUE - last)) return null
+        return EditorContext(text.subSequence(maxOf(0, first - window), first).toString(),
+            text.subSequence(last, last + minOf(window, text.length - last)).toString(),
+            Range(first + extracted.startOffset, last + extracted.startOffset), true)
+    }
+
+    fun beginCursorDrag(): ((Int) -> Boolean)? {
+        if (route.privateInput || composingOnKeyboard || reportedComposing) return null
+        val input = activeConnection() ?: return null
+        var expected = try { dragContext(input) } catch (_: RuntimeException) { null } ?: return null
+        val boundaries = android.icu.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        return move@{ delta ->
+            if (!isCurrent() || reportedComposing || composingOnKeyboard) return@move false
+            try {
+                val current = dragContext(input) ?: return@move false
+                if (expected != current || !isCurrent()) return@move false
+                val left = delta < 0
+                val range = current.selection
+                val text = if (left) current.before else current.after
+                boundaries.setText(text)
+                var local = if (left) boundaries.last() else boundaries.first()
+                val steps = kotlin.math.abs(delta.coerceIn(-128, 128)) - if (current.selected) 1 else 0
+                repeat(steps.coerceAtLeast(0)) {
+                    val next = if (left) boundaries.previous() else boundaries.next()
+                    if (next != android.icu.text.BreakIterator.DONE) local = next
+                }
+                // Never land on an ambiguous clipped edge of a long cluster.
+                if (text.length == 256 && local == (if (left) 0 else text.length)) return@move false
+                val target = if (left) range.first - (text.length - local) else range.last + local
+                if (target < 0) return@move false
+                if (!current.selected && target == range.first) return@move true
+                val previous = selection
+                predict(target) // callbacks can be synchronous
+                if (!input.setSelection(target, target) || !isCurrent()) {
+                    selection = previous
+                    expectedSelections.remove(Range(target, target))
+                    return@move false
+                }
+                writes = WriteChain(null)
+                expected = dragContext(input) ?: return@move false
+                expected.selection == Range(target, target) && isCurrent()
+            } catch (_: RuntimeException) {
+                false
+            }
+        }
+    }
+
     fun moveCursorBy(delta: Int) {
         if (delta == 0) return
         val input = activeConnection() ?: return
@@ -444,7 +511,15 @@ internal class EditorActionBridge(
             return false
         }
         if (old != selection || expected >= 0) {
-            val actual = try { activeConnection()?.let(::readSelection) } catch (_: RuntimeException) { null }
+            val actual = try {
+                activeConnection()?.let { input ->
+                    readSelection(input) ?: if (expected >= 0 && Build.VERSION.SDK_INT < 31) {
+                        // A round trip (5→4→5) can report 5→4 after the next key.
+                        // Only suppress it if the host still confirms another caret.
+                        dragContext(input)?.selection
+                    } else null
+                }
+            } catch (_: RuntimeException) { null }
             val stalePrediction = expected >= 0 && old != selection
             val staleComposingUpdate = selection.known && old == next
             if ((actual != null && actual != next) || (actual == null && (stalePrediction || staleComposingUpdate))) {

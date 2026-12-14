@@ -36,9 +36,9 @@ import org.zacard.migalaime.spi.KeyboardAction
 import org.zacard.migalaime.spi.KeyboardPanelProvider
 import org.zacard.migalaime.spi.KeyboardPanelView
 import org.zacard.migalaime.spi.KeyboardUiState
-import org.zacard.migalaime.spi.MigalaNative
 import org.zacard.migalaime.spi.OneHandedMode
 import org.zacard.migalaime.spi.Panels
+import org.zacard.migalaime.spi.UtilityKind
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -91,9 +91,6 @@ internal class KeyboardView(
     private val panel: String,
     private val theme: ImeThemeTokens,
     private val onAction: (KeyboardAction) -> Unit,
-    candidateStrokes: (String, Int) -> Int = { word, slot ->
-        MigalaNative.candidateFirstStrokes(word, slot)
-    },
 ) : KeyboardPanelView(context) {
     private val dp = resources.displayMetrics.density
     private data class CandidateLayoutKey(val label: String, val width: Int, val bold: Boolean)
@@ -109,7 +106,6 @@ internal class KeyboardView(
         expandedCandidateHeight = { label, bold, width ->
             expandedCandidateLayout(label, bold, width).height + 12 * dp
         },
-        candidateStrokes = candidateStrokes,
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -202,7 +198,6 @@ internal class KeyboardView(
     internal var keys = emptyList<Key>()
         private set
     private var expanded = false
-    private var strokeFilter = StrokeFilter()
     private var shift = Shift.Lower
     private var lastShift = -1L
     private var tab = 0
@@ -219,6 +214,15 @@ internal class KeyboardView(
     private var repeatCount = 0
     private val repeat = Runnable { repeatBackspace() }
     private val longPress = Runnable { openCandidateMenu() }
+    private val editHold = Runnable {
+        val active = press ?: return@Runnable
+        if (active.key.control == "tool_edit" && active.session == state.sessionId) {
+            active.consumed = true
+            active.dragged = true
+        }
+    }
+    private val mainFace = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false)
+        else Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val secondaryHold = Runnable { triggerSecondaryHold() }
     private val flingStep = Runnable { stepFling() }
     private val voiceHold = Runnable {
@@ -265,6 +269,7 @@ internal class KeyboardView(
         var swipedUpSecondary = false
         var choices = emptyList<Key>()
         var selected: Key? = null
+        var moveCaret: ((Int) -> Boolean)? = null
         var preciseLetter: Char? = null
     }
 
@@ -309,7 +314,7 @@ internal class KeyboardView(
     override fun render(state: KeyboardUiState) {
         val previous = this.state
         if (state == previous) return
-        if (state.sessionId != previous.sessionId) finishInputView()
+        if (state.sessionId != previous.sessionId) clearInteraction()
         if (state.noticeId != previous.noticeId && state.notice.isNotEmpty()) showNotice(state.notice)
         press?.takeIf { it.choices.isNotEmpty() }?.let {
             it.blocked = !state.decoding && !state.composition.canMix(state.settings.chineseMode)
@@ -339,14 +344,13 @@ internal class KeyboardView(
             composition.digits.subList(0, old.digits.size) == old.digits
         val inputChanged = old.digits != composition.digits || old.preedit != composition.preedit
         if (contextChanged || (inputChanged && !appendedDigits)) {
-            if (expanded && Panels.isChinese(panel) && (old.supportsStrokeFilter(previous.settings.chineseMode) || strokeFilter.active)) {
+            if (expanded && Panels.isChinese(panel)) {
                 stopFling()
                 expanded = false
                 stripOffset = 0f
                 gridOffset = 0f
                 sideOffset = 0f
             }
-            strokeFilter = StrokeFilter()
         }
         if (old.candidates != state.composition.candidates || previous.predictions != state.predictions) {
             stopFling()
@@ -427,7 +431,7 @@ internal class KeyboardView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         modeMenu = emptyList()
-        if (press?.choices?.isNotEmpty() == true || press?.key?.control == "mode_choice") cancelPress()
+        if (press?.choices?.isNotEmpty() == true || press?.key?.control in setOf("mode_choice", "tool_edit")) cancelPress()
         rebuild()
     }
 
@@ -453,7 +457,6 @@ internal class KeyboardView(
             sideOffset,
             stripOffset,
             gridOffset,
-            strokeFilter,
         ) {
             text.measureText(it) + 24 * dp
         }
@@ -478,8 +481,7 @@ internal class KeyboardView(
             canvas.drawRect(0f, 0f, width.toFloat(), 0.6f * dp, paint)
         }
 
-        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() &&
-            !(strokeFilter.active && state.composition.supportsStrokeFilter(state.settings.chineseMode))) {
+        if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
             drawPreeditBar(canvas, keys.firstOrNull { it.control == "readings" }?.bounds?.right ?: activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
@@ -622,6 +624,30 @@ internal class KeyboardView(
         }
     }
 
+    private fun drawWholeFinal(canvas: Canvas, key: Key, bounds: RectF) {
+        val grouped = key.control == "group_letter"
+        val valid = key.hint.isNotEmpty()
+        val value = if (valid) key.hint else key.label
+        val width = activeArea().width()
+        // One size and horizontal scale for the entire layout, independent of the onset.
+        val size = if (grouped) minOf(17f * dp, width / 22f) else minOf(15f * dp, width / 26f)
+        text.typeface = mainFace
+        text.textSize = minOf(size * theme.fontScale, bounds.height() * (if (grouped) .31f else .46f))
+        text.color = if (valid) finalAccent else muted
+        val fit = if (grouped) width / 6 - 7 * dp else width / 10 - 7 * dp
+        val scale = minOf(1f, fit.coerceAtLeast(dp) / text.measureText("uang").coerceAtLeast(1f))
+        val rows = if (valid && text.measureText(value) * scale > bounds.width() - dp) value.split(' ') else listOf(value)
+        canvas.save()
+        canvas.translate(bounds.centerX(), bounds.centerY())
+        canvas.scale(scale, 1f)
+        val lineHeight = text.textSize * 1.04f
+        val first = -(text.ascent() + text.descent() + lineHeight * (rows.size - 1)) / 2
+        rows.forEachIndexed { index, row ->
+            canvas.drawText(row, -text.measureText(row) / 2, first + index * lineHeight, text)
+        }
+        canvas.restore()
+    }
+
     private fun drawKey(canvas: Canvas, key: Key) {
         if (key.control == "readings") {
             drawLabel(canvas, key.label, key.bounds, 10f, accent, bold = true, shrink = true)
@@ -708,6 +734,7 @@ internal class KeyboardView(
                 primaryReturn -> if (down) returnPressed else returnSurface
                 down -> pressed
                 key.gesture == Gesture.SideScroll && key.accent -> accentPill
+                key.showingFinals && key.hint.isEmpty() -> if (dark) 0xff333740.toInt() else 0xffe3e6eb.toInt()
                 key.mutedText -> hintSurface
                 key.accent && functionKey -> surface
                 functionKey || key.action == KeyboardAction.Enter -> controlSurface
@@ -719,11 +746,6 @@ internal class KeyboardView(
                 key.control == "clipboard_paste" -> {
                     paint.color = if (down) pressed else surface
                     canvas.drawRoundRect(bounds.left, bounds.top, bounds.right + 22 * dp, bounds.bottom, 13 * dp, 13 * dp, paint)
-                }
-                key.control.startsWith("stroke") && (key.control != "stroke_status" || key.accent) -> {
-                    bounds.inset(3 * dp, 7 * dp)
-                    paint.color = if (down) pressed else if (key.accent) accentPill else surface
-                    canvas.drawRoundRect(bounds, 8 * dp, 8 * dp, paint)
                 }
                 down || key.accent -> {
                     val vInset = when {
@@ -766,12 +788,13 @@ internal class KeyboardView(
             primaryReturn -> Color.WHITE
             key.plain && state.voiceStatus.isNotEmpty() -> Color.WHITE
             key.mutedText -> muted
-            key.control.startsWith("stroke") && key.accent -> accent
             key.gesture == Gesture.SideScroll && key.accent -> accent
             key.plain && key.accent && (key.action is KeyboardAction.Select || key.action is KeyboardAction.SelectPrediction || key.control == "clipboard_paste") -> accent
             else -> foreground
         }
-        if (key.control == "group_letter") {
+        if (key.showingFinals) {
+            drawWholeFinal(canvas, key, bounds)
+        } else if (key.control == "group_letter") {
             val show = state.settings.chineseMode.isShuangpin14 && state.settings.shuangpinHints
             val split = if (show) bounds.bottom - minOf(17 * dp, bounds.height() * .37f) else bounds.bottom
             val cell = bounds.width() / key.label.length
@@ -780,7 +803,7 @@ internal class KeyboardView(
             key.label.forEachIndexed { index, letter ->
                 val left = bounds.left + index * cell
                 labelBounds.set(left - 1.5f * dp, top, left + cell + 1.5f * dp, split)
-                drawLabel(canvas, letter.toString(), labelBounds, fontSize, foreground)
+                drawLabel(canvas, letter.toString(), labelBounds, fontSize, foreground, main = true, shrink = true)
             }
             labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
             drawFinals(canvas, key, key.hint, labelBounds, minOf(12f * dp, labelBounds.height() * .85f))
@@ -795,18 +818,11 @@ internal class KeyboardView(
                 drawFinals(canvas, key, key.hint.substringBefore(' '), labelBounds, size)
             }
             labelBounds.set(bounds.left - 2 * dp, top, bounds.right + 2 * dp, split)
-            drawLabel(canvas, key.label, labelBounds, minOf(17f, (split - top) * .9f / dp), foreground)
+            drawLabel(canvas, key.label, labelBounds, minOf(17f, (split - top) * .9f / dp), foreground, main = true, shrink = true)
             labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
             drawFinals(canvas, key, if (stacked) key.hint.substringAfter(' ') else key.hint, labelBounds, size)
         } else if (key.hint.isEmpty()) {
             when {
-                key.control.startsWith("stroke:") -> {
-                    val stroke = key.control.substringAfter(':').toIntOrNull() ?: 0
-                    drawStrokeIcon(canvas, stroke, bounds.centerX(), bounds.centerY(), 8 * dp, color)
-                }
-                key.control == "stroke_undo" -> {
-                    drawStrokeStatus(canvas, key.label, bounds, color)
-                }
                 key.action == KeyboardAction.Voice -> {
                     if (state.voiceRecording && (!key.plain || state.voiceStatus.isNotEmpty())) {
                         paint.color = Color.WHITE
@@ -852,7 +868,6 @@ internal class KeyboardView(
                         else -> key.label
                     }
                     val size = when {
-                        key.control.startsWith("stroke") -> 13f
                         key.control == "clipboard_paste" -> 12f
                         key.control == "clipboard_dismiss" || key.control == "clear_predictions" -> 14f
                         key.control == "phrase_item" -> 14.5f
@@ -883,7 +898,13 @@ internal class KeyboardView(
                         bold = key.action == KeyboardAction.Enter ||
                             (key.plain && key.accent) ||
                             (key.gesture == Gesture.SideScroll && !key.mutedText),
-                        shrink = key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
+                        main = key.action is KeyboardAction.Digit ||
+                            ((panel == Panels.English || panel == Panels.FullPinyin) && isPopupLetter(key)),
+                        shrink = key.action is KeyboardAction.Digit ||
+                            (key.action is KeyboardAction.Utility &&
+                                (key.action.kind == UtilityKind.Clear || key.action.kind == UtilityKind.Split)) ||
+                            ((panel == Panels.English || panel == Panels.FullPinyin) && isPopupLetter(key)) ||
+                            key.action == KeyboardAction.Enter || key.action == KeyboardAction.Clear ||
                             key.control.startsWith("tab") || key.gesture == Gesture.SideScroll ||
                             key.action is KeyboardAction.Switch || key.action == KeyboardAction.Pinyin('\''),
                     )
@@ -893,7 +914,7 @@ internal class KeyboardView(
             val split = bounds.centerY() + 4 * dp
             val headingTop = if (key.cornerHint.isEmpty()) bounds.top else bounds.top + 7 * dp
             labelBounds.set(bounds.left, headingTop, bounds.right, split)
-            drawLabel(canvas, key.label, labelBounds, 18f, color, shrink = true)
+            drawLabel(canvas, key.label, labelBounds, 18f, color, main = key.action is KeyboardAction.Digit, shrink = true)
             labelBounds.set(bounds.left, split, bounds.right, bounds.bottom)
             drawLabel(canvas, key.hint, labelBounds, 9.8f, muted, shrink = true)
         }
@@ -982,62 +1003,6 @@ internal class KeyboardView(
         }
         iconPaint.strokeWidth = 1.5f * dp
         canvas.drawLine(cx - 3.8f * dp, cy + 3.1f * dp, cx + 3.8f * dp, cy + 3.1f * dp, iconPaint)
-    }
-
-    private fun drawStrokeIcon(canvas: Canvas, stroke: Int, x: Float, y: Float, size: Float, color: Int) {
-        iconPath.reset()
-        when (stroke) {
-            1 -> { iconPath.moveTo(x - size, y); iconPath.lineTo(x + size, y) }
-            2 -> { iconPath.moveTo(x, y - size); iconPath.lineTo(x, y + size) }
-            3 -> {
-                iconPath.moveTo(x + 0.65f * size, y - size)
-                iconPath.quadTo(x + 0.20f * size, y + 0.40f * size, x - 0.85f * size, y + size)
-            }
-            4 -> {
-                iconPath.moveTo(x - 0.36f * size, y - 0.40f * size)
-                iconPath.lineTo(x + 0.38f * size, y + 0.38f * size)
-            }
-            5 -> {
-                iconPath.moveTo(x - size, y - 0.70f * size)
-                iconPath.lineTo(x + 0.65f * size, y - 0.70f * size)
-                iconPath.lineTo(x + 0.57f * size, y + size)
-            }
-            else -> return
-        }
-        iconPaint.color = color
-        iconPaint.strokeWidth = 2.5f * size / 8
-        canvas.drawPath(iconPath, iconPaint)
-    }
-
-    private fun drawStrokeStatus(canvas: Canvas, label: String, bounds: RectF, color: Int) {
-        val glyphs = listOf("㇐", "丨", "丿", "丶", "𠃍")
-        val symbols = strokeFilter.strokes.takeLast(3)
-        val summary = symbols.joinToString("") { glyphs[it - 1] }
-        val position = label.indexOf(summary)
-        if (summary.isEmpty() || position < 0) {
-            drawLabel(canvas, label, bounds, 13f, color, bold = true, shrink = true)
-            return
-        }
-        val before = label.substring(0, position)
-        val after = label.substring(position + summary.length)
-        text.textSize = 13 * dp * theme.fontScale
-        text.typeface = Typeface.DEFAULT_BOLD
-        text.color = color
-        val beforeWidth = text.measureText(before)
-        val afterWidth = text.measureText(after)
-        val step = 13 * dp
-        val groupWidth = beforeWidth + symbols.size * step + afterWidth
-        canvas.save()
-        val scale = minOf(1f, (bounds.width() - 6 * dp).coerceAtLeast(0f) / groupWidth)
-        canvas.scale(scale, scale, bounds.centerX(), bounds.centerY())
-        val start = bounds.centerX() - groupWidth / 2
-        val baseline = bounds.centerY() - (text.ascent() + text.descent()) / 2
-        canvas.drawText(before, start, baseline, text)
-        symbols.forEachIndexed { index, stroke ->
-            drawStrokeIcon(canvas, stroke, start + beforeWidth + (index + 0.5f) * step, bounds.centerY(), 4.5f * dp, color)
-        }
-        canvas.drawText(after, start + beforeWidth + symbols.size * step, baseline, text)
-        canvas.restore()
     }
 
     private fun drawPhrasesIcon(canvas: Canvas, bounds: RectF, color: Int) {
@@ -1224,13 +1189,14 @@ internal class KeyboardView(
         color: Int,
         centered: Boolean = true,
         bold: Boolean = false,
+        main: Boolean = false,
         shrink: Boolean = false,
     ) {
         val pad = if (centered) 6 * dp else 12 * dp
         val availWidth = (bounds.width() - pad).coerceAtLeast(0f)
         text.color = color
         text.textSize = size * dp * theme.fontScale
-        text.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        text.typeface = if (main) mainFace else if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         val measured = text.measureText(label)
         if (shrink && measured > availWidth && measured > 0f) text.textSize *= availWidth / measured
         val displayed = if (measured <= availWidth || shrink) label else TextUtils.ellipsize(label, text, availWidth, TextUtils.TruncateAt.END).toString()
@@ -1265,6 +1231,10 @@ internal class KeyboardView(
                     return true
                 }
                 val key = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
+                if (press?.key?.control == "tool_edit" || (key?.control == "tool_edit" && event.pointerCount > 1)) {
+                    cancelPress()
+                    return true
+                }
                 if (isHoldableVoiceKey(press?.key) || press?.heldSpaceVoice == true) {
                     if (key == null || (key.action == null && key.control.isEmpty())) return true
                     cancelPress()
@@ -1276,6 +1246,11 @@ internal class KeyboardView(
                 if (key != null && (key.action != null || key.control.isNotEmpty() || key.gesture == Gesture.SideScroll)) {
                     notice = ""
                     press = Press(event.getPointerId(index), key, x, y, state.sessionId)
+                    if (key.control == "tool_edit") {
+                        val active = press!!
+                        postDelayed(editHold, 350)
+                        active.moveCaret = beginCursorDrag()
+                    }
                     if (supportsChoices(key)) press?.mixedPosition = captureMixedPosition()
                     if (key.action is KeyboardAction.Select && Panels.isChinese(panel)) {
                         press?.candidatePosition = captureCandidatePosition?.invoke()
@@ -1285,7 +1260,7 @@ internal class KeyboardView(
                         velocityTracker?.recycle()
                         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                     }
-                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background" && key.control != "stroke_status")) haptic()
+                    if (key.action != null || (key.control.isNotEmpty() && key.control != "candidate_grid_background")) haptic()
                     if (isHoldableVoiceKey(key)) {
                         onAction(KeyboardAction.VoiceDown)
                         postDelayed(voiceHold, 220)
@@ -1327,6 +1302,18 @@ internal class KeyboardView(
     private fun move(active: Press, x: Float, y: Float) {
         val dx = x - active.x
         val dy = y - active.y
+        if (active.key.control == "tool_edit") {
+            if (!active.consumed) {
+                if (!active.key.bounds.contains(x, y)) cancelPress() else active.lastX = x
+            } else {
+                val steps = ((x - active.lastX) / (13 * dp)).toInt()
+                if (steps != 0) {
+                    active.lastX += steps * 13 * dp
+                    if (active.moveCaret?.invoke(steps) != true) active.moveCaret = null
+                }
+            }
+            return
+        }
         if (active.choices.isNotEmpty()) {
             active.selected = if (active.blocked) null
             else if (active.key.control == "group_letter") active.choices.firstOrNull { it.bounds.contains(x, y) }
@@ -1602,22 +1589,8 @@ internal class KeyboardView(
             }
             key.control == "expand" || key.control == "readings" -> {
                 expanded = !expanded
-                if (strokeFilter.active) stripOffset = 0f
-                strokeFilter = StrokeFilter()
                 gridOffset = 0f
                 rebuild()
-            }
-            key.control.startsWith("stroke") -> {
-                if (!expanded || !Panels.isChinese(panel) || state.voiceStatus.isNotEmpty() ||
-                    !state.composition.supportsStrokeFilter(state.settings.chineseMode)) return
-                val next = strokeFilter.afterControl(key.control, state.composition.syllableCount)
-                if (next != strokeFilter) {
-                    stopFling()
-                    strokeFilter = next
-                    stripOffset = 0f
-                    gridOffset = 0f
-                    rebuild()
-                }
             }
             key.control == "shift" -> {
                 val now = SystemClock.uptimeMillis()
@@ -1637,8 +1610,6 @@ internal class KeyboardView(
             key.action != null -> {
                 if ((key.action is KeyboardAction.Select || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen)) && expanded) {
                     expanded = false
-                    if (strokeFilter.active) stripOffset = 0f
-                    strokeFilter = StrokeFilter()
                     gridOffset = 0f
                     rebuild()
                 }
@@ -1747,6 +1718,7 @@ internal class KeyboardView(
     }
 
     private fun cancelPress(cancelVoice: Boolean = true) {
+        removeCallbacks(editHold)
         val active = press
         press = null
         removeCallbacks(voiceHold)
@@ -1761,10 +1733,14 @@ internal class KeyboardView(
     }
 
     override fun finishInputView() {
+        clearInteraction()
+        rebuild()
+    }
+
+    private fun clearInteraction() {
         removeCallbacks(clearNotice)
         notice = ""
         modeMenu = emptyList()
-        strokeFilter = StrokeFilter()
         expanded = false
         gridOffset = 0f
         stripOffset = 0f
@@ -1773,7 +1749,6 @@ internal class KeyboardView(
         recycleTracker()
         cancelPress()
         popup?.dismiss()
-        rebuild()
     }
 
     override fun onDetachedFromWindow() {

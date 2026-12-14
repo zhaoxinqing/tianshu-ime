@@ -46,16 +46,12 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion
 
 #[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_00024Companion_candidateFirstStrokesNative(
-    mut env: JNIEnv,
+    _: JNIEnv,
     _: JObject,
-    word: JString,
-    slot: jint,
+    _: JString,
+    _: jint,
 ) -> jint {
-    guarded(|| {
-        let word = java_text(&mut env, &word)?;
-        Ok(i32::from(migala_core::candidate_first_strokes(&word, slot as usize)))
-    })
-    .unwrap_or(0)
+    0 // Reserved for older APKs.
 }
 
 #[no_mangle]

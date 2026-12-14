@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.2.11-beta.1"
+        versionCode = 21
+        versionName = "1.2.11-beta.2"
     }
     buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {
@@ -211,8 +211,7 @@ val buildRustJni by tasks.registering(BuildRustJni::class) {
     sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
-        workspace.file("shared-assets/dicts/en_dict.bin"),
-        workspace.file("shared-assets/dicts/first_strokes.bin"))
+        workspace.file("shared-assets/dicts/en_dict.bin"))
     val version = android.ndkVersion
     ndkVersionFile.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("ndk/$version/source.properties") })
     cargoTarget.set(layout.buildDirectory.dir("rust-target"))
@@ -239,8 +238,7 @@ val buildHostJni by tasks.registering(Exec::class) {
     inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
-        workspace.file("shared-assets/dicts/en_dict.bin"),
-        workspace.file("shared-assets/dicts/first_strokes.bin"))
+        workspace.file("shared-assets/dicts/en_dict.bin"))
     outputs.dir(hostJni)
     workingDir(workspace.asFile)
     val cargo = File(System.getProperty("user.home"), ".cargo/bin/cargo")

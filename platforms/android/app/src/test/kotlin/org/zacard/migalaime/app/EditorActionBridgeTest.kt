@@ -144,6 +144,7 @@ class EditorActionBridgeTest {
         for (route in types) {
             val input = RecordingInput("a😀b", 4).apply { rejectReads = true }
             val bridge = EditorActionBridge({ input }, route, 4, 4)
+            assertEquals(null, bridge.beginCursorDrag())
             bridge.moveCursorBy(-1)
             bridge.backspace()
             assertEquals("ab", input.value)

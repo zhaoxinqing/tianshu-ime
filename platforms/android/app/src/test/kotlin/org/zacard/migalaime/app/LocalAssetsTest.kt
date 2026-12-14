@@ -32,14 +32,7 @@ class LocalAssetsTest {
     private val store = LocalAssetStore(context)
     private val header = "# migala-userdict\t2\n"
 
-    @Test fun bundledFirstStrokeIndexAndLicenseAreAvailable() {
-        assertEquals(4, MigalaNative.candidateFirstStrokes("会议", 0))
-        assertEquals(8, MigalaNative.candidateFirstStrokes("会议", 1))
-        assertEquals(2, MigalaNative.candidateFirstStrokes("回忆", 0))
-        assertEquals(18, MigalaNative.candidateFirstStrokes("会以", 1))
-        assertEquals(1, MigalaNative.candidateFirstStrokes("𠀀", 0))
-        assertEquals(0, MigalaNative.candidateFirstStrokes("🙂", 0))
-        assertEquals(0, MigalaNative.candidateFirstStrokes("会", -1))
+    @Test fun bundledLicensesAreAvailable() {
         val notice = context.assets.open("LICENSE-rime-stroke").bufferedReader().use { it.readText() }
         assertTrue(notice.contains("GNU LESSER GENERAL PUBLIC LICENSE"))
         val authors = context.assets.open("AUTHORS-rime-stroke").bufferedReader().use { it.readText() }

@@ -67,6 +67,42 @@ internal class InputSessionCoordinator(
     private var desiredFuzzyFlags = 0
     private var closed = false
 
+    // Run dictionary validation concurrently with host/clipboard setup. This job
+    // owns no editor, context or UI and shares the FIFO used by prepareEngine.
+    fun warmEngine(schemeRevision: Long) {
+        if (closed) return
+        worker.execute {
+            if (engine == null) {
+                try {
+                    engine = engineFactory()
+                    engineSchemeRevision = schemeRevision
+                } catch (_: LinkageError) {
+                    // Native library unavailable. Retry through the normal error path.
+                } catch (_: Exception) {
+                    // Normal startup retries and reports through reportEngineError.
+                }
+            }
+        }
+    }
+
+    fun beginCursorDrag(): ((Int) -> Boolean)? {
+        val bridge = editor ?: return null
+        val session = state.sessionId
+        fun valid() = editor === bridge && state.sessionId == session && !state.decoding &&
+            !state.composition.active && state.voiceStatus.isEmpty() && bridge.isCurrent()
+        if (!valid()) return null
+        val move = bridge.beginCursorDrag() ?: return null
+        var moved = false
+        return step@{ delta ->
+            if (!valid() || !move(delta) || !valid()) return@step false
+            if (!moved) {
+                moved = true
+                invalidateComposition(clearContext = true)
+            }
+            true
+        }
+    }
+
     fun start(bridge: EditorActionBridge, schemeRevision: Long = 0, clipboardSnippet: String? = null) {
         generation++
         state = state.copy(sessionId = generation, inputVersion = 0, notice = "", decoding = false)
@@ -239,7 +275,7 @@ internal class InputSessionCoordinator(
     }
 
     private fun resetEngine(token: Long, clearContext: Boolean = false) {
-        submit {
+        submit(tracksInput = false) {
             engine?.let { native ->
                 native.clear()
                 if (clearContext) native.setContext(null)
@@ -510,7 +546,7 @@ internal class InputSessionCoordinator(
         val display = displayEpoch
         if (closed) return
         // A held choice must wait for every preceding edit, including delete, clear and selection.
-        val request = if (tracksInput && Panels.isChinese(panel)) ++lastDecode else null
+        val request = if (tracksInput) ++lastDecode else null
         if (request != null && !state.decoding) {
             state = state.copy(decoding = true)
             publish()

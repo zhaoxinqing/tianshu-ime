@@ -25,6 +25,7 @@ interface KeyboardPanelProvider {
 abstract class KeyboardPanelView(context: Context) : View(context) {
     var captureCandidatePosition: (() -> (() -> Boolean))? = null
     var captureMixedPosition: () -> MixedPosition? = { null }
+    var beginCursorDrag: () -> ((Int) -> Boolean)? = { null }
     open fun finishInputView() = Unit
     abstract fun render(state: KeyboardUiState)
 }

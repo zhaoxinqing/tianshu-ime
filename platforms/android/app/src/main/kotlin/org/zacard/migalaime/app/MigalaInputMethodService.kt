@@ -91,7 +91,7 @@ class MigalaInputMethodService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         return KeyboardHost(this, defaultKeyboardPanels(), ::handleKeyboardAction,
-            coordinator::captureCandidatePosition, coordinator::captureMixedPosition).also {
+            coordinator::captureCandidatePosition, coordinator::captureMixedPosition, coordinator::beginCursorDrag).also {
             host = it
             coordinator.refresh()
         }
@@ -116,6 +116,7 @@ class MigalaInputMethodService : InputMethodService() {
         super.onStartInput(info, restarting)
         stopVoice()
         coordinator.finish()
+        if (EditorRoute.from(info).allowChinese) coordinator.warmEngine(localAssets.schemeRevision)
     }
 
     override fun onUpdateSelection(

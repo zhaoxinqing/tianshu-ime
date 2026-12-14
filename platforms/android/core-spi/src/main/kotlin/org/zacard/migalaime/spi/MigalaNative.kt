@@ -13,7 +13,6 @@ class MigalaNative private constructor() : Closeable {
         fun rank(request: String): String? = rankNative(request)
         private external fun rankNative(request: String): String?
         fun qwertyHints(mode: ChineseInputMode): String = checkNotNull(qwertyHintsNative(mode.nativeCode))
-        fun candidateFirstStrokes(word: String, slot: Int): Int = candidateFirstStrokesNative(word, slot)
         fun backupUserDict(path: String): String = checkNotNull(backupUserDictNative(path))
         fun restoreUserDict(path: String, tsv: String) {
             check(restoreUserDictNative(path, tsv) == 0) { "Could not merge user dictionary" }
@@ -32,8 +31,9 @@ class MigalaNative private constructor() : Closeable {
 
         private external fun validateSchemeNative(json: String): Int
         private external fun qwertyHintsNative(mode: Int): String?
-        private external fun candidateFirstStrokesNative(word: String, slot: Int): Int
-        private external fun backupUserDictNative(path: String): String?
+        // ABI placeholder for previous releases. The native stub always returns zero.
+private external fun candidateFirstStrokesNative(word: String, slot: Int): Int
+private external fun backupUserDictNative(path: String): String?
         private external fun restoreUserDictNative(path: String, tsv: String): Int
         private external fun openRerankerNative(modelDir: String): Long
         private external fun destroyRerankerNative(id: Long)

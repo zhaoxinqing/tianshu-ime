@@ -30,20 +30,6 @@ With `--bigrams`, the builder preserves the authored pairs and interpolates thei
 
 Run `cargo run --release --locked -p migala-core --example accuracy` for the 5,000-word cold-start panel (T9 and Xiaohe, exact text and span, no user learning or LM). See `crates/accuracy-bench/data/README.md` for attribution. The real model test is separate: set `MIGALA_RERANKER_ZIP` to the verified v1.2.8 model and run `cargo test --release --locked -p migala-core --test neural_lm_e2e -- --ignored --nocapture`. The model validation workflow checks the pinned archive before testing.
 
-## First-stroke index
-
-Expanded T9 Shuangpin candidates can be narrowed by one first stroke for each character, from left to right. The picker uses the candidate text. Matching complete candidates appear in engine order, followed by complete candidates with unknown strokes and then segmented input entries. Known mismatches are hidden. The original candidate index is kept for selection.
-
-The source is [Rime Stroke v2.0](https://github.com/rime/rime-stroke/blob/1e8fff9b9494ddec23b0cbc526bcfd8171a6fd48/stroke.dict.yaml), revision `1e8fff9b9494ddec23b0cbc526bcfd8171a6fd48`. See `AUTHORS-rime-stroke` and `LICENSE-rime-stroke` for upstream attribution and license. `first_strokes.bin` is a derivative containing only the first-stroke classes of each Unicode character. All variants contribute to the mask. The runtime embeds the checked-in file and requires no download.
-
-```sh
-stroke_src=$(mktemp)
-curl -fL https://raw.githubusercontent.com/rime/rime-stroke/1e8fff9b9494ddec23b0cbc526bcfd8171a6fd48/stroke.dict.yaml -o "$stroke_src"
-python3 scripts/build_first_stroke_index.py --check "$stroke_src" shared-assets/dicts/first_strokes.bin
-```
-
-Omit `--check` to regenerate. The sorted little-endian `u32` records store `(codepoint << 5) | mask`, with the low bits corresponding to 横、竖、撇、点（含捺）、折. A missing codepoint yields zero.
-
 ## Binary format
 
 All integers are little-endian. The 64-byte header has magic `MGLDICT\0` at offset 0, version at 8, entry and bigram counts at 12 and 16, four `(offset, byte length)` pairs for the entry index, syllable pool, word pool, and bigrams from offset 20, CRC32 at 52, syllable inventory CRC32 at 56, and reserved zero at 60. All fields after magic are `u32`. The CRC32 covers the entire file with its own slot zeroed.

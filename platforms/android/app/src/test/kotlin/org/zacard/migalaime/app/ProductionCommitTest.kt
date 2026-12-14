@@ -39,6 +39,122 @@ class ProductionLegacyCommitTest : ProductionCommitTest()
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 open class ProductionCommitTest {
+    @Test fun wholeFinalAcceptsBothReadingsAcrossTheKey() = Harness().use { h ->
+        h.start14()
+        for (part in listOf(.08f, .50f, .92f)) {
+            h.open(widthDp = 280)
+            h.tap("BN", swipe = -1)
+            fun finals() = ReflectionHelpers.getField<String>(h.keys().single { h.label(it) == "GH" }, "hint")
+            assertEquals("eng ang", finals())
+            val key = h.rect("GH")
+            val x = key.left + key.width() * part
+            h.touch(MotionEvent.ACTION_DOWN, x, key.centerY())
+            h.touch(MotionEvent.ACTION_UP, x, key.centerY())
+            h.drain()
+            assertEquals("bG", h.state().composition.preedit)
+            val readings = h.state().composition.pinyinChoices.map { it.spelling }
+            assertTrue(readings.containsAll(listOf("beng", "bang")))
+            assertTrue(h.keys().none { ReflectionHelpers.getField<Boolean>(it, "showingFinals") })
+            h.tap("⌫")
+            assertEquals("eng ang", finals())
+            h.tap("GH", swipe = 1)
+            assertEquals("bh", h.state().composition.preedit)
+        }
+    }
+
+    @Test fun reversedCursorCallbacksProtectNewInput() = Harness().use { h ->
+        h.start14()
+        val move = checkNotNull(h.coordinator.beginCursorDrag())
+        assertTrue(move(-1) && move(1))
+        assertEquals(5, h.edit.selectionStart)
+        h.code("n")
+        h.selectionCallback(5, 4, -1, -1)
+        h.selectionCallback(4, 5, -1, -1)
+        h.unchanged("n")
+        h.edit.setSelection(4)
+        h.selectionCallback(5, 4, -1, -1)
+        assertTrue(!h.state().composition.active)
+    }
+
+    @Test fun editDragTracksGraphemesAndRejectsStalePositions() = Harness().use { h ->
+        h.start14()
+        val family = "👨‍👩‍👧‍👦"
+        val prefix = "中文a".repeat(1500)
+        val text = prefix + family + "e\u0301🇨🇳终"
+        h.edit.setText(text)
+        h.edit.setSelection(prefix.length)
+        val move = checkNotNull(h.coordinator.beginCursorDrag())
+        assertTrue(move(1))
+        val end = prefix.length + family.length
+        assertEquals(end, h.edit.selectionStart)
+        assertTrue(move(2))
+        assertEquals(end + 6, h.edit.selectionStart)
+        h.selectionCallback(prefix.length, end, -1, -1)
+        h.selectionCallback(end, end + 6, -1, -1)
+        assertTrue(move(-3))
+        assertEquals(prefix.length, h.edit.selectionStart)
+        h.edit.setSelection(1, 4)
+        assertTrue(!move(-1))
+        assertTrue(checkNotNull(h.coordinator.beginCursorDrag())(1))
+        assertEquals(4, h.edit.selectionStart)
+        h.edit.setSelection(1, 4)
+        val left = checkNotNull(h.coordinator.beginCursorDrag())
+        assertTrue(left(-5))
+        assertEquals(0, h.edit.selectionStart)
+        assertTrue(left(1))
+        assertEquals(1, h.edit.selectionStart)
+        assertEquals(text, h.edit.text.toString())
+        h.open()
+        assertTrue(!left(1))
+        assertEquals(5, h.edit.selectionStart)
+        h.delayed {
+            h.code("ni", wait = false)
+            assertNull(h.coordinator.beginCursorDrag())
+        }
+        assertNull(h.coordinator.beginCursorDrag())
+        h.unchanged("ni")
+    }
+
+    @Test fun toolbarTapHoldCancelAndReversal() = Harness().use { h ->
+        h.start14()
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            activity.get().setContentView(h.view)
+            h.drain()
+            val clock = shadowOf(Looper.getMainLooper())
+            val down = RectF(h.rect("编辑"))
+            val density = h.view.resources.displayMetrics.density
+            fun event(action: Int, dx: Int) = h.touch(action, down.centerX() + dx * density, down.centerY() + 90 * density)
+            h.event(MotionEvent.ACTION_DOWN, down)
+            clock.idleFor(350, TimeUnit.MILLISECONDS)
+            event(MotionEvent.ACTION_MOVE, -12)
+            assertEquals(5, h.edit.selectionStart)
+            event(MotionEvent.ACTION_MOVE, -39)
+            assertEquals(2, h.edit.selectionStart)
+            event(MotionEvent.ACTION_MOVE, -13)
+            assertEquals(4, h.edit.selectionStart)
+            event(MotionEvent.ACTION_UP, -13)
+            h.drain()
+            assertEquals("abcdef", h.edit.text.toString())
+            h.event(MotionEvent.ACTION_DOWN, down)
+            clock.idleFor(350, TimeUnit.MILLISECONDS)
+            h.event(MotionEvent.ACTION_POINTER_DOWN, down)
+            event(MotionEvent.ACTION_MOVE, -39)
+            event(MotionEvent.ACTION_UP, -39)
+            assertEquals(4, h.edit.selectionStart)
+            h.event(MotionEvent.ACTION_DOWN, down)
+            clock.idleFor(350, TimeUnit.MILLISECONDS)
+            h.event(MotionEvent.ACTION_UP, down)
+            h.event(MotionEvent.ACTION_DOWN, down)
+            clock.idleFor(349, TimeUnit.MILLISECONDS)
+            h.event(MotionEvent.ACTION_UP, down)
+            h.drain()
+            assertTrue(h.keys().any { h.label(it) == "行首" })
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
     @Test fun pendingFirstFrameCannotRebaseReleasedChoice() = Harness().use { h ->
         h.start14()
         val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup()
@@ -454,123 +570,32 @@ open class ProductionCommitTest {
         }
     }
 
-    @Test fun firstStrokeFilterCommitsNativeCandidateAndLeavesNextWordUnfiltered() = Harness().use { h ->
+    @Test fun expandedGridCommitsNativeCandidate() = Harness().use { h ->
         h.open()
         "4694".forEach { h.tapDigit(it.digitToInt()) }
         val meeting = h.state().composition.candidates.indexOfFirst { it.text == "会议" && it.consumedSyllables == 2 }
         assertTrue(meeting >= 0)
         h.tap("∨")
-        h.tap("丿")
-        assertTrue(h.keys().none { h.label(it) == "回忆" })
-        assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
-        assertEquals("会议", h.keys().first { key ->
-            ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll" &&
-                ReflectionHelpers.getField<KeyboardAction?>(key, "action") is KeyboardAction.Select
-        }.let(h::label))
-        h.tap("丶")
-        assertTrue(h.keys().none { h.label(it) == "柜子" || h.label(it) == "回忆" })
         h.tap("会议") { key ->
             val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
             select?.index == meeting && ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
         }
         assertEquals("abcde会议f", h.edit.text.toString())
         h.typePhrase()
-        assertTrue(h.keys().none { ReflectionHelpers.getField<String>(it, "control").startsWith("stroke") })
         h.tap("中国")
         assertEquals("abcde会议中国f", h.edit.text.toString())
     }
 
-    @Test fun firstStrokesMatchTheTextOfDifferentDictionaryReadings() = Harness().use { h ->
-        h.open()
-        "8638".forEach { h.tapDigit(it.digitToInt()) }
-        val candidates = h.state().composition.candidates
-        val rawIndex = candidates.indexOfFirst { it.text == "说服" && it.pinyin == "shui fu" }
-        assertTrue(rawIndex >= 0)
-        h.tap("∨")
-        h.tap("丶")
-        h.tap("丿")
-        h.tap("说服") { key ->
-            val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
-            select == KeyboardAction.Select(rawIndex, candidates[rawIndex], h.state().inputVersion) &&
-                ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
-        }
-        assertEquals("abcde说服f", h.edit.text.toString())
-    }
-
-    @Test fun expandingBeforeTheLastDigitUpdatesKeepsTheStrokePickerOpen() = Harness().use { h ->
-        h.open(widthDp = 320)
-        "8146814681".forEach { h.tapDigit(it.digitToInt()) }
-        assertEquals(5, h.state().composition.syllableCount)
-        h.tap("4 ghi", awaitUpdate = false)
-        h.tap("6 mno", awaitUpdate = false)
-        h.tap("∨", awaitUpdate = false)
-        h.tap("丨", awaitUpdate = false)
-        h.drain()
-
-        assertEquals(6, h.state().composition.syllableCount)
-        assertTrue(h.keys().any { h.label(it) == "∧" })
-        assertTrue(h.keys().any { h.label(it).startsWith("第2字") })
-        assertEquals(listOf("㇐", "丨", "丿", "丶", "𠃍"), h.strokeLabels())
-    }
-
-    @Test fun strokePickerReachesEveryCompleteSlotAndResetsAfterSelection() {
-        val labels = listOf("㇐", "丨", "丿", "丶", "𠃍")
-        for ((code, word, strokes) in listOf(
-            Triple("8146469458", "中国回忆录", listOf(2, 2, 2, 4, 5)),
-            Triple("814646945891", "中国回忆具有", listOf(2, 2, 2, 4, 2, 1)),
-            Triple("81464694589129", "中国回忆录右边", listOf(2, 2, 2, 4, 5, 1, 5)),
-            Triple("8146".repeat(15) + "4694", "中国".repeat(15) + "回忆", List(31) { 2 } + 4),
-        )) Harness().use { h ->
-            h.open(widthDp = 320, learn = false)
-            val length = word.length
-            code.dropLast(1).forEach { h.tapDigit(it.digitToInt()) }
-            h.tap("∨")
-            assertTrue(h.strokeLabels().isEmpty())
-            h.tap("∧")
-            h.tapDigit(code.last().digitToInt())
-            if (length == 32) h.tapDigit(8)
-            val composition = h.state().composition
-            assertEquals(code, composition.digits.joinToString(""))
-            assertEquals(length, composition.syllableCount)
-            val target = checkNotNull(composition.candidates.withIndex().firstOrNull { (_, item) ->
-                item.consumedSyllables == length && item.text == word
-            }) { "Missing $word for $code, got ${composition.candidates.take(8).map { it.text }}" }
-            h.tap("∨")
-            assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
-            for ((slot, stroke) in strokes.withIndex()) {
-                assertEquals(labels, h.strokeLabels())
-                val mask = MigalaNative.candidateFirstStrokes(target.value.text, slot)
-                assertTrue(mask and (1 shl (stroke - 1)) != 0)
-                h.tap(labels[stroke - 1])
-                if (slot + 1 < length) assertTrue(h.keys().any { h.label(it).startsWith("第${slot + 2}字") })
-            }
-            assertTrue(h.strokeLabels().isEmpty())
-            h.tap(target.value.text) { key ->
-                ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(target.index, target.value, h.state().inputVersion)
-            }
-            assertEquals("abcde${target.value.text}f", h.edit.text.toString())
-            assertTrue(h.state().composition.digits.isEmpty())
-            assertTrue(h.strokeLabels().isEmpty())
-            h.typePhrase()
-            h.tap("∨")
-            assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
-        }
-    }
-
-    @Test fun segmentedSelectionRestartsStrokeSlotsOnTheUnconsumedDigits() = Harness().use { h ->
+    @Test fun segmentedGridSelectionPreservesUnconsumedDigits() = Harness().use { h ->
         h.open(widthDp = 320)
         "8146".repeat(4).forEach { h.tapDigit(it.digitToInt()) }
         val segment = h.state().composition.candidates.withIndex().first { it.value.text == "中国" && it.value.consumedSyllables == 2 }
         h.tap("∨")
-        h.tap("丿")
         h.tap(segment.value.text) { key ->
             ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(segment.index, segment.value, h.state().inputVersion)
         }
         assertEquals("abcde中国f", h.edit.text.toString())
         assertEquals("8146".repeat(3), h.state().composition.digits.joinToString(""))
-        assertTrue(h.strokeLabels().isEmpty())
-        h.tap("∨")
-        assertTrue(h.keys().any { h.label(it).endsWith("第1字") })
     }
 
     @Test fun sixModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
@@ -640,7 +665,7 @@ open class ProductionCommitTest {
         )
         assertTrue(active("AS").isEmpty())
         h.tap("BN", swipe = -1)
-        assertTrue(active("AS").isEmpty())
+        assertEquals(setOf("a"), active("AS"))
         assertEquals(setOf("an", "ing"), active("JK"))
         h.tap("⌫")
         h.tap("AS", swipe = -1)
@@ -649,7 +674,7 @@ open class ProductionCommitTest {
         h.hold("AS", "A", cancel = true)
         assertEquals("abcdef", h.edit.text.toString())
         h.tap("BN")
-        assertEquals(setOf("ong"), active("AS"))
+        assertEquals(setOf("a", "ong"), active("AS"))
         h.hold("AS", "A")
         assertEquals("B", h.state().composition.preedit)
         assertEquals("abcdef", h.edit.text.toString())
@@ -680,7 +705,7 @@ open class ProductionCommitTest {
         assertEquals("abcde你好A1世界Q0Zf", h.edit.text.toString())
     }
 
-    @Test fun fourteenTapSwipeLockStrokeAndLearningGate() = Harness().use { harness ->
+    @Test fun fourteenTapSwipeLockAndLearningGate() = Harness().use { harness ->
         val context = RuntimeEnvironment.getApplication()
         val prefs = ImePreferences(context)
         prefs.setOneHanded(OneHandedMode.Right)
@@ -707,7 +732,7 @@ open class ProductionCommitTest {
                 val next = harness.keys().first { harness.label(it) == labels[1] }
                 assertEquals(false, ReflectionHelpers.getField<Boolean>(next, "accent"))
                 val finals = ReflectionHelpers.getField<Set<String>>(next, "activeFinals")
-                if (code.startsWith("M")) assertTrue("ing" in finals) else assertTrue("i" !in finals)
+                if (code.startsWith("M")) assertTrue("ing" in finals) else assertTrue("i" in finals)
                 prefs.toggleShuangpinHints()
                 harness.drain()
                 assertEquals(false, harness.state().settings.shuangpinHints)
@@ -736,8 +761,6 @@ open class ProductionCommitTest {
         harness.tap("CV", swipe = -1)
         assertEquals("niGc", harness.state().composition.preedit)
         harness.tap("∨")
-        assertEquals(5, harness.strokeLabels().size)
-        harness.tap("丿")
         harness.tap("你好")
         assertEquals("abcde你好f", harness.edit.text.toString())
         prefs.setChineseMode(ChineseInputMode.FourteenMicrosoft)
@@ -1025,9 +1048,6 @@ open class ProductionCommitTest {
 
         fun keys(): List<Any> = ReflectionHelpers.getField(view.getChildAt(0), "keys")
         fun label(key: Any): String = ReflectionHelpers.getField(key, "label")
-        fun strokeLabels(): List<String> = keys().filter {
-            ReflectionHelpers.getField<String>(it, "control").startsWith("stroke:")
-        }.map(::label)
 
         fun state(): KeyboardUiState = ReflectionHelpers.getField(coordinator, "state")
 
