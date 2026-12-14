@@ -1,36 +1,28 @@
-<h1 align="center">天枢输入法 · Tianshu IME</h1>
+# 天枢输入法 · v1.2.11
 
-<p align="center">一款纯本地、零联网的 Android 和 iOS 中文输入法。</p>
+天枢是一款在手机上离线运行的中文输入法，支持九宫格、14 键和 26 键。安装后即可用内置词库打字。
 
-<p align="center">
-  <a href="https://github.com/zhaoxinqing/tianshu-ime/releases/latest"><img src="https://img.shields.io/github/v/release/zhaoxinqing/tianshu-ime?label=Release" alt="最新发布版本"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL-3.0 开源许可"></a>
-</p>
+**[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/tianshu-ime-v1.2.11-release.apk)**　·　**[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/TianshuIME-iOS-v1.2.11-build145.ipa)**
 
-> **关于这个项目**
->
-> 天枢输入法是一个「纯小白 + 纯 AI 协作」的项目。作者不是职业程序员，最初只是想做一款自己用得顺手的九宫格双拼输入法。从产品想法、需求梳理到编码、测试和持续迭代，每一步都借助 AI 完成。项目仍在打磨，欢迎反馈问题或贡献代码。
+Android 8.0 及以上可直接安装签名 APK。iOS 16.0 及以上请用 SideStore 重签安装，保留键盘扩展和语音小组件。
 
-## 主要功能
+## 用 14 键打出「你好」
 
-- **14 键全拼与双拼**　轻点输入整组，左右滑选精确字母，长按滑选数字或大小写字母。点工具栏键盘图标直接选择布局和方案。
+点键盘工具栏的键盘图标，选「14 键双拼 · 小鹤双拼」。依次轻点 `BN → UI → GH → CV`，再点候选「你好」。
 
-- **[全键双拼与键帽助记](docs/qwerty-shuangpin.md)**　可选小鹤、自然码、微软、搜狗、智能 ABC、拼音加加；按首键后突出可用韵母，助记可独立关闭。
-- **中文输入**　支持九宫格天枢双拼（兼容米旮旯 3 键位）、九宫格全拼和 26 键全拼，可整句输入、使用简拼和逐字改音。
-- **中英混输**　支持英文补全和常见拼写纠错。用户词库在本机学习，可手动备份和导入。
-- **端侧文字重排**　使用上下文调整候选顺序。导入可选的文字重排模型后即可启用，基础打字可直接使用内置词库。
-- **按需离线语音**　Android 使用本地导入的语音模型，iOS 使用系统离线中文语音包。
+![小鹤 14 键双拼依次点 BN、UI、GH、CV，选择「你好」上屏。先演示默认原位高亮，再演示开启整键韵母并选择玫红。](docs/images/tianshu-14-xiaohe.gif)
 
-## 下载
+输入声母后，可用韵母默认在原位高亮。想看大字，在天枢设置中开启「整键韵母」，还可以选择「韵母高亮颜色」。动图第二遍用的是玫红。
 
-当前版本为 **[v1.2.10](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.10)**。
+## 常用操作
 
-| 文件 | 用途 |
-| --- | --- |
-| [Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/tianshu-ime-v1.2.10-release.apk) | 正式签名安装包，适用于 Android 8.0 及以上 |
-| [iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/TianshuIME-iOS-v1.2.10-build141.ipa) | Build 141，适用于 iOS 16.0 及以上，需用 SideStore 等工具重签安装 |
-| [文字重排模型 ZIP](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/tianshu-qwen3-distil-q4.zip) | 双端通用，按需导入，约 19 MiB |
-| [SHA256SUMS.txt](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.10/SHA256SUMS.txt) | APK、IPA 和模型 ZIP 的 SHA-256 校验值 |
+- **选方案**　14 键和 26 键都支持全拼及六套双拼，包括小鹤、自然码、微软、搜狗、智能 ABC 和拼音加加。九宫格可选天枢双拼或全拼。
+- **精确选字母**　14 键轻点输入整组，向左或向右滑选对应字母。中文键盘长按后滑到数字或英文字母，松手混输。
+- **移动光标**　长按「编辑」后左右拖动，松手停止。轻点「编辑」打开编辑面板。
+- **输入标点**　点「符」会按当前语言打开「中文常用」或「英文半角」，经「123」进入时也沿用来源语言。点上方分类可手动换页。
+- **输入小数**　光标紧邻数字右侧时，手动输入「。」会得到英文小数点，如 `3.14`、`３.１４`。隐私框或无法读取光标前文字时保留原符号。
+
+[正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.11)　·　[可选文字重排模型](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/tianshu-qwen3-distil-q4.zip)　·　[SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/SHA256SUMS.txt)
 
 ## 快速开始
 
@@ -54,7 +46,13 @@
 
 打字、候选排序、用户词库学习和语音识别均在设备上处理。天枢输入法不上传输入内容、录音或用户词库。安装包和模型可提前下载到设备，准备完成后日常使用无需联网。
 
+> **关于这个项目**
+>
+> 天枢输入法是一个「纯小白 + 纯 AI 协作」的项目。作者不是职业程序员，最初只是想做一款自己用得顺手的九宫格双拼输入法。从产品想法、需求梳理到编码、测试和持续迭代，每一步都借助 AI 完成。项目仍在打磨，欢迎反馈问题或贡献代码。
+
 ## 文档
+
+- [双拼键位与助记](docs/qwerty-shuangpin.md)
 
 - [项目设计与跨端架构](docs/项目开发文档.md)
 - [Android 离线语音模型与验收](docs/android-m3-voice.md)
