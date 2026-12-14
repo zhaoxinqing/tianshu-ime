@@ -425,6 +425,17 @@ func runAllChecks() throws {
     let defaults = UserDefaults(suiteName: prefsDomain)!
     defer { defaults.removePersistentDomain(forName: prefsDomain) }
     let prefs = ImePreferences(defaults: defaults, notifyDarwin: false)
+    verify(!prefs.settings().wholeFinals && prefs.settings().finalHighlight == .theme, "Legacy hint preferences")
+    defaults.set("invalid", forKey: "wholeFinals")
+    defaults.set(999, forKey: "finalHighlight")
+    verify(!prefs.settings().wholeFinals && prefs.settings().finalHighlight == .theme, "Invalid hint preferences")
+    for option in FinalHighlight.allCases {
+        prefs.update { $0.wholeFinals = true; $0.finalHighlight = option; $0.shuangpinHints = false }
+        prefs.update { $0.shuangpinHints = true }
+        let fresh = ImePreferences(defaults: UserDefaults(suiteName: prefsDomain)!, notifyDarwin: false).settings()
+        verify(fresh.wholeFinals && fresh.finalHighlight == option && fresh.shuangpinHints, "Shared hint preferences")
+    }
+    defaults.removePersistentDomain(forName: prefsDomain)
     defaults.set(false, forKey: "neuralRerankEnabled")
     verify(prefs.settings().nextWordPredictionEnabled, "Old preferences default next-word prediction on")
     prefs.update { $0.nextWordPredictionEnabled = false }

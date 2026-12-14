@@ -86,7 +86,9 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
     }
 
     public func adjustTextPosition(byCharacterOffset offset: Int) {
-        controller?.textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+        guard let document, let proxy = controller?.textDocumentProxy,
+              proxy.documentIdentifier == document, proxy.isSecureTextEntry != true else { return }
+        proxy.adjustTextPosition(byCharacterOffset: offset)
     }
 
     public func performEdit(_ kind: EditKind) {

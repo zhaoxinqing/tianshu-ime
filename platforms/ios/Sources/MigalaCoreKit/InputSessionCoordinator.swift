@@ -102,25 +102,44 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         // Predict from the live proxy window before truncating it. Repeated text
         // can move while both 48-character samples remain byte-for-byte equal.
-        func moving(_ delta: Int, in editor: MigalaEditorClient) -> Position? {
-            guard editor.isCurrentDocument, !editor.route.privateInput,
-                  let left = editor.documentContextBeforeInput(),
-                  let right = editor.documentContextAfterInput() else { return nil }
+        func moving(_ delta: Int, collapseLeft: Bool?, in editor: MigalaEditorClient) -> Position? {
+            guard editor.isCurrentDocument, !editor.route.privateInput else { return nil }
+            var left = editor.documentContextBeforeInput() ?? ""
+            var right = editor.documentContextAfterInput() ?? ""
             let selected = editor.selectedText() ?? ""
-            guard before == String(left.suffix(48)), after == String(right.prefix(48)),
+            guard (before ?? "") == String(left.suffix(48)), (after ?? "") == String(right.prefix(48)),
                   (selection ?? "") == String(selected.prefix(48)) else { return nil }
             var next = self
             next.selection = nil
             next.displaced = ""
-            let amount = max(0, abs(delta) - (selected.isEmpty ? 0 : 1))
+            // A selection collapses to the first requested edge. Later moves
+            // start at that edge, even if their signed sum crosses zero.
+            if let collapseLeft {
+                if collapseLeft { right = selected + right }
+                else { left += selected }
+            }
+            let amount = abs(delta)
             if delta < 0 {
                 next.before = String(left.dropLast(amount).suffix(48))
-                next.after = String((left.suffix(amount) + selected.prefix(48) + right.prefix(48)).prefix(48))
+                next.after = String((left.suffix(amount) + right.prefix(48)).prefix(48))
             } else {
-                next.before = String((left.suffix(48) + selected.suffix(48) + right.prefix(amount)).suffix(48))
+                next.before = String((left.suffix(48) + right.prefix(amount)).suffix(48))
                 next.after = String(right.dropFirst(amount).prefix(48))
             }
             return next == self ? nil : next
+        }
+
+        // Some proxies expose nil at an edge, others keep one side unavailable.
+        // In either case require the entire readable side and the exact selection.
+        func matchesCursor(_ actual: Position, from origin: Position?) -> Bool {
+            guard selection == actual.selection, let origin else { return false }
+            if actual.after == nil && (origin.after == nil || after == "") {
+                return actual.before != nil && actual.before == before
+            }
+            if actual.before == nil && (origin.before == nil || before == "") {
+                return actual.after != nil && actual.after == after
+            }
+            return false
         }
 
         // A fixed-width proxy can refill the departing edge with another
@@ -129,7 +148,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         func mayRefill(to next: Position) -> Bool {
             guard selection == nil, next.selection == nil, let before, let after,
                   let left = next.before, let right = next.after,
-                  !before.isEmpty, before.count == after.count else { return false }
+                  !before.isEmpty, !after.isEmpty else { return false }
             if left.count < before.count {
                 return before.hasSuffix(left) && right.hasPrefix(after)
             }
@@ -164,9 +183,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     private struct PendingEditorChange {
         let expected: Position
         let mixed: Bool
+        var cursorDelta: Int? = nil
+        var collapseLeft: Bool? = nil
     }
     private var pendingEdits: [PendingEditorChange] = []
-    private var possibleCursorEcho: Position?
+    private var possibleCursorEcho: PendingEditorChange?
     private var readbackCheck: DispatchWorkItem?
     private var refusalNotice: Int64?
     private var writing = false
@@ -190,13 +211,15 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
     private func acknowledge(_ current: Position?) -> Bool {
         if current == position { return true }
-        if let echo = possibleCursorEcho, current == echo {
+        if let echo = possibleCursorEcho, current == echo.expected {
             possibleCursorEcho = nil
-            position = echo
+            position = current
             return true
         }
-        guard let current, let index = pendingEdits.firstIndex(where: { $0.expected == current }) else { return false }
-        position = pendingEdits[index].expected
+        guard let current, let index = pendingEdits.firstIndex(where: {
+            $0.expected == current || ($0.cursorDelta != nil && $0.expected.matchesCursor(current, from: position))
+        }) else { return false }
+        position = pendingEdits[index].cursorDelta == nil ? pendingEdits[index].expected : current
         pendingEdits.removeFirst(index + 1)
         if !pendingEdits.contains(where: { $0.mixed }) { clearReadbackCheck() }
         return true
@@ -234,12 +257,20 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func applyEdit(_ editor: MigalaEditorClient, expected: Position?, mixed: Bool,
-                           followUpOnly: Position? = nil, _ operation: () -> Void) {
+                           followUpOnly: Position? = nil, cursorDelta: Int? = nil,
+                           collapseLeft: Bool? = nil, _ operation: () -> Void) {
         let session = state.sessionId
         possibleCursorEcho = nil
         if let expected {
-            if pendingEdits.count == 32 { pendingEdits.removeFirst() }
-            pendingEdits.append(PendingEditorChange(expected: expected, mixed: mixed))
+            if pendingEdits.count == 32 {
+                let dropped = pendingEdits.removeFirst()
+                if let shift = dropped.cursorDelta, let next = pendingEdits[0].cursorDelta {
+                    pendingEdits[0].cursorDelta = shift + next
+                    pendingEdits[0].collapseLeft = dropped.collapseLeft
+                }
+            }
+            pendingEdits.append(PendingEditorChange(expected: expected, mixed: mixed, cursorDelta: cursorDelta,
+                                                    collapseLeft: collapseLeft))
         }
         writing = true
         operation()
@@ -329,7 +360,15 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     public func beginCursorDrag() -> ((Int) -> Bool)? {
         guard let editor, editor.isCurrentDocument, !editor.route.privateInput,
               !state.privateInput, !state.decoding, !state.composition.active,
-              pendingEdits.isEmpty, let origin = Position(editor), origin == position else { return nil }
+              !writing, activeMutation == nil, pendingActions.isEmpty,
+              let origin = Position(editor) else { return nil }
+        // The first proxy snapshot may be unavailable in viewWillAppear.
+        // Only rebase at DOWN while idle. Never retarget an active gesture.
+        if !acknowledge(origin) {
+            guard pendingEdits.isEmpty else { return nil }
+            retirePosition(origin)
+        }
+        guard pendingEdits.allSatisfy({ $0.cursorDelta != nil }) else { return nil }
         let session = state.sessionId
         var moved = false
         return { [weak self, weak editor] delta in
@@ -337,29 +376,33 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                   self.state.sessionId == session, editor.isCurrentDocument,
                   !editor.route.privateInput, !self.state.decoding, !self.state.composition.active,
                   self.state.voiceStatus.isEmpty, self.validatePosition(),
-                  let current = self.pendingEdits.last?.expected ?? self.position else { return false }
-            let left = delta < 0
+                  self.pendingEdits.allSatisfy({ $0.cursorDelta != nil }),
+                  let current = self.position else { return false }
             let steps = min(128, max(-128, delta))
-            let available = left ? current.before : current.after
-            guard current.selection != nil || available != nil else { return false }
-            if current.selection == nil && available?.isEmpty == true { return true }
-            // The proxy owns selection collapse and grapheme offsets. Dispatch
-            // one adjustment for this sample, even when several steps coalesce.
-            guard editor.isCurrentDocument, !editor.route.privateInput else { return false }
-            // A proxy may still return the old position until its selection
-            // notification. Reuse the insert acknowledgement path so that a
-            // delayed notification cannot retire a new first syllable.
-            let expected = current.moving(steps, in: editor)
+            // Clamp each projected step separately so a reversal from an edge
+            // does not have to repay overshoot. The proxy performs the actual clamp.
+            let projected = self.pendingEdits.last?.expected ?? current
+            let available = steps < 0 ? projected.before : projected.after
+            if projected.selection == nil && available?.isEmpty == true && self.pendingEdits.isEmpty { return true }
+            let collapseLeft: Bool? = projected.selection == nil ? nil : steps < 0
+            let distance = collapseLeft == nil ? min(abs(steps), available?.count ?? 0) : 0
+            let shift = steps < 0 ? -distance : distance
+            let prior = self.possibleCursorEcho?.cursorDelta ?? 0
+            let offset = self.pendingEdits.reduce(prior + shift) { $0 + ($1.cursorDelta ?? 0) }
+            let edge = self.pendingEdits.first?.collapseLeft ?? collapseLeft
+            let expected = offset == 0 && edge == nil ? current : current.moving(offset, collapseLeft: edge, in: editor)
             guard self.state.sessionId == session, editor.isCurrentDocument, !editor.route.privateInput else { return false }
-            self.applyEdit(editor, expected: expected, mixed: false) {
+            self.applyEdit(editor, expected: expected, mixed: false, cursorDelta: prior + shift, collapseLeft: collapseLeft) {
                 editor.adjustTextPosition(byCharacterOffset: steps)
             }
             guard self.state.sessionId == session, editor.isCurrentDocument else { return false }
-            if let expected, self.position == current, self.pendingEdits.count == 1,
-               self.pendingEdits.first?.expected == expected,
-               current.mayRefill(to: expected) {
-                self.possibleCursorEcho = expected
-                self.pendingEdits.removeLast()
+            if prior != 0 && expected == current && self.position == current {
+                // An ambiguous fixed-window echo has no pending intermediate
+                // adjustment. Its inverse must not create a pending write.
+                self.pendingEdits.removeAll { $0.cursorDelta != nil }
+            } else if let expected, self.position == current, self.pendingEdits.count == 1,
+                      self.pendingEdits.first?.expected == expected, current.mayRefill(to: expected) {
+                self.possibleCursorEcho = self.pendingEdits.removeLast()
             }
             if !moved {
                 moved = true
@@ -398,6 +441,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         position = Position(editor)
         let route = editor.route
         panel = route.allowChinese && MigalaPanels.isChinese(route.panel) ? state.settings.chineseMode.panelId : route.panel
+        state.englishSymbols = !MigalaPanels.isChinese(panel)
         previousPanels.removeAll()
 
         let leftContext = route.allowChinese && route.allowLearning && !route.privateInput ? editor.documentContextBeforeInput() : nil
@@ -551,6 +595,12 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         guard !writing, let editor else { return }
         guard !editor.route.privateInput else { return }
         let current = Position(editor)
+        // A stale immediate read after a round trip is indistinguishable from
+        // its final position. Keep intermediate steps until the host notifies.
+        if current == position, pendingEdits.last?.expected == current,
+           pendingEdits.allSatisfy({ $0.cursorDelta != nil }) {
+            pendingEdits.removeAll()
+        }
         guard !acknowledge(current) else { return }
         retirePosition(current)
         if editor.route.allowChinese && editor.route.allowLearning {
@@ -911,6 +961,7 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             }
 
         case .text(let value, let cursorInsidePair):
+            var followsNonDigitCandidate = false
             if MigalaPanels.isChinese(panel) && state.composition.active {
                 if value == " " {
                     // Spacebar commits top visible candidate (respecting AI reranker order) when composing!
@@ -925,7 +976,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                     let topText = state.composition.candidates.first?.text
                     invalidateComposition(clearContext: false)
                     if let topText, !topText.isEmpty {
+                        // A delayed proxy may still show the digit preceding this candidate.
+                        followsNonDigitCandidate = topText.unicodeScalars.last?.properties.generalCategory != .decimalNumber
+                        let session = state.sessionId
                         commitTextDirectly(topText, editor: editor, triggerPrediction: false)
+                        guard self.editor === editor, editor.isCurrentDocument, state.sessionId == session else { return }
                     }
                 }
             } else if isEnglishSuggestEligible && !cursorInsidePair && value.count == 1, let ch = value.first {
@@ -939,7 +994,11 @@ public final class InputSessionCoordinator: @unchecked Sendable {
             if !englishPrefix.isEmpty {
                 clearEnglishComposition(publishNow: false)
             }
-            commitTextDirectly(value, editor: editor, cursorInsidePair: cursorInsidePair, triggerPrediction: false)
+            // Resolve at delivery, after any candidate commit. Never infer from cached keystrokes.
+            let decimal = value == "。" && !followsNonDigitCandidate && !cursorInsidePair && panel != MigalaPanels.phrases
+                && !state.privateInput && !editor.route.privateInput && editor.isCurrentDocument
+                && editor.documentContextBeforeInput()?.unicodeScalars.last?.properties.generalCategory == .decimalNumber
+            commitTextDirectly(decimal ? "." : value, editor: editor, cursorInsidePair: cursorInsidePair, triggerPrediction: false)
 
         case .openSettings, .nextInputMode, .dismissKeyboard, .voiceDown, .voiceHold, .voiceRelease, .voiceCancel, .voiceBootstrap:
             break
@@ -1402,6 +1461,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     private func publish() {
+        if panel == MigalaPanels.english || MigalaPanels.isChinese(panel) {
+            state.englishSymbols = panel == MigalaPanels.english
+        }
         state.decoding = activeMutation != nil || !pendingActions.isEmpty
         if publishedPredictionRevision != predictionRevision || lastPredictions != state.predictions {
             publishedPredictionRevision = predictionRevision

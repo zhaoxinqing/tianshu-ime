@@ -402,8 +402,50 @@ public struct SchemeKeyHints: Equatable, Codable, Sendable {
     }
 }
 
+public enum FinalHighlight: String, CaseIterable, Sendable {
+    case theme, blue, teal, orange, purple, rose
+
+    public var label: String {
+        switch self {
+        case .theme: return "跟随主题"
+        case .blue: return "蓝"
+        case .teal: return "青绿"
+        case .orange: return "橙"
+        case .purple: return "紫"
+        case .rose: return "玫红"
+        }
+    }
+
+    public func color(preset: ImeThemePreset, dark: Bool) -> String {
+        switch self {
+        case .theme:
+            switch preset {
+            case .weChatClean: return Self.teal.color(preset: preset, dark: dark)
+            case .morandiViolet: return Self.purple.color(preset: preset, dark: dark)
+            case .pureLight: return Self.blue.color(preset: preset, dark: dark)
+            case .iosMinimal: return dark ? "#65D8FF" : "#0062CC"
+            }
+        case .blue: return dark ? "#92C9FF" : "#1658DA"
+        case .teal: return dark ? "#64EBD3" : "#007567"
+        case .orange: return dark ? "#FFBF79" : "#AC4800"
+        case .purple: return dark ? "#D3B5FF" : "#7936CA"
+        case .rose: return dark ? "#FFA9D4" : "#B11B60"
+        }
+    }
+}
+
 public struct KeyboardSettings: Equatable, Codable, Sendable {
     public var showKeyHints: Bool
+    private var wholeFinalsOptIn: Bool?
+    private var highlightName: String?
+    public var wholeFinals: Bool {
+        get { wholeFinalsOptIn == true }
+        set { wholeFinalsOptIn = newValue ? true : nil }
+    }
+    public var finalHighlight: FinalHighlight {
+        get { highlightName.flatMap(FinalHighlight.init(rawValue:)) ?? .theme }
+        set { highlightName = newValue == .theme ? nil : newValue.rawValue }
+    }
     private var shuangpinHintsOptOut: Bool?
     public var shuangpinHints: Bool {
         get { shuangpinHintsOptOut != true }
@@ -443,9 +485,13 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
         voiceStandbyPolicy: VoiceStandbyPolicy = .onDemandOnly,
         voiceEnginePreference: VoiceEnginePreference = .autoPreferSenseVoice,
         nextWordPredictionEnabled: Bool = true,
-        shuangpinHints: Bool = true
+        shuangpinHints: Bool = true,
+        wholeFinals: Bool = false,
+        finalHighlight: FinalHighlight = .theme
     ) {
         self.showKeyHints = showKeyHints
+        self.wholeFinalsOptIn = wholeFinals ? true : nil
+        self.highlightName = finalHighlight == .theme ? nil : finalHighlight.rawValue
         self.shuangpinHintsOptOut = shuangpinHints ? nil : true
         self.haptics = haptics
         self.hapticStrength = min(max(hapticStrength, 1), 3)
@@ -465,6 +511,8 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
 public enum UtilityKind: Equatable, Sendable { case comma, period, clear, split }
 
 public struct KeyboardUiState: Equatable, Sendable {
+    // Last typing language, retained through number/edit/phrase panels.
+    public var englishSymbols = false
     public var sessionId: Int64 = 0
     public var decoding = false
     public var inputVersion: Int64 = 0

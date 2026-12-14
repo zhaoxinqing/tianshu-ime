@@ -892,19 +892,25 @@ public final class KeyboardLayoutEngine {
         let legal = show && pending ? qwertyHints[String(raw.suffix(1))] : nil
         let onsets: Set<String> = ["零", "zh", "ch", "sh"]
         func mnemonic(_ token: Character) -> (text: String, active: Set<String>, corner: String) {
-            if let legal {
-                // Preserve the decoder order, grouped key label and touch action.
-                let valid = (legal[String(token)] ?? "").split(separator: "/").map(String.init)
+            let valid = (legal?[String(token)] ?? "").split(separator: "/").map(String.init)
+            if legal != nil && state.settings.wholeFinals {
                 return (valid.joined(separator: " "), Set(valid), "")
             }
-            guard let reading = idle?[String(token)] else { return ("", [], "") }
+            guard let idle else { return ("", [], "") }
+            let reading = idle[String(token)] ?? ""
             var parts: [String] = []
             for item in reading.components(separatedBy: CharacterSet(charactersIn: "/·\n")) where !item.isEmpty && !parts.contains(item) {
                 parts.append(item)
             }
             var finals = parts.filter { !onsets.contains($0) }
             if mode.isFourteen { finals.removeAll { $0.count == 1 && "aeiouü".contains($0) } }
-            return (finals.joined(separator: " "), [], parts.filter(onsets.contains).joined(separator: " "))
+            var active = Set<String>()
+            for item in valid {
+                let label = item == "ue" && finals.contains("üe") ? "üe" : item
+                active.insert(label)
+                if !finals.contains(label) { finals.append(label) }
+            }
+            return (finals.joined(separator: " "), active, parts.filter(onsets.contains).joined(separator: " "))
         }
         func utilityKey(_ bounds: CGRect) -> LayoutKey {
             let kind = composition.utility(in: mode)
@@ -927,7 +933,7 @@ public final class KeyboardLayoutEngine {
                 guard let token = group.first else { continue }
                 let hint = mnemonic(token)
                 keys.append(LayoutKey(label: group, bounds: cell(index / 5, index % 5 + (index >= 10 ? 1 : 0)),
-                                      action: .pinyin(token), hint: hint.text, activeFinals: hint.active, showingFinals: legal != nil,
+                                      action: .pinyin(token), hint: hint.text, activeFinals: hint.active, showingFinals: legal != nil && state.settings.wholeFinals,
                                       cornerHint: hint.corner, control: "group_letter"))
             }
             keys.append(utilityKey(cell(2, 0)))
@@ -947,7 +953,7 @@ public final class KeyboardLayoutEngine {
                         bounds: CGRect(x: start + CGFloat(idx) * unit, y: top + CGFloat(line) * row, width: unit, height: row),
                         action: .pinyin(ch),
                         secondaryAction: sec.map { .text($0) },
-                        hint: hint.text, activeFinals: hint.active, showingFinals: legal != nil,
+                        hint: hint.text, activeFinals: hint.active, showingFinals: legal != nil && state.settings.wholeFinals,
                         cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : hint.corner,
                         control: show ? "sp_letter" : ""
                     ))

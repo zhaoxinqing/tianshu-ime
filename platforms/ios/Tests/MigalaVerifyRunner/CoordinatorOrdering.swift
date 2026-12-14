@@ -430,14 +430,54 @@ private func verifyCandidateVersions() {
     }
 }
 
+private func verifyDelayedSelectionReversal() {
+    let h = OrderingHarness(mode: .fourteenXiaohe)
+    let editor = h.editor
+    let session = h.coordinator
+    for selected in ["中", "中👩🏾‍💻文", "", String(repeating: "中a", count: 36)] {
+        for side in [-1, 1] {
+            for split in [false, true] {
+                editor.before = "ax"
+                editor.after = "yz"
+                editor.selection = selected.isEmpty ? nil : selected
+                editor.deferMove = true
+                session.start(editor: editor)
+                let drag = session.beginCursorDrag()!
+                verify(drag(side), "Deferred collapse")
+                let reverse = split ? session.beginCursorDrag()! : drag
+                verify(reverse(-side), "Reverse before readback")
+                h.input("n")
+                h.pump()
+                editor.deferMove = false
+                editor.adjustTextPosition(byCharacterOffset: side)
+                if split {
+                    session.textDidChangeExternally()
+                    verify(session.state.composition.preedit == "n", "Intermediate collapse preserves n")
+                }
+                editor.adjustTextPosition(byCharacterOffset: -side)
+                session.textDidChangeExternally()
+                h.pump()
+                let expected = selected.isEmpty ? "ax" : "ax" + (side < 0 ? selected.prefix(1) : selected.dropLast())
+                verify(editor.before == expected && editor.selection == nil, "Reverse from correct edge")
+                verify(session.state.composition.preedit == "n", "Own delayed reversal preserves n")
+                editor.selection = "外"
+                session.textDidChangeExternally()
+                verify(!session.state.composition.active, "External selection still retires n")
+            }
+        }
+    }
+    print("  DRAG selection collapse, reverse, re-grab, split/merged callbacks and external selection PASS")
+}
+
 private func verifyCursorDrag() {
-    for window in [16, 47, 48, 49] {
+    verifyDelayedSelectionReversal()
+    for (window, afterWindow) in [(16,16), (47,47), (48,48), (49,49), (48,32), (32,48)] {
         let host = OrderingHarness(mode: .fourteenXiaohe)
         let client = host.editor
         let session = host.coordinator
         let text = String(repeating: "a", count: 60)
         client.readWindow = window
-        client.afterWindow = window
+        client.afterWindow = afterWindow
         client.before = text
         client.after = text
         session.start(editor: client)
@@ -471,7 +511,36 @@ private func verifyCursorDrag() {
     delayed.coordinator.textDidChangeExternally()
     delayed.pump()
     verify(delayed.coordinator.state.composition.preedit == "n", "Repeated text delayed callback keeps n")
-    print("  DRAG fixed windows, verified learning, external selection and delayed echo PASS")
+    for missingSuffix in [true, false] {
+        delayed.editor.before = "中文a👩🏾‍💻🇨🇳"
+        delayed.editor.after = "xy"
+        delayed.editor.missingSuffix = missingSuffix
+        delayed.editor.deferMove = true
+        delayed.coordinator.start(editor: delayed.editor)
+        let gesture = delayed.coordinator.beginCursorDrag()!
+        verify(gesture(-1) && gesture(-1), "Send consecutive moves")
+        verify(delayed.coordinator.beginCursorDrag()?(-1) == true, "Re-drag before acknowledgement")
+        delayed.input("n")
+        delayed.editor.deferMove = false
+        delayed.editor.adjustTextPosition(byCharacterOffset: -3)
+        delayed.coordinator.textDidChangeExternally()
+        delayed.pump()
+        verify(delayed.coordinator.state.composition.preedit == "n", "Coalesced notification keeps first key")
+    }
+    delayed.editor.before = String(repeating: "ab中", count: 40)
+    delayed.editor.after = "xyz"
+    delayed.editor.missingSuffix = false
+    delayed.editor.deferMove = true
+    delayed.coordinator.start(editor: delayed.editor)
+    let merged = delayed.coordinator.beginCursorDrag()!
+    for _ in 0..<40 { verify(merged(-1), "Long unacknowledged gesture") }
+    delayed.input("n")
+    delayed.editor.deferMove = false
+    delayed.editor.adjustTextPosition(byCharacterOffset: -40)
+    delayed.coordinator.textDidChangeExternally()
+    delayed.pump()
+    verify(delayed.coordinator.state.composition.preedit == "n", "Bounded history retains cumulative offset")
+    print("  DRAG fixed windows, verified learning, external selection, merged and delayed echo PASS")
     let h = OrderingHarness(mode: .fourteenXiaohe)
     let c = h.coordinator
     let e = h.editor
@@ -532,7 +601,107 @@ private func verifyCursorDrag() {
     print("  DRAG graphemes, reverse, boundary, selection, synchronous/delayed callbacks, privacy, burst PASS")
 }
 
+private func verifyComposedPeriod() {
+    for digit in ["3", "３"] {
+        for delayed in [false, true] {
+            let h = OrderingHarness(mode: .fourteenXiaohe)
+            let editor = h.editor
+            editor.before = digit
+            editor.withholdReadback = delayed
+            h.coordinator.start(editor: editor)
+            h.input("ni")
+            h.pump()
+            h.coordinator.accept(.text("。"))
+            h.pump()
+            verify(editor.inserted == ["你", "。"], "Period after candidate with delayed readback")
+            if delayed {
+                editor.withholdReadback = false
+                editor.before += editor.inserted.joined()
+                h.coordinator.textDidChangeExternally()
+            }
+            verify(editor.before == digit + "你。", "Composed sentence after digit")
+            editor.before = digit
+            editor.after = "你。"
+            h.coordinator.textDidChangeExternally()
+            h.coordinator.accept(.text("。"))
+            verify(editor.before == digit + ".", "External caret uses current digit")
+        }
+        let h = OrderingHarness(mode: .fourteenXiaohe)
+        h.editor.before = ""
+        h.editor.withholdReadback = true
+        h.coordinator.start(editor: h.editor)
+        h.coordinator.accept(.text(digit))
+        h.coordinator.accept(.text("。"))
+        h.pump()
+        verify(h.editor.inserted == [digit, "。"], "Unconfirmed digit cannot authorize decimal conversion")
+        h.editor.withholdReadback = false
+        h.editor.acceptedCharacters = 0
+        h.editor.before = digit
+        h.editor.inserted.removeAll()
+        h.coordinator.start(editor: h.editor)
+        h.input("ni")
+        h.pump()
+        h.coordinator.accept(.text("。"))
+        h.pump()
+        verify(h.editor.before == digit && h.editor.inserted == ["你", "。"], "Rejected candidate and period are sent once")
+    }
+    print("  PASS composed period with delayed, synchronous, rejected and external caret edits")
+}
+
+private func verifySymbolInput() {
+    let h = OrderingHarness(mode: .fourteenXiaohe)
+    let session = h.coordinator
+    let editor = h.editor
+    for source in [MigalaPanels.english, MigalaPanels.chinese] {
+        session.accept(.switchPanel(source))
+        session.accept(.switchPanel(MigalaPanels.number))
+        session.accept(.switchPanel(MigalaPanels.symbols))
+        h.pump()
+        verify(session.state.englishSymbols == (source == MigalaPanels.english), "Symbols through number pad")
+    }
+    editor.before = ""
+    for value in ["3", "。", "1", "4"] { session.accept(.text(value)) }
+    h.pump()
+    verify(editor.before == "3.14", "Digital prefix at delivery")
+    session.accept(.cursor(-3))
+    session.accept(.text("。"))
+    h.pump()
+    verify(editor.before == "3." && editor.after == ".14", "Decimal after caret move")
+    for digit in ["３", "١", "४", "𝟛"] {
+        editor.before = digit
+        session.accept(.text("。"))
+        verify(editor.before == digit + ".", "Unicode decimal digit before caret")
+    }
+    for other in ["①", "Ⅲ", "²", "½", "三", "3️⃣", "３ "] {
+        editor.before = other
+        session.accept(.text("。"))
+        verify(editor.before == other + "。", "Ordinary punctuation after non-decimal scalar")
+    }
+    editor.before = "3"
+    editor.after = ""
+    editor.unreadable = true
+    session.accept(.text("。"))
+    verify(editor.before == "3。", "No inference without live context")
+    editor.unreadable = false
+    editor.before = "3"
+    session.start(editor: editor, clipboardSnippet: "。")
+    session.accept(.pasteClipboard)
+    session.accept(.text("3"))
+    session.commitDictation("。中")
+    h.pump()
+    verify(editor.before == "3。3。中", "Clipboard and dictation are verbatim")
+    editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    editor.before = "3"
+    editor.reads = 0
+    session.start(editor: editor)
+    session.accept(.text("。"))
+    h.pump()
+    verify(editor.reads == 0 && editor.before == "3。", "Private editor must not be queried")
+}
+
 func verifyCoordinatorOrdering() {
+    verifyComposedPeriod()
+    verifySymbolInput()
     verifyCursorDrag()
     verifyInsertionAcknowledgements()
     verifyMixedDelivery()

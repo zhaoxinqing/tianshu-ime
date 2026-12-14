@@ -187,7 +187,7 @@ public final class AppGroupContainer: @unchecked Sendable {
         return (foundGroups, foundTeam)
     }
 
-    private static func resolveActiveGroup() -> (id: String, url: URL?) {
+    fileprivate static func resolveActiveGroup() -> (id: String, url: URL?) {
         let candidates = candidateAppGroupIds()
         #if os(iOS)
         for gid in candidates {
@@ -307,7 +307,12 @@ public final class ImePreferences: @unchecked Sendable {
     private let notifyDarwin: Bool
 
     public init(defaults: UserDefaults? = nil, notifyDarwin: Bool = true) {
-        self.defaults = defaults ?? UserDefaults(suiteName: AppGroupContainer.appGroupId) ?? .standard
+        if let defaults {
+            self.defaults = defaults
+        } else {
+            let group = AppGroupContainer.resolveActiveGroup()
+            self.defaults = group.url == nil ? .standard : (UserDefaults(suiteName: group.id) ?? .standard)
+        }
         self.notifyDarwin = notifyDarwin
     }
 
@@ -346,7 +351,9 @@ public final class ImePreferences: @unchecked Sendable {
             voiceStandbyPolicy: standby,
             voiceEnginePreference: voicePref,
             nextWordPredictionEnabled: defaults.object(forKey: Keys.nextWordPrediction) as? Bool ?? true,
-            shuangpinHints: defaults.object(forKey: Keys.shuangpinHints) as? Bool ?? true
+            shuangpinHints: defaults.object(forKey: Keys.shuangpinHints) as? Bool ?? true,
+            wholeFinals: defaults.object(forKey: Keys.wholeFinals) as? Bool ?? false,
+            finalHighlight: (defaults.object(forKey: Keys.finalHighlight) as? String).flatMap(FinalHighlight.init(rawValue:)) ?? .theme
         )
     }
 
@@ -361,6 +368,8 @@ public final class ImePreferences: @unchecked Sendable {
         if s.chineseMode.isLetterShuangpin {
             defaults.set(Int(s.chineseMode.baseProfile.rawValue), forKey: Keys.lastShuangpin)
         }
+        defaults.set(s.wholeFinals, forKey: Keys.wholeFinals)
+        defaults.set(s.finalHighlight.rawValue, forKey: Keys.finalHighlight)
         defaults.set(s.shuangpinHints, forKey: Keys.shuangpinHints)
         defaults.set(s.chineseMode == .qwertyQuanpin, forKey: Keys.fullPinyin)
         defaults.set(s.showKeyHints, forKey: Keys.showKeyHints)
@@ -408,6 +417,8 @@ public final class ImePreferences: @unchecked Sendable {
     private enum Keys {
         static let chineseMode = "chineseMode"
         static let lastShuangpin = "lastShuangpin"
+        static let wholeFinals = "wholeFinals"
+        static let finalHighlight = "finalHighlight"
         static let shuangpinHints = "shuangpinHints"
         static let fullPinyin = "fullPinyin"
         static let neuralRerank = "neuralRerankEnabled"

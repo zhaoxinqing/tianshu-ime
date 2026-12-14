@@ -397,6 +397,7 @@ public final class HostSettingsViewModel: ObservableObject {
 
 public struct MigalaHostRootView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var vm = HostSettingsViewModel()
     @State private var sandboxNormal = ""
     @State private var sandboxNumber = ""
@@ -405,6 +406,28 @@ public struct MigalaHostRootView: View {
     @State private var showPhrasesSheet = false
 
     public init() {}
+
+    private var highlightPicker: some View {
+        List(FinalHighlight.allCases, id: \.self) { option in
+            let hex = option.color(preset: vm.settings.themePreset, dark: colorScheme == .dark)
+            let color = Color(uiColor: UIColor(hexString: hex))
+            Button {
+                vm.settings.finalHighlight = option
+                vm.saveSettings()
+            } label: {
+                HStack {
+                    Circle().fill(color).frame(width: 18, height: 18)
+                    Text(option.label).foregroundColor(.primary)
+                    Spacer()
+                    Text("eng ang").fontWeight(.semibold).foregroundColor(color)
+                    if vm.settings.finalHighlight == option {
+                        Image(systemName: "checkmark").accessibilityLabel("已选中")
+                    }
+                }
+            }
+        }
+        .navigationTitle("韵母高亮颜色")
+    }
 
     public var body: some View {
         ZStack {
@@ -773,6 +796,16 @@ public struct MigalaHostRootView: View {
             Group {
                 Toggle("双拼键帽助记（14 / 26 键）", isOn: $vm.settings.shuangpinHints)
                     .onChange(of: vm.settings.shuangpinHints) { _ in vm.saveSettings() }
+
+                if vm.settings.shuangpinHints {
+                    Toggle("整键韵母", isOn: $vm.settings.wholeFinals)
+                        .onChange(of: vm.settings.wholeFinals) { _ in vm.saveSettings() }
+                    NavigationLink {
+                        highlightPicker
+                    } label: {
+                        LabeledContent("韵母高亮颜色", value: vm.settings.finalHighlight.label)
+                    }
+                }
 
                 Toggle("九宫格与符号助记", isOn: $vm.settings.showKeyHints)
                     .onChange(of: vm.settings.showKeyHints) { _ in vm.saveSettings() }

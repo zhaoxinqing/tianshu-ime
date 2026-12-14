@@ -157,6 +157,9 @@ public final class KeyboardCanvasView: UIView {
         var dragged = false
         var consumed = false
         var moveCaret: ((Int) -> Bool)?
+        let downTime: TimeInterval
+        var caretMinX: CGFloat
+        var caretMaxX: CGFloat
         var heldVoice = false
         var heldSpaceVoice = false
         var leftBounds = false
@@ -167,6 +170,9 @@ public final class KeyboardCanvasView: UIView {
         init(touch: UITouch, key: LayoutKey, point: CGPoint, session: Int64) {
             self.session = session
             self.touch = touch
+            self.downTime = touch.timestamp
+            self.caretMinX = point.x
+            self.caretMaxX = point.x
             self.key = key
             self.startPoint = point
             self.lastPoint = point
@@ -232,6 +238,9 @@ public final class KeyboardCanvasView: UIView {
         }
         let previousPanel = self.panel
         let panelChanged = previousPanel != panel
+        if panelChanged && panel == MigalaPanels.symbols {
+            symbolTab = state.englishSymbols ? 1 : 0
+        }
         if panelChanged || oldState.settings != state.settings || oldState.privateInput != state.privateInput
             || oldState.allowChinese != state.allowChinese || oldState.voiceStatus != state.voiceStatus {
             modeMenu = []
@@ -311,9 +320,11 @@ public final class KeyboardCanvasView: UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard lastSize != bounds.size else { return }
+        let resized = lastSize.width > 0 && abs(lastSize.width - bounds.width) > 1
         lastSize = bounds.size
         modeMenu = []
-        if let press = activePress, !press.choices.isEmpty || press.key.control == "mode_choice" || press.key.control == "tool_edit" {
+        if let press = activePress, !press.choices.isEmpty || press.key.control == "mode_choice"
+            || (resized && press.key.control == "tool_edit") {
             cancelTimers()
             activePress = nil
         }
@@ -392,12 +403,15 @@ public final class KeyboardCanvasView: UIView {
         let candidateDivider: UIColor
         let shadow: UIColor
 
-        init(theme: ImeThemeTokens) {
+        let finalAccent: UIColor
+
+        init(theme: ImeThemeTokens, settings: KeyboardSettings) {
             let fg = UIColor(hexString: theme.foreground)
             var fr: CGFloat = 0, fgG: CGFloat = 0, fb: CGFloat = 0, fa: CGFloat = 0
             fg.getRed(&fr, green: &fgG, blue: &fb, alpha: &fa)
             let isDark = fr > 0.5
             self.dark = isDark
+            self.finalAccent = UIColor(hexString: settings.finalHighlight.color(preset: settings.themePreset, dark: isDark))
             self.background = UIColor(hexString: theme.background)
             self.foreground = fg
             let acc = UIColor(hexString: theme.accent)
@@ -474,7 +488,7 @@ public final class KeyboardCanvasView: UIView {
 
     public override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let p = Palette(theme: theme)
+        let p = Palette(theme: theme, settings: uiState.settings)
 
         ctx.setFillColor(p.background.cgColor)
         ctx.fill(bounds)
@@ -595,7 +609,7 @@ public final class KeyboardCanvasView: UIView {
         // One size and horizontal scale for the entire layout, independent of the onset.
         let size = grouped ? min(17, width / 22) : min(15, width / 26)
         let font = UIFont.systemFont(ofSize: min(size * theme.fontScale, rect.height * (grouped ? 0.31 : 0.46)), weight: .semibold)
-        let accent = p.dark ? UIColor(hexString: "#65D8FF") : p.accent
+        let accent = p.finalAccent
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: valid ? accent : p.muted]
         let fit = width / (grouped ? 6 : 10) - 7
         let scale = min(1, max(1, fit) / max(1, ("uang" as NSString).size(withAttributes: attributes).width))
@@ -616,7 +630,7 @@ public final class KeyboardCanvasView: UIView {
         guard !line.isEmpty else { return }
         let font = UIFont.boldSystemFont(ofSize: size * theme.fontScale)
         let label = NSMutableAttributedString(string: line, attributes: [.font: font, .foregroundColor: p.shuangpinInk])
-        let accent = p.dark ? UIColor(hexString: "#65D8FF") : p.accent
+        let accent = p.finalAccent
         var offset = 0
         for part in line.components(separatedBy: " ") {
             let length = part.utf16.count
@@ -1422,6 +1436,8 @@ public final class KeyboardCanvasView: UIView {
                 triggerHaptic()
             }
             notice = ""
+            // Taking the first readable proxy snapshot can refresh the idle session.
+            let moveCaret = hit.control == "tool_edit" ? beginCursorDrag?() : nil
             let press = ActivePress(touch: touch, key: hit, point: pt, session: uiState.sessionId)
             activePress = press
             setNeedsDisplay()
@@ -1434,7 +1450,7 @@ public final class KeyboardCanvasView: UIView {
                 }
                 editHoldWorkItem = hold
                 DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: hold)
-                press.moveCaret = beginCursorDrag?()
+                press.moveCaret = moveCaret
             } else if hit.gesture == .backspace {
                 scheduleBackspaceRepeat()
             } else if isHoldableVoiceKey(hit) && !uiState.privateInput {
@@ -1450,6 +1466,40 @@ public final class KeyboardCanvasView: UIView {
         }
     }
 
+    // Tracking events can precede a delayed main-queue deadline. Include the
+    // release sample, which may be the only event after the hold threshold.
+    private func trackEdit(_ press: ActivePress, at point: CGPoint) {
+        guard press.session == uiState.sessionId else { return }
+        if press.touch.timestamp - press.downTime >= 0.350 { press.consumed = true }
+        press.lastPoint = point
+        guard press.consumed else {
+            press.caretMinX = point.x
+            press.caretMaxX = point.x
+            if !press.key.bounds.insetBy(dx: -10, dy: -10).contains(point) {
+                cancelTimers()
+                activePress = nil
+                setNeedsDisplay()
+            }
+            return
+        }
+        // Keep both turning points. A sub-point tremor must not discard
+        // accumulated travel, and reversing 13 pt must always undo one step.
+        press.caretMinX = min(press.caretMinX, point.x)
+        press.caretMaxX = max(press.caretMaxX, point.x)
+        let right = point.x - press.caretMinX
+        let left = point.x - press.caretMaxX
+        let steps = Int((right > -left ? right : left) / 13)
+        guard steps != 0 else { return }
+        if steps > 0 {
+            press.caretMinX += CGFloat(steps) * 13
+            press.caretMaxX = point.x
+        } else {
+            press.caretMaxX += CGFloat(steps) * 13
+            press.caretMinX = point.x
+        }
+        if press.moveCaret?(steps) != true { press.moveCaret = nil }
+    }
+
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let press = activePress, touches.contains(press.touch) else { return }
         let pt = press.touch.location(in: self)
@@ -1457,21 +1507,7 @@ public final class KeyboardCanvasView: UIView {
         let dy = pt.y - press.startPoint.y
 
         if press.key.control == "tool_edit" {
-            if !press.consumed {
-                if !press.key.bounds.contains(pt) {
-                    cancelTimers()
-                    activePress = nil
-                    setNeedsDisplay()
-                } else {
-                    press.lastPoint = pt
-                }
-            } else {
-                let steps = Int((pt.x - press.lastPoint.x) / 13)
-                if steps != 0 {
-                    press.lastPoint.x += CGFloat(steps) * 13
-                    if press.moveCaret?(steps) != true { press.moveCaret = nil }
-                }
-            }
+            trackEdit(press, at: pt)
             return
         }
         if !press.choices.isEmpty {
@@ -1625,6 +1661,7 @@ public final class KeyboardCanvasView: UIView {
         guard press.session == uiState.sessionId else { return }
 
         if press.key.control == "tool_edit" {
+            trackEdit(press, at: point)
             if !press.consumed, press.key.bounds.contains(point), let action = press.key.action { onAction?(action) }
             return
         }
