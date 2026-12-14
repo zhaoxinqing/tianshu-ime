@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.view.MotionEvent
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -39,13 +40,189 @@ class ProductionLegacyCommitTest : ProductionCommitTest()
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 open class ProductionCommitTest {
+    @Test fun symbolsFollowSourceOnlyOnEntry() = Harness().use { h ->
+        h.start14()
+        val observed = mutableListOf<String>()
+        fun recordPage() {
+            observed += h.label(h.keys().single {
+                ReflectionHelpers.getField<String>(it, "control").startsWith("tab") && ReflectionHelpers.getField<Boolean>(it, "accent")
+            })
+        }
+        h.tap("符")
+        recordPage()
+        h.tap("英文半角")
+        h.tap(".")
+        h.coordinator.refresh()
+        recordPage()
+        h.tap("返回")
+        h.tap("123")
+        h.tap("符")
+        recordPage()
+        h.tap("返回")
+        h.tap("返回")
+        h.tap("中 / 英")
+        h.tap("符")
+        recordPage()
+        h.tap("中文常用")
+        h.tap("！")
+        recordPage()
+        h.tap("成对括号")
+        h.tap("（）")
+        recordPage()
+        h.tap("123")
+        h.tap("符")
+        recordPage()
+        repeat(3) { h.tap("返回") }
+        h.tap("123")
+        h.tap("符")
+        recordPage()
+        repeat(2) { h.tap("返回") }
+        h.tap("中 / 英")
+        h.tap("符")
+        recordPage()
+        println("symbols: $observed")
+        assertEquals(listOf("中文常用", "英文半角", "中文常用", "英文半角", "中文常用", "成对括号", "英文半角", "英文半角", "中文常用"), observed)
+    }
+
+    @Test fun symbolsResolveAfterQueuedEdits() = Harness().use { h ->
+        h.start14()
+        h.input.targetEditor = h.edit
+        h.tap("符")
+        h.delayed {
+            h.coordinator.accept(KeyboardAction.Text("23"))
+            h.tap("。", awaitUpdate = false)
+            h.coordinator.accept(KeyboardAction.Text("14"))
+        }
+        assertEquals("abcde23.14f", h.edit.text.toString())
+        h.delayed {
+            h.tap("。", awaitUpdate = false)
+            h.edit.setSelection(5)
+        }
+        assertEquals("abcde。23.14f", h.edit.text.toString())
+        h.edit.setSelection(8)
+        h.coordinator.accept(KeyboardAction.Text("。", verbatim = true))
+        h.drain()
+        assertEquals("abcde。23。.14f", h.edit.text.toString())
+    }
+
+    @Test fun symbolsUseOnlyAdjacentDecimalDigits() = Harness().use { h ->
+        h.start14()
+        h.input.targetEditor = h.edit
+        h.tap("符")
+        val ordinary = listOf("", "中", "3 ", "9.", "①", "Ⅲ", "²", "½", "三", "3️⃣", "😀")
+        val decimal = listOf("0", "019", "３", "١", "४", "𝟛", "😀９")
+        val samples = ordinary + decimal
+        val observed = samples.map { prefix ->
+            h.edit.setText(prefix + "乙")
+            h.edit.setSelection(prefix.length)
+            h.tap("。")
+            h.edit.text.toString()
+        }
+        println("periods: $observed")
+        assertEquals(ordinary.map { it + "。乙" } + decimal.map { it + ".乙" }, observed)
+    }
+
+    @Test fun symbolsFullWidthBurstAndCaret() = Harness().use { h ->
+        h.start14()
+        h.input.targetEditor = h.edit
+        h.tap("符")
+        h.delayed {
+            h.coordinator.accept(KeyboardAction.Text("３"))
+            h.tap("。", awaitUpdate = false)
+            h.coordinator.accept(KeyboardAction.Text("１"))
+            h.coordinator.accept(KeyboardAction.Text("４"))
+        }
+        val burst = h.edit.text.toString()
+        h.edit.setText("甲３乙")
+        h.edit.setSelection(1)
+        h.delayed {
+            h.tap("。", awaitUpdate = false)
+            h.edit.setSelection(2)
+        }
+        val moved = h.edit.text.toString()
+        println("Full-width burst $burst, moved caret $moved")
+        assertEquals("abcde３.１４f", burst)
+        assertEquals("甲３.乙", moved)
+    }
+
+    @Test fun symbolsDecimalThroughKeyboardAndCursor() = Harness().use { h ->
+        for (mode in listOf(ChineseInputMode.T9Shuangpin, ChineseInputMode.FourteenXiaohe,
+                ChineseInputMode.Xiaohe, ChineseInputMode.QwertyQuanpin)) {
+            h.start14(mode)
+            h.input.targetEditor = h.edit
+            h.tap("123")
+            h.tap("3")
+            h.tap("返回")
+            h.swipeUp("中 / 英")
+            h.tap("123")
+            h.tap("1")
+            h.tap("4")
+            h.tap("返回")
+            assertEquals("abcde3.14f", h.edit.text.toString())
+            when (mode) {
+                ChineseInputMode.T9Shuangpin -> h.tap("。")
+                ChineseInputMode.QwertyQuanpin -> h.swipeUp("中 / 英")
+                else -> h.swipeUp("，")
+            }
+            assertEquals("abcde3.14.f", h.edit.text.toString())
+            h.edit.setSelection(5)
+            h.swipeUp("中 / 英")
+            assertEquals("abcde。3.14.f", h.edit.text.toString())
+            println("$mode: ${h.edit.text}")
+        }
+    }
+
+    @Test fun symbolsHandleMissingAndPrivateContext() = Harness().use { h ->
+        h.start14()
+        h.edit.setText("3")
+        h.edit.setSelection(1)
+        h.input.missingContext = true
+        h.tap("符")
+        h.tap("。")
+        assertEquals("3。", h.edit.text.toString())
+        h.edit.setSelection(1)
+        h.input.throwOnContext = true
+        h.tap("。")
+        assertEquals("3。。", h.edit.text.toString())
+        h.open(password = true)
+        h.tap("符")
+        assertTrue(h.keys().any { h.label(it) == "." })
+        h.tap("中文常用")
+        h.tap("。")
+        assertEquals(0, h.input.contextReads)
+    }
+
+    @Test fun symbolsPreserveSinglePastedPeriod() = Harness().use { h ->
+        h.start14()
+        h.input.targetEditor = h.edit
+        h.edit.setText("3")
+        h.edit.setSelection(1)
+        h.coordinator.start(EditorActionBridge({ h.input }, EditorRoute.from(EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+        })), clipboardSnippet = "。")
+        h.drain()
+        h.coordinator.accept(KeyboardAction.PasteClipboard)
+        assertEquals("3。", h.edit.text.toString())
+        h.edit.setText("３")
+        h.edit.setSelection(1)
+        h.coordinator.commitDictation("。中")
+        assertEquals("３。中", h.edit.text.toString())
+        h.edit.setSelection(1)
+        h.tap("符")
+        h.tap("成对括号")
+        h.tap("（）")
+        assertEquals("３（）。中", h.edit.text.toString())
+    }
+
     @Test fun wholeFinalAcceptsBothReadingsAcrossTheKey() = Harness().use { h ->
+        ImePreferences(h.service).preferences.edit().putBoolean(ImePreferences.WholeFinals, true).apply()
         h.start14()
         for (part in listOf(.08f, .50f, .92f)) {
             h.open(widthDp = 280)
             h.tap("BN", swipe = -1)
             fun finals() = ReflectionHelpers.getField<String>(h.keys().single { h.label(it) == "GH" }, "hint")
             assertEquals("eng ang", finals())
+            assertTrue(ReflectionHelpers.getField<Boolean>(h.keys().single { h.label(it) == "GH" }, "showingFinals"))
             val key = h.rect("GH")
             val x = key.left + key.width() * part
             h.touch(MotionEvent.ACTION_DOWN, x, key.centerY())
@@ -982,6 +1159,23 @@ open class ProductionCommitTest {
 
     private class CountingConnection(target: InputConnection) : InputConnectionWrapper(target, false) {
         var dispatched = 0
+        // The unattached Robolectric view has no window to deliver virtual keyboard events.
+        var targetEditor: EditText? = null
+        var contextReads = 0
+        var missingContext = false
+        var throwOnContext = false
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            val editor = targetEditor ?: return super.sendKeyEvent(event)
+            editor.dispatchKeyEvent(event)
+            return true
+        }
+
+        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
+            contextReads++
+            check(!throwOnContext)
+            return if (missingContext) null else super.getTextBeforeCursor(length, flags)
+        }
 
         override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
             dispatched++
@@ -1004,7 +1198,7 @@ open class ProductionCommitTest {
         lateinit var edit: EditText
         lateinit var input: CountingConnection
 
-        fun open(limit: Int? = null, widthDp: Int = 400, learn: Boolean = true) {
+        fun open(limit: Int? = null, widthDp: Int = 400, learn: Boolean = true, password: Boolean = false) {
             val info = EditorInfo()
             edit = EditText(app).apply {
                 inputType = InputType.TYPE_CLASS_TEXT
@@ -1013,6 +1207,7 @@ open class ProductionCommitTest {
                 if (limit != null) filters = arrayOf(InputFilter.LengthFilter(limit))
             }
             val real = checkNotNull(edit.onCreateInputConnection(info))
+            if (password) info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             assertTrue(info.extras == null || info.extras.isEmpty)
             if (!learn) info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             info.initialSelStart = 5

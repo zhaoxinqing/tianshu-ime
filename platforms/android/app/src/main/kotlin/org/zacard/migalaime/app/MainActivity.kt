@@ -33,6 +33,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.FinalHighlight
 import org.zacard.migalaime.spi.DefaultQuickPhrases
 import org.zacard.migalaime.spi.FuzzyFlags
 import org.zacard.migalaime.spi.ImeThemePreset
@@ -50,10 +51,12 @@ class MainActivity : Activity() {
     private lateinit var chooseInputMethod: Button
     private lateinit var modeButton: Button
     private lateinit var shuangpinToggle: Switch
+    private lateinit var wholeFinalsToggle: Switch
+    private lateinit var highlightButton: Button
     private val modeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             ImePreferences.ChineseMode -> modeButton.text = currentModeLabel()
-            ImePreferences.ShuangpinHints -> shuangpinToggle.isChecked = keyboardPreferences.settings().shuangpinHints
+            ImePreferences.ShuangpinHints, ImePreferences.WholeFinals, ImePreferences.HighlightColor -> refreshHintControls()
         }
     }
     private lateinit var themeButton: Button
@@ -260,6 +263,11 @@ class MainActivity : Activity() {
             card.addView(toggle("自动联想词", ImePreferences.NextWordPrediction, settings.nextWordPredictionEnabled))
             shuangpinToggle = toggle("双拼键帽助记（14 / 26 键）", ImePreferences.ShuangpinHints, settings.shuangpinHints)
             card.addView(shuangpinToggle)
+            wholeFinalsToggle = toggle("整键韵母", ImePreferences.WholeFinals, settings.wholeFinals)
+            card.addView(wholeFinalsToggle)
+            highlightButton = styledButton("韵母高亮颜色", primary = false) { chooseHighlight() }
+            card.addView(highlightButton)
+            refreshHintControls()
             card.addView(toggle("九宫格与符号助记", ImePreferences.ShowKeyHints, settings.showKeyHints))
             card.addView(toggle("按键震动", ImePreferences.Haptics, settings.haptics))
             addSlider(card, "系统触觉强度", ImePreferences.HapticStrength, 1, 3, settings.hapticStrength) {
@@ -473,7 +481,7 @@ class MainActivity : Activity() {
         if (!launchedPicker) localAssets.clearStalePicker()
         launchedPicker = false
         modeButton.text = currentModeLabel()
-        shuangpinToggle.isChecked = keyboardPreferences.settings().shuangpinHints
+        refreshHintControls()
         themeButton.text = currentThemeLabel()
         oneHandedButton.text = currentOneHandedLabel()
         fuzzyButton.text = currentFuzzyLabel()
@@ -711,6 +719,34 @@ class MainActivity : Activity() {
         if (bold) typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER_VERTICAL
         setPadding(0, dp(3), 0, dp(3))
+    }
+
+    private fun refreshHintControls() {
+        val settings = keyboardPreferences.settings()
+        shuangpinToggle.isChecked = settings.shuangpinHints
+        wholeFinalsToggle.isChecked = settings.wholeFinals
+        highlightButton.text = "韵母高亮颜色 · ${settings.finalHighlight.label}"
+        val visibility = if (settings.shuangpinHints) View.VISIBLE else View.GONE
+        wholeFinalsToggle.visibility = visibility
+        highlightButton.visibility = visibility
+    }
+
+    private fun chooseHighlight() {
+        val settings = keyboardPreferences.settings()
+        val options = FinalHighlight.entries
+        val labels = options.map { option ->
+            val sample = "●  eng ang"
+            android.text.SpannableString("$sample   ${option.label}").apply {
+                val color = Color.parseColor(option.color(settings.themePreset, darkMode))
+                setSpan(android.text.style.ForegroundColorSpan(color), 0, sample.length, 0)
+            }
+        }
+        AlertDialog.Builder(this).setTitle("韵母高亮颜色")
+            .setSingleChoiceItems(labels.toTypedArray(), settings.finalHighlight.ordinal) { dialog, index ->
+                keyboardPreferences.preferences.edit().putString(ImePreferences.HighlightColor, options[index].name).apply()
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null).show()
     }
 
     private fun toggle(label: String, key: String, initial: Boolean) = Switch(this).apply {

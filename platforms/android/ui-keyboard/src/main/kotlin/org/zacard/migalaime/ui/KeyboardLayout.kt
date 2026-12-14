@@ -677,14 +677,16 @@ internal class KeyboardLayout(
         fun mnemonic(token: Char, key: Key): Key {
             if (idle == null) return key
             val parts = idle.optString(token.toString()).split('/', '·', '\n').filter { it.isNotEmpty() }.distinct()
-            if (legal != null) {
-                // Keep the original label and action for grouped taps, directional swipes and holds.
-                val valid = legal.optString(token.toString()).split('/').filter { it.isNotEmpty() }.distinct()
+            val valid = legal?.optString(token.toString())?.split('/')?.filter { it.isNotEmpty() }.orEmpty()
+            if (legal != null && state.settings.wholeFinals) {
                 return key.copy(hint = valid.joinToString(" "), activeFinals = valid.toSet(), showingFinals = true)
             }
             val finals = parts.filterNot { it in onsets }.toMutableList()
             if (mode.isFourteen) finals.removeAll { it.length == 1 && it[0] in "aeiouü" }
-            return key.copy(hint = finals.joinToString(" "),
+            // Keep the idle legend and add any legal single vowel or zero onset it omits.
+            val active = valid.mapTo(mutableSetOf()) { if (it == "ue" && "üe" in finals) "üe" else it }
+            for (item in active) if (item !in finals) finals.add(item)
+            return key.copy(hint = finals.joinToString(" "), activeFinals = active,
                 cornerHint = parts.filter { it in onsets }.joinToString(" "))
         }
         fun utilityKey(bounds: RectF): Key {
@@ -994,7 +996,7 @@ internal class KeyboardLayout(
                 keys += Key(
                     phrase,
                     RectF(8 * dp, y + 2 * dp, width - 8 * dp, y + cellHeight - 2 * dp),
-                    KeyboardAction.Text(phrase),
+                    KeyboardAction.Text(phrase, verbatim = true),
                     gesture = Gesture.GridScroll,
                     control = "phrase_item",
                     clip = viewport,

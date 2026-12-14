@@ -155,7 +155,6 @@ internal class KeyboardView(
     private val pressed = Color.parseColor(if (dark) "#636366" else "#BCC1CC")
     private val selected = Color.parseColor(if (dark) "#3A3A3C" else "#E2E6EE")
     private val accentPill = Color.argb(if (dark) 56 else 34, Color.red(accent), Color.green(accent), Color.blue(accent))
-    private val finalAccent = if (dark) Color.parseColor("#65D8FF") else accent
     private val shuangpinInk = Color.parseColor(if (dark) "#E0E0E6" else "#424752")
     private val typoOrange = Color.parseColor(if (dark) "#FBBF24" else "#D97706")
     private val returnSurface = accent
@@ -195,12 +194,14 @@ internal class KeyboardView(
     private data class PreeditSeg(val text: String, val locked: Boolean, val focused: Boolean)
 
     private var state = KeyboardUiState()
+    private var finalAccent = Color.parseColor(state.settings.finalHighlight.color(state.settings.themePreset, dark))
     internal var keys = emptyList<Key>()
         private set
     private var expanded = false
     private var shift = Shift.Lower
     private var lastShift = -1L
-    private var tab = 0
+    // KeyboardHost creates a fresh view on entry. Keep a manual choice across renders.
+    private var selectedSymbolTab: Int? = null
     private var preeditSegments: List<PreeditSeg> = emptyList()
     private var preeditSlotWidths: List<Float> = emptyList()
     internal var pendingInitialLabel = ""
@@ -325,6 +326,9 @@ internal class KeyboardView(
             modeMenu = emptyList()
             if (press?.choices?.isNotEmpty() == true || press?.key?.control == "mode_choice" ||
                 (Panels.isChinese(panel) && previous.privateInput != state.privateInput) || previous.settings.chineseMode != state.settings.chineseMode) cancelPress()
+        }
+        if (previous.settings.finalHighlight != state.settings.finalHighlight || previous.settings.themePreset != state.settings.themePreset) {
+            finalAccent = Color.parseColor(state.settings.finalHighlight.color(state.settings.themePreset, dark))
         }
         this.state = state
         if (state.voiceStatus != previous.voiceStatus) {
@@ -453,7 +457,7 @@ internal class KeyboardView(
             state,
             expanded,
             shift,
-            tab,
+            selectedSymbolTab ?: if (state.englishSymbols) 1 else 0,
             sideOffset,
             stripOffset,
             gridOffset,
@@ -1604,7 +1608,7 @@ internal class KeyboardView(
                 rebuild()
             }
             key.control.startsWith("tab") -> {
-                tab = key.control.last().digitToInt()
+                selectedSymbolTab = key.control.last().digitToInt()
                 rebuild()
             }
             key.action != null -> {

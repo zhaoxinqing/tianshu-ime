@@ -632,10 +632,15 @@ internal class EditorActionBridge(
         }
     }
 
-    fun endsWithAsciiDigit(): Boolean {
+    fun endsWithDecimalDigit(): Boolean {
         if (route.privateInput) return false
-        val before = activeConnection()?.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-        return before.lastOrNull()?.isDigit() == true
+        return try {
+            // One Unicode decimal digit (Nd) can occupy two UTF-16 code units.
+            val before = activeConnection()?.getTextBeforeCursor(2, 0) ?: return false
+            before.isNotEmpty() && Character.isDigit(Character.codePointBefore(before, before.length))
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     fun performEdit(kind: EditKind) {

@@ -3,6 +3,7 @@ package org.zacard.migalaime.app
 import android.content.Context
 import org.json.JSONArray
 import org.zacard.migalaime.spi.ChineseInputMode
+import org.zacard.migalaime.spi.FinalHighlight
 import org.zacard.migalaime.spi.DefaultQuickPhrases
 import org.zacard.migalaime.spi.ImeThemePreset
 import org.zacard.migalaime.spi.KeyboardSettings
@@ -20,7 +21,10 @@ internal class ImePreferences(context: Context) {
             ChineseInputMode.T9Shuangpin
         }
         val phrases = parsePhrases(preferences.getString(QuickPhrasesKey, null))
+        val color = runCatching { preferences.getString(HighlightColor, null) }.getOrNull()
         return KeyboardSettings(
+            wholeFinals = runCatching { preferences.getBoolean(WholeFinals, false) }.getOrDefault(false),
+            finalHighlight = FinalHighlight.entries.firstOrNull { it.name == color } ?: FinalHighlight.Theme,
             showKeyHints = preferences.getBoolean(ShowKeyHints, true),
             shuangpinHints = preferences.getBoolean(ShuangpinHints, true),
             haptics = preferences.getBoolean(Haptics, true),
@@ -86,6 +90,8 @@ internal class ImePreferences(context: Context) {
 
     companion object {
         const val ChineseMode = "chineseMode"
+        const val WholeFinals = "wholeFinals"
+        const val HighlightColor = "finalHighlight"
         const val ShuangpinHints = "shuangpinHints"
         private const val LastShuangpin = "lastShuangpin"
         const val FullPinyin = "fullPinyin"

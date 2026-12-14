@@ -128,6 +128,7 @@ internal class InputSessionCoordinator(
             predictions = emptyList(),
             enterLabel = bridge.route.enterLabel,
             allowChinese = bridge.route.allowChinese,
+            englishSymbols = !Panels.isChinese(panel),
             privateInput = bridge.route.privateInput,
             schemeHints = state.schemeHints.takeUnless { changedScheme },
             aiModelActive = allowAiVolatile,
@@ -376,7 +377,7 @@ internal class InputSessionCoordinator(
                 state = state.copy(clipboardSuggestion = null)
                 publish()
                 if (!snippet.isNullOrEmpty() && !bridge.route.privateInput) {
-                    deliverDirect(bridge, KeyboardAction.Text(snippet))
+                    deliverDirect(bridge, KeyboardAction.Text(snippet, verbatim = true))
                 }
             }
             is KeyboardAction.EditCommand -> {
@@ -502,7 +503,12 @@ internal class InputSessionCoordinator(
 
     fun refresh() = publish()
 
-    private fun publish() = render(panel, state)
+    private fun publish() {
+        if ((panel == Panels.English || Panels.isChinese(panel)) && state.englishSymbols != (panel == Panels.English)) {
+            state = state.copy(englishSymbols = panel == Panels.English)
+        }
+        render(panel, state)
+    }
 
     private fun prepareEngine(token: Long): SessionEngine {
         val revision = desiredSchemeRevision
@@ -913,8 +919,9 @@ internal class InputSessionCoordinator(
                 reportCommitIssue(result)
             }
             is KeyboardAction.Text -> {
-                // Smart decimal point: typing Chinese '。' right after an ASCII digit (e.g. `3` + `。`) commits `.` (`3.14`)!
-                val resolved = if (!dictated && action.value == "。" && !action.cursorInsidePair && bridge.endsWithAsciiDigit()) {
+                // Read at delivery, after preceding queued commits and cursor moves.
+                val resolved = if (action.value == "。" && !action.cursorInsidePair && !dictated &&
+                    !action.verbatim && bridge.endsWithDecimalDigit()) {
                     "."
                 } else {
                     action.value

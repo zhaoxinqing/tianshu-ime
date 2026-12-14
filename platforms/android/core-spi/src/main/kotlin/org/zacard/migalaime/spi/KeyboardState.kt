@@ -153,6 +153,25 @@ data class Composition(
     }
 }
 
+enum class FinalHighlight(val label: String, private val light: String, private val night: String) {
+    Theme("跟随主题", "#0062CC", "#65D8FF"),
+    Blue("蓝", "#1658DA", "#92C9FF"),
+    Teal("青绿", "#007567", "#64EBD3"),
+    Orange("橙", "#AC4800", "#FFBF79"),
+    Purple("紫", "#7936CA", "#D3B5FF"),
+    Rose("玫红", "#B11B60", "#FFA9D4");
+
+    fun color(preset: ImeThemePreset, dark: Boolean): String {
+        val option = if (this != Theme) this else when (preset) {
+            ImeThemePreset.WeChatClean -> Teal
+            ImeThemePreset.MorandiViolet -> Purple
+            ImeThemePreset.PureLight -> Blue
+            else -> Theme
+        }
+        return if (dark) option.night else option.light
+    }
+}
+
 data class KeyboardSettings(
     val showKeyHints: Boolean = true,
     val haptics: Boolean = true,
@@ -167,6 +186,8 @@ data class KeyboardSettings(
     val quickPhrases: List<String> = DefaultQuickPhrases,
     val nextWordPredictionEnabled: Boolean = true,
     val shuangpinHints: Boolean = true,
+    val wholeFinals: Boolean = false,
+    val finalHighlight: FinalHighlight = FinalHighlight.Theme,
 ) {
     val fullPinyin: Boolean get() = chineseMode == ChineseInputMode.QwertyQuanpin
 }
@@ -196,6 +217,8 @@ data class KeyboardUiState(
     val predictionId: Long = 0,
     val notice: String = "",
     val noticeId: Long = 0,
+    // Language of the last typing panel, retained through number/edit/phrase panels.
+    val englishSymbols: Boolean = false,
 )
 
 enum class UtilityKind { Comma, Period, Clear, Split }
@@ -212,7 +235,7 @@ sealed interface KeyboardAction {
     data object OpenSettings : KeyboardAction
     data object DismissKeyboard : KeyboardAction
     data class Digit(val value: Int) : KeyboardAction
-    data class Text(val value: String, val cursorInsidePair: Boolean = false) : KeyboardAction
+    data class Text(val value: String, val cursorInsidePair: Boolean = false, val verbatim: Boolean = false) : KeyboardAction
     data class Select(val index: Int, val candidate: Candidate, val version: Long? = null) : KeyboardAction
     data class DismissPredictions(val id: Long) : KeyboardAction
     data class SelectPrediction(val text: String, val id: Long = 0) : KeyboardAction
