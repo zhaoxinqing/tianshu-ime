@@ -231,9 +231,9 @@ private func verifyInterleavedAcknowledgements() {
             h.coordinator.textDidChangeExternally()
             verify(!h.coordinator.state.composition.active, "External selection retires old preedit")
         }
-    }
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.39))
-    for (key, h) in zip(cases, trials) {
+        // Measure early feedback per editor. Preparing the other six cases on a slow
+        // runner can otherwise exhaust the first editor’s 700 ms refusal deadline.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.39))
         verify(h.coordinator.state.notice.isEmpty, "Slow mixed success has no transient warning")
         if ["single", "step", "merged", "readbackOnly"].contains(key) {
             if key == "step" {
