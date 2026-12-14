@@ -38,6 +38,7 @@ private struct RawCandidateDTO: Decodable {
     let score: Float
     let kind: CandidateKind
     let consumed_syllables: Int
+    let consumed_units: Int?
     let pinyin: String
     let pinned: Bool
     let corrected: Bool
@@ -284,7 +285,8 @@ public final class MigalaCoreBridge {
                 pinned: c.pinned,
                 score: c.score,
                 corrected: c.corrected,
-                userBoosted: c.user_boosted
+                userBoosted: c.user_boosted,
+                consumedUnits: c.consumed_units
             )
         }
         let choices = dto.pinyin_candidates.map { PinyinChoice(slot: $0.slot, spelling: $0.spelling) }
@@ -342,7 +344,8 @@ public final class MigalaCoreBridge {
                 pinned: c.pinned,
                 score: c.score,
                 corrected: c.corrected,
-                userBoosted: c.user_boosted
+                userBoosted: c.user_boosted,
+                consumedUnits: c.consumed_units
             )
         }
     }

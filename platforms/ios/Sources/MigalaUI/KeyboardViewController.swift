@@ -12,6 +12,11 @@ import UIKit
 /// Adapts iOS `UITextDocumentProxy` to `MigalaEditorClient`, enforcing password/private field privacy isolation.
 public final class TextDocumentProxyAdapter: MigalaEditorClient {
     private weak var controller: UIInputViewController?
+    fileprivate var document: UUID?
+    public var isCurrentDocument: Bool {
+        guard let document else { return false }
+        return controller?.textDocumentProxy.documentIdentifier == document
+    }
 
     public init(controller: UIInputViewController) {
         self.controller = controller
@@ -250,7 +255,9 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        canvasView.finishInputView()
         activeDocument = textDocumentProxy.documentIdentifier
+        proxyAdapter.document = activeDocument
         coordinator.applySettings(preferences.settings())
         coordinator.start(
             editor: proxyAdapter,
@@ -262,6 +269,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
     open override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         activeDocument = nil
+        proxyAdapter.document = nil
         inKeyboardVoice.parkOnDisappear()
         voiceClient.cancelActiveSession()
         canvasView.finishInputView()
@@ -296,9 +304,21 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
     open override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        handleEditorChange()
+    }
+
+    open override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        handleEditorChange()
+    }
+
+    private func handleEditorChange() {
+        guard activeDocument != nil else { return }
         if let activeDocument, activeDocument != textDocumentProxy.documentIdentifier {
+            canvasView.finishInputView()
             cancelAllVoiceSessions()
             self.activeDocument = textDocumentProxy.documentIdentifier
+            proxyAdapter.document = self.activeDocument
             coordinator.start(editor: proxyAdapter, needsInputModeSwitchKey: needsInputModeSwitchKey)
             return
         }
@@ -306,6 +326,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
     }
 
     private func handleKeyboardAction(_ action: KeyboardAction) {
+        guard proxyAdapter.isCurrentDocument, coordinator.validatePosition() else { return }
         switch action {
         case .openSettings:
             cancelAllVoiceSessions()
@@ -317,17 +338,11 @@ open class MigalaKeyboardViewController: UIInputViewController {
             dismissKeyboard()
         case .nextInputMode:
             advanceToNextInputMode()
-        case .togglePinyin:
-            cancelAllVoiceSessions()
-            preferences.cycleChineseMode()
-            coordinator.applySettings(preferences.settings())
-        case .toggleShuangpinHints:
-            preferences.update { $0.shuangpinHints.toggle() }
-            coordinator.applySettings(preferences.settings())
         case .setMode(let mode):
             cancelAllVoiceSessions()
             preferences.setChineseMode(mode)
             coordinator.applySettings(preferences.settings())
+            coordinator.accept(.switchPanel(mode.panelId))
         case .setOneHanded(let mode):
             preferences.setOneHanded(mode)
             coordinator.applySettings(preferences.settings())

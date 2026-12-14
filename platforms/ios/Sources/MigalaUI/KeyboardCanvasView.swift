@@ -77,7 +77,7 @@ public enum PreeditFormatter {
                 .split(separator: " ")
                 .map(String.init)
                 .filter { !$0.isEmpty }
-            if !topReading.isEmpty {
+            if !topReading.isEmpty && comp.canMix(in: mode) {
                 let segments: [Segment] = topReading.enumerated().map { idx, syl in
                     let isLocked = comp.locks[idx] == syl
                     let focused = (comp.focusSlot ?? 0) == idx && topReading.count > 1
@@ -133,6 +133,8 @@ public final class KeyboardCanvasView: UIView {
     private var theme = ImeThemeTokens.resolve(preset: .iosMinimal, darkMode: false)
 
     public private(set) var keys: [LayoutKey] = []
+    private var modeMenu: [LayoutKey] = []
+    private var lastSize = CGSize.zero
     private var expanded = false
     private var strokeFilter = StrokeFilter()
     private var shiftState: KeyboardShiftState = .lower
@@ -146,6 +148,8 @@ public final class KeyboardCanvasView: UIView {
     private var pendingInitialLabel: String = ""
 
     private final class ActivePress {
+        let session: Int64
+        var blocked = false
         let touch: UITouch
         let key: LayoutKey
         let startPoint: CGPoint
@@ -156,8 +160,11 @@ public final class KeyboardCanvasView: UIView {
         var heldSpaceVoice = false
         var leftBounds = false
         var swipedUpSecondary = false
+        var choices: [LayoutKey] = []
+        var selected: LayoutKey?
 
-        init(touch: UITouch, key: LayoutKey, point: CGPoint) {
+        init(touch: UITouch, key: LayoutKey, point: CGPoint, session: Int64) {
+            self.session = session
             self.touch = touch
             self.key = key
             self.startPoint = point
@@ -166,6 +173,20 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private var activePress: ActivePress?
+    private var notice = ""
+    private var clearNotice: DispatchWorkItem?
+
+    private func showNotice(_ message: String) {
+        clearNotice?.cancel()
+        notice = message
+        let item = DispatchWorkItem { [weak self] in
+            self?.notice = ""
+            self?.setNeedsDisplay()
+        }
+        clearNotice = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: item)
+        setNeedsDisplay()
+    }
     private var backspaceTimer: Timer?
     private var voiceHoldWorkItem: DispatchWorkItem?
     private var spaceVoiceWorkItem: DispatchWorkItem?
@@ -193,8 +214,31 @@ public final class KeyboardCanvasView: UIView {
 
     public func update(panel: String, state: KeyboardUiState, darkMode: Bool) {
         let oldState = self.uiState
+        if state.sessionId != oldState.sessionId { finishInputView() }
+        if state.noticeId != oldState.noticeId {
+            if state.notice.isEmpty {
+                clearNotice?.cancel()
+                notice = ""
+                setNeedsDisplay()
+            } else {
+                showNotice(state.notice)
+            }
+        }
+        if let press = activePress, !press.choices.isEmpty {
+            press.blocked = !state.decoding && !state.composition.canMix(in: state.settings.chineseMode)
+            if press.blocked { press.selected = nil }
+        }
         let previousPanel = self.panel
         let panelChanged = previousPanel != panel
+        if panelChanged || oldState.settings != state.settings || oldState.privateInput != state.privateInput
+            || oldState.allowChinese != state.allowChinese || oldState.voiceStatus != state.voiceStatus {
+            modeMenu = []
+            if let press = activePress, !press.choices.isEmpty || press.key.control == "mode_choice"
+                || panelChanged || oldState.privateInput != state.privateInput || oldState.settings.chineseMode != state.settings.chineseMode {
+                cancelTimers()
+                activePress = nil
+            }
+        }
         self.panel = panel
         self.uiState = state
         self.theme = ImeThemeTokens.resolve(preset: state.settings.themePreset, darkMode: darkMode)
@@ -242,9 +286,14 @@ public final class KeyboardCanvasView: UIView {
     }
 
     func finishInputView() {
+        clearNotice?.cancel()
+        notice = ""
+        modeMenu = []
         cancelTimers()
         activePress = nil
         resetCandidateControls()
+        rebuildKeys()
+        setNeedsDisplay()
     }
 
     private func resetCandidateControls() {
@@ -257,6 +306,14 @@ public final class KeyboardCanvasView: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
+        if lastSize != bounds.size {
+            lastSize = bounds.size
+            modeMenu = []
+            if let press = activePress, !press.choices.isEmpty || press.key.control == "mode_choice" {
+                cancelTimers()
+                activePress = nil
+            }
+        }
         recomputePreeditMetrics()
         rebuildKeys()
         setNeedsDisplay()
@@ -403,6 +460,12 @@ public final class KeyboardCanvasView: UIView {
 
     // MARK: - CoreGraphics Drawing (`KeyboardView.onDraw` 1:1 Parity)
 
+    private var activeArea: CGRect {
+        let side = uiState.settings.oneHanded
+        let gap = side != .off && bounds.width >= 260 ? bounds.width * 0.18 : 0
+        return CGRect(x: side == .right ? gap : 0, y: 0, width: bounds.width - gap, height: bounds.height)
+    }
+
     public override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let p = Palette(theme: theme)
@@ -410,10 +473,8 @@ public final class KeyboardCanvasView: UIView {
         ctx.setFillColor(p.background.cgColor)
         ctx.fill(bounds)
 
-        let oneHanded = uiState.settings.oneHanded
-        let useOneHanded = oneHanded != .off && bounds.width >= 260
-        let activeLeft: CGFloat = (useOneHanded && oneHanded == .right) ? bounds.width * 0.18 : 0
-        let activeRight: CGFloat = (useOneHanded && oneHanded == .left) ? bounds.width * 0.82 : bounds.width
+        let activeLeft = activeArea.minX
+        let activeRight = activeArea.maxX
 
         // Clean header strip (hidden during minimal voice mode for a unified clean canvas)
         if uiState.voiceStatus.isEmpty {
@@ -430,7 +491,8 @@ public final class KeyboardCanvasView: UIView {
         // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
         if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty
             && !(strokeFilter.active && uiState.composition.supportsStrokeFilter(in: uiState.settings.chineseMode)) {
-            drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
+            let start = keys.first { $0.control == "readings" }?.bounds.maxX ?? activeLeft
+            drawPreeditBar(ctx: ctx, leftEdge: start, rightEdge: activeRight, p: p)
         }
 
         // Minimal centered floating voice capsule (`v1.2.2`)
@@ -443,6 +505,17 @@ public final class KeyboardCanvasView: UIView {
             drawKey(ctx: ctx, key: key, p: p)
         }
 
+        if !modeMenu.isEmpty {
+            drawOptions(modeMenu, selected: activePress?.key, p: p)
+            return
+        }
+        if let press = activePress, !press.choices.isEmpty {
+            if press.blocked { drawNotice("请先补全拼音或选词", top: press.choices[0].bounds.minY, p: p) }
+            else { drawOptions(press.choices, selected: press.selected, p: p) }
+            return
+        }
+        if !notice.isEmpty && activePress == nil { drawNotice(notice, top: 2, p: p) }
+
         // Key press & swipe-up preview bubble (46x46pt)
         if let cur = activePress {
             let showLetterPopup = !uiState.privateInput
@@ -454,7 +527,7 @@ public final class KeyboardCanvasView: UIView {
                 if cur.swipedUpSecondary, case .text(let val, _) = cur.key.secondaryAction {
                     popupText = val
                 } else {
-                    popupText = cur.key.label
+                    popupText = cur.swipedUpSecondary ? "。" : cur.key.label
                 }
                 let size: CGFloat = 46
                 let maxLeft = max(2, bounds.width - size - 2)
@@ -472,6 +545,62 @@ public final class KeyboardCanvasView: UIView {
                 )
             }
         }
+    }
+
+    private var noticeBounds: CGRect {
+        CGRect(x: activeArea.minX + 46, y: 1, width: max(0, activeArea.width - 88), height: 24)
+    }
+
+    private func drawNotice(_ message: String, top: CGFloat, p: Palette) {
+        let width = min(202, activeArea.width - 6)
+        let rect = activePress == nil ? noticeBounds : CGRect(x: activeArea.midX - width / 2, y: top, width: width, height: 34)
+        UIBezierPath(roundedRect: rect, cornerRadius: 8).fill(with: p.foreground)
+        drawLabel(message, in: rect, size: 13, color: p.surface, bold: true, shrink: true)
+    }
+
+    private func drawOptions(_ items: [LayoutKey], selected: LayoutKey?, p: Palette) {
+        guard let first = items.first, let last = items.last else { return }
+        let box = first.bounds.union(last.bounds)
+        UIBezierPath(roundedRect: box.offsetBy(dx: 0, dy: 2), cornerRadius: 9).fill(with: p.shadow)
+        UIBezierPath(roundedRect: box, cornerRadius: 9).fill(with: p.surface)
+        for item in items {
+            let rect = item.bounds
+            let picked = item == selected || item.accent
+            if picked {
+                UIBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), cornerRadius: 7).fill(with: item.accent ? p.accentPill : p.pressed)
+            }
+            if item.control == "mode_choice" {
+                let lines = item.label.components(separatedBy: "\n")
+                let title = (item.accent ? "✓ " : "") + lines[0]
+                let top = CGRect(x: rect.minX, y: rect.minY + 2, width: rect.width, height: rect.height / 2 - 2)
+                let bottom = CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2 - 2)
+                drawLabel(title, in: top, size: 11, color: item.accent ? p.accent : p.shuangpinInk, shrink: true)
+                drawLabel(lines[1], in: bottom, size: 14, color: item.accent ? p.accent : p.foreground, bold: true, shrink: true)
+            } else {
+                drawLabel(item.label, in: rect, size: 20, color: picked ? p.accent : p.foreground, bold: picked, shrink: true)
+            }
+        }
+    }
+
+    private func drawFinals(_ line: String, key: LayoutKey, rect: CGRect, size: CGFloat, ctx: CGContext, p: Palette) {
+        guard !line.isEmpty else { return }
+        let font = UIFont.boldSystemFont(ofSize: size * theme.fontScale)
+        let label = NSMutableAttributedString(string: line, attributes: [.font: font, .foregroundColor: p.shuangpinInk])
+        let accent = p.dark ? UIColor(hexString: "#65D8FF") : p.accent
+        var offset = 0
+        for part in line.components(separatedBy: " ") {
+            let length = part.utf16.count
+            if key.activeFinals.contains(part) {
+                label.addAttribute(.foregroundColor, value: accent, range: NSRange(location: offset, length: length))
+            }
+            offset += length + 1
+        }
+        let extent = label.size()
+        ctx.saveGState()
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.scaleBy(x: min(1, max(0, rect.width - 2) / max(1, extent.width)), y: 1)
+        label.draw(at: CGPoint(x: -extent.width / 2, y: -extent.height / 2))
+        ctx.restoreGState()
     }
 
     private func drawPreeditBar(ctx: CGContext, leftEdge: CGFloat, rightEdge: CGFloat, p: Palette) {
@@ -574,6 +703,10 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
+        if key.control == "readings" {
+            drawLabel(key.label, in: key.bounds, size: 10, color: p.accent, bold: true, shrink: true)
+            return
+        }
         guard key.control != "candidate_grid_background" else { return }
         var visualBounds = key.bounds
         // Keep full 0..50pt touch bounds for Chinese header candidates & expand button, while shifting
@@ -681,9 +814,6 @@ public final class KeyboardCanvasView: UIView {
                 fill = p.surface
             }
             UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: fill)
-            if !down && key.accent && (key.control == "sp_letter" || key.control == "group_letter" || key.action == .toggleShuangpinHints) {
-                UIBezierPath(roundedRect: keyRect, cornerRadius: radius).fill(with: p.accentPill)
-            }
         } else {
             if key.control == "clipboard_paste" {
                 let pillRect = CGRect(x: keyRect.minX, y: keyRect.minY, width: keyRect.width + 22, height: keyRect.height)
@@ -746,42 +876,26 @@ public final class KeyboardCanvasView: UIView {
             let hintHeight: CGFloat = show ? min(17, keyRect.height * 0.37) : 0
             let letterHeight = keyRect.height - hintHeight
             let cell = keyRect.width / CGFloat(key.label.count)
-            let ink: UIColor = p.dark ? .white : p.accent
-            let inset: CGFloat = key.cornerHint.isEmpty ? 0 : 5
-            let fontSize = min(20, letterHeight * 0.76, cell - 3)
+            let inset: CGFloat = show ? 7 : 0
+            let fontSize = min(17, (letterHeight - inset) * 0.95, activeArea.width / 14 - 3)
             for (index, letter) in key.label.enumerated() {
                 let left = keyRect.minX + CGFloat(index) * cell
                 let box = CGRect(x: left - 1.5, y: keyRect.minY + inset, width: cell + 3, height: letterHeight - inset)
-                drawLabel(String(letter), in: box, size: fontSize, color: key.accent ? ink : p.foreground, bold: key.accent, shrink: true)
+                drawLabel(String(letter), in: box, size: fontSize, color: p.foreground)
             }
-            if !key.hint.isEmpty {
-                let font = UIFont.boldSystemFont(ofSize: min(12 * theme.fontScale, hintHeight * 0.88))
-                let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
-                let label = key.hint as NSString
-                let size = label.size(withAttributes: attributes)
-                ctx.saveGState()
-                ctx.translateBy(x: keyRect.midX, y: keyRect.maxY - hintHeight / 2)
-                ctx.scaleBy(x: min(1, max(0, keyRect.width - 5) / max(1, size.width)), y: 1)
-                label.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2), withAttributes: attributes)
-                ctx.restoreGState()
-            }
+            let band = CGRect(x: keyRect.minX, y: keyRect.maxY - hintHeight, width: keyRect.width, height: hintHeight)
+            drawFinals(key.hint, key: key, rect: band, size: min(12, hintHeight * 0.85), ctx: ctx, p: p)
         } else if key.control == "sp_letter" {
-            let pieces = key.hint.components(separatedBy: "\n")
-            let onset = pieces.count > 1 ? pieces[0] : ""
-            let rhyme = pieces.last ?? ""
-            let lines = onset.isEmpty && rhyme.count > 4 ? rhyme.components(separatedBy: "/") : [rhyme]
-            let height = min(keyRect.height * 0.24, 11.5)
-            let top = keyRect.minY + height
-            let split = keyRect.maxY - height
-            let size = min(10, height * 0.96)
-            func line(_ label: String, _ start: CGFloat, _ end: CGFloat, _ size: CGFloat, _ ink: UIColor, _ bold: Bool = false) {
-                let box = CGRect(x: keyRect.minX - 2.5, y: start, width: keyRect.width + 5, height: end - start)
-                drawLabel(label, in: box, size: size, color: ink, bold: bold, shrink: true)
-            }
-            if !onset.isEmpty { line(onset, keyRect.minY, top, size, p.dark ? .white : p.accent, true) }
-            if lines.count == 2 { line(lines[0], keyRect.minY, top, size, p.shuangpinInk) }
-            line(key.label, top, split, min(20, (split - top) * 0.96), p.foreground, key.accent)
-            line(lines.last ?? "", split, keyRect.maxY, size, key.accent ? p.foreground : p.shuangpinInk, key.accent)
+            let height = min(keyRect.height * 0.26, 12)
+            let size = min(10, height * 0.87)
+            let stacked = key.cornerHint.isEmpty && key.hint.count > 4 && key.hint.contains(" ")
+            let lines = stacked ? key.hint.split(separator: " ", maxSplits: 1).map(String.init) : [key.hint]
+            let top = CGRect(x: keyRect.minX, y: keyRect.minY, width: keyRect.width, height: height)
+            if lines.count == 2 { drawFinals(lines[0], key: key, rect: top, size: size, ctx: ctx, p: p) }
+            let center = keyRect.insetBy(dx: -2, dy: height)
+            drawLabel(key.label, in: center, size: min(17, center.height * 0.9), color: p.foreground)
+            let bottom = top.offsetBy(dx: 0, dy: keyRect.height - height)
+            drawFinals(lines.last ?? "", key: key, rect: bottom, size: size, ctx: ctx, p: p)
         } else if key.hint.isEmpty {
             if key.action == .voice {
                 if uiState.voiceRecording && (!key.plain || !uiState.voiceStatus.isEmpty) {
@@ -841,8 +955,6 @@ public final class KeyboardCanvasView: UIView {
                     fontSize = 17.5
                 } else if key.plain {
                     fontSize = 16.5
-                } else if key.action == .toggleShuangpinHints {
-                    fontSize = 13
                 } else if key.action == .enter {
                     fontSize = 16
                 } else if key.action == .clear || isSwitchAction || key.action == .returnPanel || key.action == .pinyin("'") {
@@ -859,7 +971,6 @@ public final class KeyboardCanvasView: UIView {
                     || (key.plain && key.accent)
                     || (key.gesture == .sideScroll && !key.mutedText)
                 let canShrink = key.action == .enter
-                    || key.action == .toggleShuangpinHints
                     || key.action == .clear
                     || key.control.hasPrefix("tab")
                     || key.gesture == .sideScroll
@@ -890,10 +1001,10 @@ public final class KeyboardCanvasView: UIView {
             drawLabel(key.hint, in: botBox, size: 9.8, color: p.muted, shrink: true)
         }
 
-        if key.control == "group_letter" && !key.cornerHint.isEmpty {
-            let ink: UIColor = p.dark ? .white : p.accent
+        if (key.control == "group_letter" || key.control == "sp_letter") && !key.cornerHint.isEmpty {
+            let size = min(7, keyRect.height * 0.20)
             (key.cornerHint as NSString).draw(at: CGPoint(x: keyRect.minX + 1.5, y: keyRect.minY + 1),
-                                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: 8.5), .foregroundColor: ink])
+                                             withAttributes: [.font: UIFont.boldSystemFont(ofSize: size), .foregroundColor: p.shuangpinInk])
         } else if !key.cornerHint.isEmpty {
             let cFont = UIFont.systemFont(ofSize: 9.5 * theme.fontScale, weight: .regular)
             let cSize = (key.cornerHint as NSString).size(withAttributes: [.font: cFont])
@@ -1289,6 +1400,28 @@ public final class KeyboardCanvasView: UIView {
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let pt = touch.location(in: self)
+            if activePress == nil && modeMenu.isEmpty && !notice.isEmpty && noticeBounds.contains(pt) {
+                clearNotice?.cancel()
+                notice = ""
+                setNeedsDisplay()
+                return // No active press, so this touch cannot select a candidate on release.
+            }
+            if let press = activePress, !press.choices.isEmpty || press.key.control == "mode_choice" {
+                cancelTimers()
+                activePress = nil
+                modeMenu = []
+                setNeedsDisplay()
+                return
+            }
+            if !modeMenu.isEmpty {
+                if let item = modeMenu.first(where: { $0.bounds.contains(pt) }) {
+                    activePress = ActivePress(touch: touch, key: item, point: pt, session: uiState.sessionId)
+                } else {
+                    modeMenu = []
+                }
+                setNeedsDisplay()
+                return
+            }
             let hit = hitTestKey(at: pt)
 
             if let existing = activePress {
@@ -1304,6 +1437,7 @@ public final class KeyboardCanvasView: UIView {
                 }
             }
 
+            if !modeMenu.isEmpty { return }
             guard let hit else { continue }
             if hit.action == .nextInputMode, let event {
                 onNextInputModeTouch?(self, event)
@@ -1313,7 +1447,8 @@ public final class KeyboardCanvasView: UIView {
             if hit.action != nil || (!hit.control.isEmpty && hit.control != "candidate_grid_background" && hit.control != "stroke_status") {
                 triggerHaptic()
             }
-            let press = ActivePress(touch: touch, key: hit, point: pt)
+            notice = ""
+            let press = ActivePress(touch: touch, key: hit, point: pt, session: uiState.sessionId)
             activePress = press
             setNeedsDisplay()
 
@@ -1324,9 +1459,9 @@ public final class KeyboardCanvasView: UIView {
                 scheduleVoiceHold(for: press)
             } else if hit.gesture == .cursorAndSpaceVoice && !uiState.privateInput && !uiState.composition.active && uiState.voiceStatus.isEmpty {
                 scheduleSpacebarPushToTalk(for: press)
-            } else if case .select(_, let cand) = hit.action, MigalaPanels.isChinese(panel) {
+            } else if case .select(_, let cand, _) = hit.action, MigalaPanels.isChinese(panel) {
                 scheduleCandidateLongPress(candidate: cand, for: press)
-            } else if hit.gesture == .tap && hit.secondaryAction != nil {
+            } else if hit.gesture == .tap && (hit.secondaryAction != nil || supportsChoices(hit)) {
                 scheduleSecondaryHold(for: press)
             }
         }
@@ -1338,6 +1473,16 @@ public final class KeyboardCanvasView: UIView {
         let dx = pt.x - press.startPoint.x
         let dy = pt.y - press.startPoint.y
 
+        if !press.choices.isEmpty {
+            press.selected = choice(for: press, at: pt)
+            setNeedsDisplay()
+            return
+        }
+        if press.key.control == "mode_icon" || press.key.control == "mode_choice" {
+            press.leftBounds = !press.key.bounds.contains(pt)
+            setNeedsDisplay()
+            return
+        }
         if isHoldableVoiceKey(press.key) || press.heldSpaceVoice {
             let swipeLeft = dx < -24 && abs(dx) > abs(dy)
             let swipeUp = press.heldSpaceVoice && dy < -32 && abs(dy) > abs(dx)
@@ -1352,6 +1497,9 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if press.key.gesture == .tap {
+            if uiState.settings.chineseMode.preciseLetter(on: press.key.label, dx: dx, dy: dy) != nil {
+                secondaryHoldWorkItem?.cancel()
+            }
             if press.key.secondaryAction != nil && !press.consumed {
                 let swipeUp = dy < -20 && abs(dy) > abs(dx) * 1.15
                 if press.swipedUpSecondary != swipeUp {
@@ -1463,19 +1611,34 @@ public final class KeyboardCanvasView: UIView {
     }
 
     public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        cancelTimers()
         if let press = activePress, (isHoldableVoiceKey(press.key) || press.heldSpaceVoice), !press.consumed {
             onAction?(.voiceCancel)
         }
-        activePress = nil
-        setNeedsDisplay()
+        finishInputView()
     }
 
     private func finishPress(_ press: ActivePress, at point: CGPoint, event: UIEvent?) {
         cancelTimers()
         activePress = nil
         defer { setNeedsDisplay() }
+        guard press.session == uiState.sessionId else { return }
 
+        if !press.choices.isEmpty {
+            if press.blocked { showNotice("请先补全拼音或选词") }
+            else if let item = choice(for: press, at: point) { onAction?(.mixed(item.label)) }
+            return
+        }
+        if press.key.control == "mode_choice" {
+            modeMenu = []
+            if press.key.bounds.contains(point), let action = press.key.action { onAction?(action) }
+            return
+        }
+        if press.key.control == "mode_icon" {
+            if press.key.bounds.contains(point) {
+                modeMenu = layoutEngine.modeMenu(anchor: press.key.bounds, area: activeArea, mode: uiState.settings.chineseMode)
+            }
+            return
+        }
         if press.heldSpaceVoice {
             if !press.consumed {
                 onAction?(.voiceRelease)
@@ -1503,12 +1666,13 @@ public final class KeyboardCanvasView: UIView {
             return
         }
         if press.swipedUpSecondary, let sec = key.secondaryAction {
-            onAction?(sec)
+            if supportsChoices(key), case .text(let value, _) = sec { onAction?(.mixed(value)) }
+            else { onAction?(sec) }
             return
         }
         guard !press.leftBounds else { return }
 
-        if key.control == "expand" {
+        if key.control == "expand" || key.control == "readings" {
             expanded.toggle()
             if strokeFilter.active { stripOffset = 0 }
             strokeFilter = StrokeFilter()
@@ -1551,6 +1715,10 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if let action = key.action {
+            if case .lock = action, expanded, uiState.settings.chineseMode.isFourteen {
+                resetCandidateControls()
+                rebuildKeys()
+            }
             if case .select = action, expanded {
                 expanded = false
                 if strokeFilter.active { stripOffset = 0 }
@@ -1625,9 +1793,38 @@ public final class KeyboardCanvasView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(800), execute: item)
     }
 
+    private func supportsChoices(_ key: LayoutKey) -> Bool {
+        guard !uiState.privateInput, uiState.allowChinese, MigalaPanels.isChinese(panel) else { return false }
+        switch key.action {
+        case .pinyin(let ch): return ch.isLetter
+        case .digit: return true
+        default: return false
+        }
+    }
+
+    private func choice(for press: ActivePress, at point: CGPoint) -> LayoutKey? {
+        guard !press.blocked else { return nil }
+        if press.key.control == "group_letter" { return press.choices.first { $0.bounds.contains(point) } }
+        if abs(point.x - press.startPoint.x) < 9 && press.key.bounds.contains(point) {
+            return press.choices.first { $0.action == press.key.secondaryAction }
+                ?? press.choices.min { abs($0.bounds.midX - point.x) < abs($1.bounds.midX - point.x) }
+        }
+        return press.choices.first {
+            point.x >= $0.bounds.minX && point.x < $0.bounds.maxX && point.y >= $0.bounds.minY && point.y <= press.key.bounds.maxY
+        }
+    }
+
     private func scheduleSecondaryHold(for press: ActivePress) {
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.activePress === press, !press.dragged, !press.consumed, !press.leftBounds else { return }
+            if self.supportsChoices(press.key) {
+                press.blocked = !self.uiState.decoding && !self.uiState.composition.canMix(in: self.uiState.settings.chineseMode)
+                press.choices = self.layoutEngine.holdChoices(for: press.key, area: self.activeArea)
+                press.selected = self.choice(for: press, at: press.startPoint)
+                self.triggerHaptic(heavy: true)
+                self.setNeedsDisplay()
+                return
+            }
             guard let sec = press.key.secondaryAction else { return }
             press.consumed = true
             self.triggerHaptic(heavy: true)

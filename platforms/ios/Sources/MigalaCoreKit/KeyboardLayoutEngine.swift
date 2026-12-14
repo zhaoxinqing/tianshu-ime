@@ -22,6 +22,7 @@ public struct LayoutKey: Equatable, Sendable {
     public let action: KeyboardAction?
     public let secondaryAction: KeyboardAction?
     public let hint: String
+    public let activeFinals: Set<String>
     public let cornerHint: String
     public let gesture: KeyGestureKind
     public let control: String
@@ -37,6 +38,7 @@ public struct LayoutKey: Equatable, Sendable {
         action: KeyboardAction? = nil,
         secondaryAction: KeyboardAction? = nil,
         hint: String = "",
+        activeFinals: Set<String> = [],
         cornerHint: String = "",
         gesture: KeyGestureKind = .tap,
         control: String = "",
@@ -51,6 +53,7 @@ public struct LayoutKey: Equatable, Sendable {
         self.action = action
         self.secondaryAction = secondaryAction
         self.hint = hint
+        self.activeFinals = activeFinals
         self.cornerHint = cornerHint
         self.gesture = gesture
         self.control = control
@@ -184,6 +187,58 @@ public final class KeyboardLayoutEngine {
         self.expandedCandidateHeight = expandedCandidateHeight
     }
 
+    public func modeMenu(anchor: CGRect, area: CGRect, mode: MigalaInputMode) -> [LayoutKey] {
+        var modes: [MigalaInputMode] = [.t9Quanpin, .t9Shuangpin, .fourteenQuanpin, .qwertyQuanpin]
+        for item in MigalaInputMode.allCases where item.isShuangpin26 {
+            if let grouped = MigalaInputMode(rawValue: item.rawValue + 10) { modes += [grouped, item] }
+        }
+        let width = min(area.width, 348 * pt)
+        let left = max(area.minX, min(anchor.midX - width / 2, area.maxX - width))
+        let row = min(50 * pt, (area.maxY - anchor.maxY) / 4)
+        return modes.enumerated().map { i, item in
+            let x = left + CGFloat(i % 4) * width / 4
+            let y = anchor.maxY + CGFloat(i / 4) * row
+            let label: String
+            if item.isLetterShuangpin {
+                label = (item.isFourteen ? "14键" : "26键") + "\n" + item.baseProfile.shortLabel
+            } else if item == .t9Shuangpin {
+                label = "九宫格\n天枢双拼"
+            } else {
+                label = item.displayName.replacingOccurrences(of: "全拼", with: "\n全拼")
+            }
+            return LayoutKey(label: label, bounds: CGRect(x: x, y: y, width: width / 4, height: row),
+                             action: .setMode(item), control: "mode_choice", accent: item == mode)
+        }
+    }
+
+    public func holdChoices(for key: LayoutKey, area: CGRect) -> [LayoutKey] {
+        var values = ""
+        switch key.action {
+        case .digit(let n):
+            let letters = t9StandardLetters[n]
+            values = String(n) + (n == 1 ? "0" : "") + letters + letters.uppercased()
+        case .pinyin(let ch) where ch.isLetter:
+            let letters = key.label.lowercased().filter { $0.isLetter }
+            if case .text(let original, _) = key.secondaryAction { values = original }
+            values += letters + letters.uppercased()
+            let top = Array("qwertyuiop")
+            for letter in letters {
+                if let column = top.firstIndex(of: letter) { values += qwertyRowSecondary[0][column] }
+                else if let digit = t9StandardLetters.firstIndex(where: { $0.contains(letter) }) { values += String(digit) }
+            }
+        default: return []
+        }
+        var seen: Set<Character> = []
+        let choices = values.filter { seen.insert($0).inserted }
+        let cell = min(41 * pt, area.width / CGFloat(choices.count))
+        let width = cell * CGFloat(choices.count)
+        let left = max(area.minX, min(key.bounds.midX - width / 2, area.maxX - width))
+        return choices.enumerated().map { index, value in
+            let rect = CGRect(x: left + CGFloat(index) * cell, y: key.bounds.minY - 45 * pt, width: cell, height: 42 * pt)
+            return LayoutKey(label: String(value), bounds: rect, action: .text(String(value)))
+        }
+    }
+
     public func initials(for digit: Int, state: KeyboardUiState) -> [String] {
         let raw: String
         if let hints = state.schemeHints, digit >= 0 && digit < hints.digits.count {
@@ -276,6 +331,7 @@ public final class KeyboardLayoutEngine {
                     action: k.action,
                     secondaryAction: k.secondaryAction,
                     hint: k.hint,
+                    activeFinals: k.activeFinals,
                     cornerHint: k.cornerHint,
                     gesture: k.gesture,
                     control: k.control,
@@ -369,11 +425,10 @@ public final class KeyboardLayoutEngine {
             leftCursor += iconW + 2 * pt
         }
 
-        if state.allowChinese {
+        if state.allowChinese && !state.privateInput {
             keys.append(LayoutKey(
                 label: "\(state.settings.chineseMode.shortLabel) ▾",
                 bounds: CGRect(x: leftCursor, y: top, width: iconW, height: h),
-                action: .togglePinyin,
                 control: "mode_icon",
                 plain: true
             ))
@@ -476,8 +531,13 @@ public final class KeyboardLayoutEngine {
                 buildToolbar(width: width, state: state)
                 return false
             }
-            // Clean full-width prediction strip (no left mode-switch icon clutter during predictions)
-            let stripLeft = 4 * pt
+            var stripLeft = 4 * pt
+            if state.allowChinese && !state.privateInput {
+                keys.append(LayoutKey(label: "\(state.settings.chineseMode.shortLabel) ▾",
+                    bounds: CGRect(x: stripLeft, y: 3 * pt, width: 36 * pt, height: headerHeight - 6 * pt),
+                    control: "mode_icon", plain: true))
+                stripLeft += 38 * pt
+            }
             let clearW = 36 * pt
             let stripRight = max(stripLeft, width - clearW - 2 * pt)
             let stripRect = CGRect(x: stripLeft, y: 0, width: stripRight - stripLeft, height: headerHeight)
@@ -507,7 +567,7 @@ public final class KeyboardLayoutEngine {
             keys.append(LayoutKey(
                 label: "×",
                 bounds: CGRect(x: stripRight, y: 0, width: width - stripRight, height: headerHeight),
-                action: .clear,
+                action: .dismissPredictions(state.predictionId),
                 control: "clear_predictions",
                 plain: true,
                 mutedText: true
@@ -518,12 +578,19 @@ public final class KeyboardLayoutEngine {
         // Top compact 14pt pinyin strip is drawn purely visually in KeyboardCanvasView so upper-header
         // thumb taps NEVER misfire `focusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50pt`) vertical touch hit-box!
+        let menuWidth: CGFloat = state.allowChinese && !state.privateInput ? 36 * pt : 0
+        if menuWidth > 0 {
+            let right = width - (state.composition.candidates.isEmpty ? 56 : 42) * pt
+            keys.append(LayoutKey(label: "\(state.settings.chineseMode.shortLabel) ▾",
+                bounds: CGRect(x: right - menuWidth, y: preeditHeight, width: menuWidth, height: headerHeight - preeditHeight),
+                control: "mode_icon", plain: true))
+        }
         let candidates = state.composition.candidates
         let indices = (expanded ? strokeFilter : nil).flatMap { filter in
             filter.active ? filteredIndices(candidates, filter: filter, syllables: state.composition.syllableCount) : nil
         } ?? Array(candidates.indices)
         if !candidates.isEmpty {
-            let edge = max(0, width - 42 * pt)
+            let edge = max(0, width - 42 * pt - menuWidth)
             let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
@@ -540,7 +607,7 @@ public final class KeyboardLayoutEngine {
                     keys.append(LayoutKey(
                         label: cand.text,
                         bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
-                        action: .select(index: index, candidate: cand),
+                        action: .select(index: index, candidate: cand, version: state.inputVersion == 0 ? nil : state.inputVersion),
                         gesture: .stripScroll,
                         accent: displayIndex == 0 || cand.pinned,
                         plain: true,
@@ -552,7 +619,7 @@ public final class KeyboardLayoutEngine {
             }
             keys.append(LayoutKey(
                 label: expanded ? "∧" : "∨",
-                bounds: CGRect(x: edge, y: 0, width: width - edge, height: headerHeight),
+                bounds: CGRect(x: edge + menuWidth, y: 0, width: width - edge - menuWidth, height: headerHeight),
                 control: "expand",
                 plain: true
             ))
@@ -615,7 +682,7 @@ public final class KeyboardLayoutEngine {
                 keys.append(LayoutKey(
                     label: candidate.text,
                     bounds: bounds,
-                    action: .select(index: index, candidate: candidate),
+                    action: .select(index: index, candidate: candidate, version: state.inputVersion == 0 ? nil : state.inputVersion),
                     gesture: .gridScroll,
                     accent: displayIndex == 0 || candidate.pinned,
                     plain: true,
@@ -924,23 +991,27 @@ public final class KeyboardLayoutEngine {
         let mode = state.settings.chineseMode
         let top = headerHeight
         let row = max(0, height - top) / 4.0
-        let side = mode.isFourteen ? width * Self.bottomNumRight : 0
         let composition = state.composition
-        if mode.isFourteen {
-            let items = composition.active ? composition.pinyinChoices.map { choice in
+        let readings = mode.isFourteen && !composition.pinyinChoices.isEmpty && !composition.candidates.isEmpty
+        // Only the expanded candidate grid shares space with the reading list.
+        let side = readings && expanded ? max(48 * pt, width * 0.15) : 0
+        if side > 0 {
+            let items = composition.pinyinChoices.map { choice in
                 SideItem(label: choice.spelling, action: .lock(choice), muted: false, locked: composition.locks[choice.slot] == choice.spelling)
-            } : punctuation.map { SideItem(label: $0, action: .text($0), muted: false, locked: false) }
-            let rows: CGFloat = expanded && !composition.candidates.isEmpty ? 4 : 3
-            buildSideColumn(padSideToFour(items), width: side, top: top, height: row * rows, offset: sideOffset)
+            }
+            buildSideColumn(items, width: side, top: top, height: row * 4, offset: sideOffset, visibleSlots: min(4, items.count))
         }
-        if buildChineseHeader(
+        let gridOpen = buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
             preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side,
             strokeFilter: composition.supportsStrokeFilter(in: mode) ? strokeFilter : nil, candidateWidth: candidateWidth
-        ) {
-            return
+        )
+        if readings && strokeFilter?.active != true {
+            keys.append(LayoutKey(label: expanded ? "收起 ▴" : "选音 ▾",
+                                  bounds: CGRect(x: 0, y: 0, width: 46 * pt, height: preeditHeight), control: "readings"))
         }
+        if gridOpen { return }
         let isDouble = mode.isLetterShuangpin
         if isDouble && hintMode != mode {
             qwertyHints = MigalaCoreBridge.qwertyHints(mode)
@@ -949,33 +1020,51 @@ public final class KeyboardLayoutEngine {
         let raw = state.composition.preedit.replacingOccurrences(of: "'", with: "")
         let pending = isDouble && raw.count % 2 == 1
         let show = isDouble && state.settings.shuangpinHints
-        let hints = show ? qwertyHints[pending ? String(raw.suffix(1)) : ""] : nil
+        let idle = show ? qwertyHints[""] : nil
+        let legal = show && pending ? qwertyHints[String(raw.suffix(1))] : nil
+        let onsets: Set<String> = ["零", "zh", "ch", "sh"]
+        func mnemonic(_ token: Character) -> (text: String, active: Set<String>, corner: String) {
+            guard let reading = idle?[String(token)] else { return ("", [], "") }
+            var parts: [String] = []
+            for item in reading.components(separatedBy: CharacterSet(charactersIn: "/·\n")) where !item.isEmpty && !parts.contains(item) {
+                parts.append(item)
+            }
+            var finals = parts.filter { !onsets.contains($0) }
+            var active: Set<String> = []
+            // A zero-initial code may have its own spelling on this key.
+            for item in (legal?[String(token)] ?? "").split(separator: "/") {
+                let name = item == "ue" && finals.contains("üe") ? "üe" : String(item)
+                active.insert(name)
+                if !finals.contains(name) { finals.append(name) }
+            }
+            if mode.isFourteen { finals.removeAll { $0.count == 1 && "aeiouü".contains($0) } }
+            return (finals.joined(separator: " "), active.intersection(finals), parts.filter(onsets.contains).joined(separator: " "))
+        }
+        func utilityKey(_ bounds: CGRect) -> LayoutKey {
+            let kind = composition.utility(in: mode)
+            let action = KeyboardAction.utility(kind, state.inputVersion, mode)
+            switch kind {
+            case .clear: return LayoutKey(label: "清空", bounds: bounds, action: action, control: "fn_key")
+            case .split: return LayoutKey(label: "分词", bounds: bounds, action: action, control: "fn_key")
+            default:
+                return LayoutKey(label: "，", bounds: bounds, action: action,
+                                 secondaryAction: .utility(.period, state.inputVersion, mode),
+                                 cornerHint: state.settings.showKeyHints ? "。" : "")
+            }
+        }
         if mode.isFourteen {
             func cell(_ line: Int, _ column: Int) -> CGRect {
-                let unit = (width - side) / (line == 2 ? 6 : 5)
-                return CGRect(x: side + CGFloat(column) * unit, y: top + CGFloat(line) * row, width: unit, height: row)
+                let unit = width / (line == 2 ? 6 : 5)
+                return CGRect(x: CGFloat(column) * unit, y: top + CGFloat(line) * row, width: unit, height: row)
             }
             for (index, group) in mode.groups.enumerated() {
                 guard let token = group.first else { continue }
-                let reading = hints?[String(token)] ?? ""
-                var labels = [String]()
-                for item in reading.components(separatedBy: CharacterSet(charactersIn: "/·\n")) {
-                    if !item.isEmpty && item != "零" && !(item.count == 1 && "aeiouü".contains(item)) && !labels.contains(item) {
-                        labels.append(item)
-                    }
-                }
+                let hint = mnemonic(token)
                 keys.append(LayoutKey(label: group, bounds: cell(index / 5, index % 5 + (index >= 10 ? 1 : 0)),
-                                      action: .pinyin(token), hint: labels.joined(separator: " "),
-                                      cornerHint: reading.contains("零") ? "零" : "", control: "group_letter",
-                                      accent: pending && !reading.isEmpty))
+                                      action: .pinyin(token), hint: hint.text, activeFinals: hint.active,
+                                      cornerHint: hint.corner, control: "group_letter"))
             }
-            if isDouble && (pending || !composition.active) {
-                keys.append(LayoutKey(label: "助记", bounds: cell(2, 0), action: .toggleShuangpinHints, accent: show))
-            } else if composition.active {
-                keys.append(LayoutKey(label: "分词", bounds: cell(2, 0), action: .pinyin("'"), control: "fn_key"))
-            } else {
-                keys.append(LayoutKey(label: "，", bounds: cell(2, 0), action: .text("，")))
-            }
+            keys.append(utilityKey(cell(2, 0)))
             keys.append(LayoutKey(label: "⌫", bounds: cell(2, 5), action: .backspace, gesture: .backspace, control: "backspace_key"))
         } else {
             let unit = width / 10.0
@@ -986,27 +1075,22 @@ public final class KeyboardLayoutEngine {
                 for (idx, letter) in chars.enumerated() {
                     let ch: Character = isDouble || shift == .lower ? letter : Character(letter.uppercased())
                     let sec = idx < qwertyRowSecondary[line].count ? qwertyRowSecondary[line][idx] : nil
-                    let hint = hints?[String(letter)] ?? ""
+                    let hint = mnemonic(letter)
                     keys.append(LayoutKey(
                         label: String(ch),
                         bounds: CGRect(x: start + CGFloat(idx) * unit, y: top + CGFloat(line) * row, width: unit, height: row),
                         action: .pinyin(ch),
                         secondaryAction: sec.map { .text($0) },
-                        hint: hint,
-                        cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : "",
-                        control: show ? "sp_letter" : "",
-                        accent: pending && !hint.isEmpty
+                        hint: hint.text, activeFinals: hint.active,
+                        cornerHint: (!show && state.settings.showKeyHints && line == 0) ? (sec ?? "") : hint.corner,
+                        control: show ? "sp_letter" : ""
                     ))
                 }
             }
 
-            if isDouble && (pending || !state.composition.active) {
-                keys.append(LayoutKey(
-                    label: "助记",
-                    bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),
-                    action: .toggleShuangpinHints, accent: show
-                ))
-            } else if !isDouble && (!state.composition.active || shift != .lower) {
+            if isDouble {
+                keys.append(utilityKey(CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row)))
+            } else if !state.composition.active || shift != .lower {
                 keys.append(LayoutKey(
                     label: shift == .caps ? "⇪" : "⇧",
                     bounds: CGRect(x: 0, y: top + 2 * row, width: unit * 1.5, height: row),

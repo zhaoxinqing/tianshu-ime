@@ -26,21 +26,31 @@ final class VerifyMockEditor: MigalaEditorClient {
     var selection: String?
     var inserted: [String] = []
     var deletionCount = 0
+    var acceptedCharacters: Int?
+    var readWindow: Int?
+    var withholdReadback = false
+    var missingSuffix = false
+    var unreadable = false
+    var onInsert: (() -> Void)?
 
     init(route: EditorRoute = EditorRoute()) {
         self.route = route
     }
 
-    func documentContextBeforeInput() -> String? { before }
-    func documentContextAfterInput() -> String? { after }
+    func documentContextBeforeInput() -> String? {
+        if unreadable { return nil }
+        return readWindow.map { String(before.suffix($0)) } ?? before
+    }
+    func documentContextAfterInput() -> String? { missingSuffix || unreadable ? nil : after }
     func selectedText() -> String? { selection }
     func insertText(_ text: String) {
         inserted.append(text)
-        before += text
+        if !withholdReadback { before += String(text.prefix(acceptedCharacters ?? text.count)) }
+        onInsert?()
     }
     func deleteBackward() {
         deletionCount += 1
-        if !before.isEmpty { before.removeLast() }
+        if !withholdReadback && !before.isEmpty { before.removeLast() }
     }
 
     func adjustTextPosition(byCharacterOffset offset: Int) {
@@ -184,7 +194,7 @@ func runAllChecks() throws {
     }
     func selections(_ keys: [LayoutKey], _ gesture: KeyGestureKind = .gridScroll) -> [(Int, Candidate)] {
         keys.compactMap { key in
-            guard key.gesture == gesture, case let .select(index, candidate) = key.action else { return nil }
+            guard key.gesture == gesture, case let .select(index, candidate, _) = key.action else { return nil }
             return (index, candidate)
         }
     }
@@ -564,9 +574,9 @@ func runAllChecks() throws {
         state: latestState,
         candidateWidth: { CGFloat($0.count * 18 + 24) }
     )
-    verify(!predKeys.contains(where: { $0.control == "mode_icon" || $0.control == "globe_switch" }), "Prediction bar omits mode/globe switch icons (Option A)")
+    verify(predKeys.contains { $0.control == "mode_icon" }, "Prediction bar exposes mode menu")
     let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
-    verify(firstPred?.bounds.minX == 4 && firstPred?.bounds.height == 50, "Predictions start cleanly at left edge (4pt) with full 50pt height")
+    verify(firstPred?.bounds.minX == 42 && firstPred?.bounds.height == 50, "Predictions start after the menu (42pt) with full 50pt height")
 
     let prefsDomain = "org.zacard.migalaime.verify.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: prefsDomain)!
@@ -591,7 +601,7 @@ func runAllChecks() throws {
     let endOfRealGrid = denseLayout.build(panel: latestPanel, width: 280, height: 240,
         state: latestState, expanded: true, gridOffset: .greatestFiniteMagnitude, candidateWidth: measure)
     let lastIndex = realCandidates.count - 1
-    let lastSelection = KeyboardAction.select(index: lastIndex, candidate: realCandidates[lastIndex])
+    let lastSelection = KeyboardAction.select(index: lastIndex, candidate: realCandidates[lastIndex], version: latestState.inputVersion)
     verify(endOfRealGrid.contains { $0.action == lastSelection }, "Full pinyin grid exposes the actual decoder tail")
     let beforeLastSelection = editor.before
     coord.accept(lastSelection)
@@ -603,7 +613,7 @@ func runAllChecks() throws {
     defaults.set(true, forKey: "fullPinyin")
     defaults.set(false, forKey: "showKeyHints")
     verify(prefs.settings().chineseMode == .qwertyQuanpin, "Legacy full pinyin setting")
-    prefs.cycleChineseMode()
+    prefs.setChineseMode(prefs.lastShuangpin)
     verify(prefs.settings().chineseMode == .xiaohe && prefs.settings().shuangpinHints, "Default 26-key double pinyin")
     let samples: [(MigalaInputMode, String)] = [
         (.xiaohe, "mktm"), (.ziranma, "mytm"), (.microsoft, "m;tm"),
@@ -637,8 +647,10 @@ func runAllChecks() throws {
         verify(visibleKeys().contains { $0.action == .pinyin(";") } == code.contains(";"), "Semicolon availability")
         typeCode("m")
         verify(PreeditFormatter.buildDisplay(for: latestState).pendingInitialLabel == "m", "Pending initial")
-        verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && $0.accent && $0.hint == "ing" }, "Legal final")
-        tapKey(.toggleShuangpinHints)
+        verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && !$0.accent && $0.activeFinals == ["ing"] }, "Legal final")
+        verify(visibleKeys().contains { $0.label == "清空" && $0.action == .utility(.clear, latestState.inputVersion, mode) }, "Pending clear")
+        prefs.update { $0.shuangpinHints = false }
+        coord.applySettings(prefs.settings())
         verify(!visibleKeys().contains { $0.control == "sp_letter" }, "Hints disabled")
         typeCode(String(code.dropFirst()))
         tapKey(.backspace)
@@ -649,7 +661,7 @@ func runAllChecks() throws {
             verify(false, "Missing 明天 for \(code)")
             return
         }
-        tapKey(.select(index: index, candidate: latestState.composition.candidates[index]))
+        tapKey(.select(index: index, candidate: latestState.composition.candidates[index], version: latestState.inputVersion))
         waitUntil { editor.before == "明天" && !latestState.composition.active }
         verify(editor.before == "明天", "Layout to editor \(mode)")
     }
@@ -657,6 +669,36 @@ func runAllChecks() throws {
         (.fourteenQuanpin, "BUGAO"), (.fourteenXiaohe, "BUGC"), (.fourteenZiranma, "BUGJ"),
         (.fourteenMicrosoft, "MLTM"), (.fourteenSogou, "MLTM"), (.fourteenSmartABC, "MTTQ"), (.fourteenJiajia, "MQTJ"),
     ]
+    func activeFinals(_ initial: String, _ key: String) -> Set<String> {
+        let state = KeyboardUiState(composition: Composition(preedit: initial), settings: KeyboardSettings(chineseMode: .fourteenXiaohe, oneHanded: .right))
+        let keys = layout.build(panel: MigalaPanels.fullPinyin, width: 320, height: 212, state: state, candidateWidth: measure)
+        verify(keys.filter { $0.control == "group_letter" }.allSatisfy { !$0.accent }, "Neutral key surfaces")
+        return keys.first { $0.label == key }!.activeFinals
+    }
+    verify(activeFinals("B", "AS") == ["ong"] && activeFinals("b", "AS").isEmpty, "Grouped vs exact onset")
+    verify(activeFinals("b", "JK") == ["an", "ing"] && activeFinals("a", "UI") == ["ai"], "Final subsets and zero onset")
+    for width: CGFloat in [280, 320, 390, 430] {
+        for side in [OneHandedMode.left, .right, .off] {
+            let area = CGRect(x: side == .right ? width * 0.18 : 0, y: 0, width: side == .off ? width : width * 0.82, height: 212)
+            let anchor = CGRect(x: area.minX + 5, y: 3, width: 36, height: 44)
+            let menu = layout.modeMenu(anchor: anchor, area: area, mode: .fourteenXiaohe)
+            verify(menu.count == 16 && menu.filter { $0.accent }.count == 1, "Menu selection")
+            verify(menu.allSatisfy { area.insetBy(dx: -0.01, dy: 0).contains($0.bounds) }, "Menu width")
+            for mode in MigalaInputMode.allCases {
+                verify(menu.contains { $0.action == .setMode(mode) }, "Direct mode")
+                let state = KeyboardUiState(settings: KeyboardSettings(chineseMode: mode, oneHanded: side))
+                let keys = layout.build(panel: mode.panelId, width: width, height: 212, state: state, candidateWidth: measure)
+                verify(!keys.contains { $0.label == "助记" }, "Settings-only mnemonic toggle")
+                if mode.isLetterShuangpin || mode.isFourteen {
+                    verify(keys.contains { $0.action == .utility(.comma, 0, mode) && $0.secondaryAction == .utility(.period, 0, mode) }, "Quick comma/period")
+                }
+                let options = keys.flatMap { layout.holdChoices(for: $0, area: area) }
+                verify(options.allSatisfy { area.insetBy(dx: -0.01, dy: 0).contains($0.bounds) }, "Hold targets fit")
+                let values = Set(options.map { $0.label })
+                verify("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".allSatisfy { values.contains(String($0)) }, "Mixed alphabet and digits")
+            }
+        }
+    }
     for (mode, code) in groupedSamples {
         editor.before = ""
         prefs.update { $0.chineseMode = mode; $0.shuangpinHints = true }
@@ -673,8 +715,10 @@ func runAllChecks() throws {
         if code == "MLTM" { verify(mode.preciseLetter(on: "L;", dx: 20, dy: 0) == ";", "Semicolon gesture") }
         typeCode(String(code.prefix(1)))
         if mode.isShuangpin14 {
-            verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && $0.accent }, "Legal group highlighted")
-            tapKey(.toggleShuangpinHints)
+            verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && !$0.accent && $0.activeFinals.isSubset(of: Set($0.hint.split(separator: " ").map(String.init))) }, "Only visible finals highlighted")
+            verify(visibleKeys().contains { $0.label == "清空" && $0.action == .utility(.clear, latestState.inputVersion, mode) }, "Pending clear")
+            prefs.update { $0.shuangpinHints = false }
+            coord.applySettings(prefs.settings())
             verify(!visibleKeys().contains { $0.control == "group_letter" && (!$0.hint.isEmpty || $0.accent) }, "14-key mnemonic disabled")
         }
         typeCode(String(code.dropFirst()))
@@ -683,7 +727,11 @@ func runAllChecks() throws {
         typeCode(String(code.suffix(1)))
         if mode == .fourteenXiaohe {
             guard let choice = latestState.composition.pinyinChoices.first(where: { $0.spelling == "ni" }) else { verify(false, "Missing ni"); return }
-            tapKey(.lock(choice))
+            verify(visibleKeys().contains { $0.control == "readings" }, "Reading toggle")
+            let readings = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
+                                        expanded: true, strokeFilter: StrokeFilter(), candidateWidth: measure)
+            verify(readings.contains { $0.action == .lock(choice) }, "Expanded readings")
+            coord.accept(.lock(choice))
             waitUntil { latestState.composition.locks[0] == "ni" }
             let grid = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
                                     expanded: true, strokeFilter: StrokeFilter(), candidateWidth: measure)
@@ -693,15 +741,15 @@ func runAllChecks() throws {
         guard let index = latestState.composition.candidates.firstIndex(where: { $0.text == word }) else {
             verify(false, "Missing \(word) for \(mode)"); return
         }
-        tapKey(.select(index: index, candidate: latestState.composition.candidates[index]))
+        tapKey(.select(index: index, candidate: latestState.composition.candidates[index], version: latestState.inputVersion))
         waitUntil { editor.before == word && !latestState.composition.active }
         verify(editor.before == word, "14-key layout to editor \(mode)")
     }
     prefs.update { $0.chineseMode = .microsoft; $0.shuangpinHints = false }
     prefs.setChineseMode(.qwertyQuanpin)
-    prefs.cycleChineseMode()
+    prefs.setChineseMode(prefs.lastShuangpin)
     let restored = ImePreferences(defaults: defaults, notifyDarwin: false).settings()
-    verify(restored.chineseMode == .microsoft && !restored.shuangpinHints, "Cycle remembers profile and opt-out")
+    verify(restored.chineseMode == .microsoft && !restored.shuangpinHints, "Direct selection remembers profile and opt-out")
     coord.applySettings(restored)
     editor.before = ""
     typeCode("vsgo")

@@ -387,9 +387,9 @@ public final class ImePreferences: @unchecked Sendable {
         update { $0.chineseMode = mode }
     }
 
-    public func cycleChineseMode() {
-        let preferred = MigalaInputMode.fromCode(defaults.integer(forKey: Keys.lastShuangpin))
-        setChineseMode(settings().chineseMode.next(preferred: preferred))
+    public var lastShuangpin: MigalaInputMode {
+        let mode = MigalaInputMode.fromCode(defaults.integer(forKey: Keys.lastShuangpin))
+        return mode.isShuangpin26 ? mode : .xiaohe
     }
 
     public func setOneHanded(_ mode: OneHandedMode) {

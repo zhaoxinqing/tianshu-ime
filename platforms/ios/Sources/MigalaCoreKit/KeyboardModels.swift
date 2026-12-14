@@ -84,16 +84,6 @@ public enum MigalaInputMode: Int32, CaseIterable, Codable, Sendable {
         self == .qwertyQuanpin || isShuangpin26 || isFourteen ? MigalaPanels.fullPinyin : MigalaPanels.chinese
     }
 
-    public func next(preferred: MigalaInputMode = .xiaohe) -> MigalaInputMode {
-        switch self {
-        case .t9Shuangpin: return .t9Quanpin
-        case .t9Quanpin: return .qwertyQuanpin
-        case .qwertyQuanpin: return preferred.isShuangpin26 ? preferred : .xiaohe
-        case .fourteenQuanpin: return preferred.isShuangpin26 ? Self(rawValue: preferred.rawValue + 10) ?? .fourteenXiaohe : .fourteenXiaohe
-        default: return isShuangpin26 ? .fourteenQuanpin : .t9Shuangpin
-        }
-    }
-
     public static func fromCode(_ code: Int) -> MigalaInputMode {
         Int32(exactly: code).flatMap(Self.init(rawValue:)) ?? .t9Shuangpin
     }
@@ -292,6 +282,7 @@ public struct Candidate: Equatable, Codable, Sendable {
     public let score: Float
     public let corrected: Bool
     public let userBoosted: Bool
+    public let consumedUnits: Int?
 
     public init(
         text: String,
@@ -301,7 +292,8 @@ public struct Candidate: Equatable, Codable, Sendable {
         pinned: Bool = false,
         score: Float = 0,
         corrected: Bool = false,
-        userBoosted: Bool = false
+        userBoosted: Bool = false,
+        consumedUnits: Int? = nil
     ) {
         self.text = text
         self.pinyin = pinyin
@@ -311,6 +303,7 @@ public struct Candidate: Equatable, Codable, Sendable {
         self.score = score
         self.corrected = corrected
         self.userBoosted = userBoosted
+        self.consumedUnits = consumedUnits
     }
 
     public func withScore(_ newScore: Float) -> Candidate {
@@ -322,7 +315,8 @@ public struct Candidate: Equatable, Codable, Sendable {
             pinned: pinned,
             score: newScore,
             corrected: corrected,
-            userBoosted: userBoosted
+            userBoosted: userBoosted,
+            consumedUnits: consumedUnits
         )
     }
 }
@@ -349,6 +343,23 @@ public struct Composition: Equatable, Sendable {
     public let rankingSlots: [Int]?
 
     public var active: Bool { !preedit.isEmpty }
+
+    public func canMix(in mode: MigalaInputMode) -> Bool {
+        guard active else { return true }
+        let units = preedit.filter { $0 != "'" }.count
+        guard let top = candidates.first, top.consumedUnits == units else { return false }
+        // A whole span may still be a decoder completion, e.g. niha → ni hao.
+        if mode.isLetterShuangpin || mode == .t9Shuangpin {
+            return units == top.consumedSyllables * 2
+        }
+        return units == top.pinyin.filter { $0.isLetter }.count
+    }
+
+    public func utility(in mode: MigalaInputMode) -> UtilityKind {
+        guard active else { return .comma }
+        if mode.isLetterShuangpin && preedit.filter({ $0 != "'" }).count % 2 == 1 { return .clear }
+        return .split
+    }
 
     public init(
         preedit: String = "",
@@ -451,7 +462,15 @@ public struct KeyboardSettings: Equatable, Codable, Sendable {
     }
 }
 
+public enum UtilityKind: Equatable, Sendable { case comma, period, clear, split }
+
 public struct KeyboardUiState: Equatable, Sendable {
+    public var sessionId: Int64 = 0
+    public var decoding = false
+    public var inputVersion: Int64 = 0
+    public var predictionId: Int64 = 0
+    public var notice = ""
+    public var noticeId: Int64 = 0
     public var composition: Composition
     public var predictions: [String]
     public var settings: KeyboardSettings
@@ -514,8 +533,8 @@ public struct KeyboardUiState: Equatable, Sendable {
 
 public enum KeyboardAction: Equatable, Sendable {
     case pinyin(Character)
-    case togglePinyin
-    case toggleShuangpinHints
+    case mixed(String)
+    case utility(UtilityKind, Int64, MigalaInputMode)
     case setMode(MigalaInputMode)
     case setOneHanded(OneHandedMode)
     case openSettings
@@ -523,7 +542,8 @@ public enum KeyboardAction: Equatable, Sendable {
     case dismissKeyboard
     case digit(Int)
     case text(String, cursorInsidePair: Bool = false)
-    case select(index: Int, candidate: Candidate)
+    case select(index: Int, candidate: Candidate, version: Int64? = nil)
+    case dismissPredictions(Int64)
     case selectPrediction(String)
     case lock(PinyinChoice)
     case focusSlot(Int)
