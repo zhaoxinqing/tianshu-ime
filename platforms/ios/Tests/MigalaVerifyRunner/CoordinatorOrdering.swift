@@ -90,8 +90,480 @@ private final class OrderingHarness {
     }
 }
 
+private func waitForReadback() {
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.85))
+}
+
+private func verifyWindowRefillAndRefusal() {
+    let h = OrderingHarness(mode: .fourteenXiaohe)
+    let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for length in 47...50 {
+        for prefix in [String(repeating: "x", count: length), String(alphabet.prefix(length))] {
+            for stepped in [false, true] {
+                h.editor.before = prefix
+                h.editor.after = "f"
+                h.editor.withholdReadback = true
+                h.coordinator.start(editor: h.editor)
+                let session = h.coordinator.state.sessionId
+                h.input("nihc")
+                h.coordinator.accept(.mixed("A"))
+                h.coordinator.accept(.backspace)
+                h.input("h")
+                h.pump()
+                if stepped {
+                    h.editor.before = prefix + "你好A"
+                    h.coordinator.textDidChangeExternally()
+                    verify(h.coordinator.state.composition.preedit == "h", "Insertion acknowledgement")
+                }
+                h.editor.before = prefix + "你好"
+                h.coordinator.textDidChangeExternally()
+                h.coordinator.textDidChangeExternally()
+                verify(h.coordinator.state.sessionId == session && h.coordinator.state.composition.preedit == "h",
+                       "Exact left-edge refill preserves h")
+                h.input("c")
+                h.pump()
+                verify(h.coordinator.state.composition.preedit == "hc", "Continue after acknowledged delete")
+                print("  REFILL length=\(length) first=\(prefix.first!) stepped=\(stepped) h -> hc PASS")
+            }
+        }
+    }
+    for mutation in ["left", "suffix", "selection"] {
+        h.editor.before = alphabet
+        h.editor.after = "f"
+        h.coordinator.start(editor: h.editor)
+        let session = h.coordinator.state.sessionId
+        h.input("nihc")
+        h.coordinator.accept(.mixed("A"))
+        h.coordinator.accept(.backspace)
+        h.input("h")
+        h.pump()
+        h.editor.before = alphabet + "你好"
+        if mutation == "left" { h.editor.before = "!" + h.editor.before.suffix(47) }
+        if mutation == "suffix" { h.editor.after = "z" }
+        if mutation == "selection" { h.editor.selection = "changed" }
+        h.coordinator.textDidChangeExternally()
+        verify(h.coordinator.state.sessionId != session && !h.coordinator.state.composition.active,
+               "External change must retire an old gesture")
+        print("  EXTERNAL \(mutation) PASS")
+    }
+    let cases = ["reject", "late", "newer", "switch", "selection"]
+    let trials = cases.map { _ in OrderingHarness(mode: .fourteenXiaohe) }
+    let replacement = VerifyMockEditor()
+    for (kind, trial) in zip(cases, trials) {
+        trial.editor.acceptedCharacters = 0
+        trial.input("nihc")
+        trial.coordinator.accept(.mixed("A"))
+        trial.pump()
+        trial.editor.acceptedCharacters = nil
+        trial.coordinator.accept(.text("，"))
+        trial.pump()
+        verify(trial.editor.before == "已有，" && trial.coordinator.state.notice.isEmpty, "Follow-up alone accepted")
+        if kind == "late" {
+            trial.editor.before = "已有你好A，"
+            trial.coordinator.textDidChangeExternally()
+        } else if kind == "newer" {
+            trial.input("n")
+            trial.coordinator.accept(.mixed("A"))
+            trial.pump()
+        } else if kind == "switch" {
+            trial.coordinator.start(editor: replacement)
+        } else if kind == "selection" {
+            trial.editor.selection = "外部改选"
+            trial.coordinator.textDidChangeExternally()
+        }
+    }
+    waitForReadback()
+    for (kind, trial) in zip(cases, trials) {
+        let message = kind == "reject" ? "未确认输入，请检查原文" : kind == "newer" ? "A 未输入，补全后重选" : ""
+        verify(trial.coordinator.state.notice == message, "Selective refusal respects newer notices and editor changes")
+        verify(trial.editor.inserted == ["你好A", "，"], "Each write dispatched once")
+        verify(MigalaCoreBridge.backupUserDict(path: trial.dictionaryPath)?.contains("你好") != true, "No learning for refusal")
+        print("  SELECTIVE \(kind) notice=\(message) PASS")
+    }
+}
+
+private func verifyInterleavedAcknowledgements() {
+    verifyWindowRefillAndRefusal()
+    let edits: [(KeyboardAction, String)] = [(.text("，"), "，"), (.enter, "\n"), (.text(" "), " "),
+                                           (.text("b"), "b"), (.backspace, "")]
+    for (edit, value) in edits {
+        for merged in [false, true] {
+            let h = OrderingHarness(mode: .fourteenXiaohe)
+            h.editor.withholdReadback = true
+            h.input("nihc")
+            h.coordinator.accept(.mixed("A"))
+            h.coordinator.accept(edit)
+            h.input("h")
+            h.pump()
+            let expected = value.isEmpty ? "已有你好" : "已有你好A" + value
+            verify(h.editor.inserted == (value.isEmpty ? ["你好A"] : ["你好A", value]), "Each insert dispatched once")
+            verify(h.editor.deletionCount == (value.isEmpty ? 1 : 0), "Only backspace deletes")
+            verify(h.coordinator.state.notice.isEmpty, "No immediate refusal for delayed writes")
+            for context in merged ? [expected] : ["已有你好A", expected] {
+                h.editor.before = context
+                for _ in 0..<2 {
+                    h.coordinator.textDidChangeExternally()
+                    h.pump()
+                    verify(h.coordinator.state.composition.preedit == "h", "Interleaved acknowledgement preserves h")
+                }
+            }
+            h.input("c")
+            h.pump()
+            verify(h.coordinator.state.composition.preedit == "hc", "Continue typing after intermediate confirmation")
+            verify(h.coordinator.state.notice.isEmpty, "No false feedback on success")
+            print("  INTERLEAVED edit=\(edit) merged=\(merged) h -> hc PASS")
+        }
+    }
+    let cases = ["single", "step", "merged", "readbackOnly", "replacement", "external", "refused"]
+    let trials = cases.map { _ in OrderingHarness(mode: .fourteenXiaohe) }
+    let replacement = VerifyMockEditor()
+    for (key, h) in zip(cases, trials) {
+        h.editor.withholdReadback = true
+        h.input("nihc")
+        h.coordinator.accept(.mixed("A"))
+        if key == "merged" || key == "step" { h.coordinator.accept(.mixed("1")) }
+        h.input("h")
+        h.pump()
+        verify(h.coordinator.state.notice.isEmpty, "Wait before reporting refusal")
+        if key == "replacement" { h.coordinator.start(editor: replacement) }
+        if key == "external" {
+            h.editor.selection = "有"
+            h.coordinator.textDidChangeExternally()
+            verify(!h.coordinator.state.composition.active, "External selection retires old preedit")
+        }
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.39))
+    for (key, h) in zip(cases, trials) {
+        verify(h.coordinator.state.notice.isEmpty, "Slow mixed success has no transient warning")
+        if ["single", "step", "merged", "readbackOnly"].contains(key) {
+            if key == "step" {
+                h.editor.before += "你好A"
+                h.coordinator.textDidChangeExternally()
+                h.editor.before += "1"
+            } else {
+                h.editor.before += h.editor.inserted.joined()
+            }
+            if key != "readbackOnly" { h.coordinator.textDidChangeExternally() }
+        }
+    }
+    waitForReadback()
+    for (key, h) in zip(cases, trials) {
+        h.pump()
+        let rejected = key == "refused"
+        verify(h.coordinator.state.notice.isEmpty != rejected, "Only unchanged writes report refusal")
+        verify(h.editor.inserted.count == (["merged", "step"].contains(key) ? 2 : 1), "No duplicate writes")
+        verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") != true, "Delayed readback cannot learn")
+        if key == "refused" {
+            h.editor.before += "你好A"
+            h.coordinator.textDidChangeExternally()
+            verify(h.coordinator.state.notice.isEmpty, "Late matching confirmation retracts the warning")
+        }
+        print("  RECHECK \(key) PASS")
+    }
+}
+
+private func verifyInsertionAcknowledgements() {
+    verifyInterleavedAcknowledgements()
+    for kind in ["sync", "step", "merged", "manual", "segment", "unreadable"] {
+        let h = OrderingHarness(mode: .fourteenXiaohe)
+        h.editor.withholdReadback = kind != "sync" && kind != "unreadable"
+        h.editor.unreadable = kind == "unreadable"
+        if kind == "sync" { h.editor.onInsert = { [weak h] in h?.coordinator.textDidChangeExternally() } }
+        h.coordinator.start(editor: h.editor)
+        h.input("nihc")
+        h.pump()
+        let session = h.coordinator.state.sessionId
+        let segment = kind == "segment"
+        let manual = kind == "manual" || segment
+        if manual {
+            let word = segment ? "你" : "你好"
+            verify(h.choose(word) == word, "Manual candidate exists")
+        } else {
+            h.coordinator.accept(.mixed("A"))
+            h.coordinator.accept(.mixed("1"))
+        }
+        h.pump()
+        if !segment { h.input("h") }
+        h.pump()
+        let code = segment ? "hc" : "h"
+        let dispatched = manual ? [segment ? "你" : "你好"] : ["你好A", "1"]
+        verify(h.editor.inserted == dispatched && h.coordinator.state.composition.preedit == code, "Pre-ack state")
+        let changes = kind == "merged" ? [dispatched.joined()] : dispatched
+        for change in changes {
+            if h.editor.withholdReadback { h.editor.before += change }
+            for _ in 0..<2 {
+                h.coordinator.textDidChangeExternally()
+                h.pump()
+                verify(h.coordinator.state.sessionId == session && h.coordinator.state.composition.preedit == code,
+                       "Own callback preserves remaining code")
+            }
+        }
+        if kind != "sync" {
+            verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") != true, "No deferred learning")
+        }
+        if !h.editor.unreadable {
+            h.editor.adjustTextPosition(byCharacterOffset: -1)
+            h.coordinator.textDidChangeExternally()
+            h.pump()
+            verify(!h.coordinator.state.composition.active, "Moving back to an acknowledged position is external")
+        }
+        print("  ACK \(kind) preserved=\(code) calls=\(dispatched)")
+    }
+    let split = OrderingHarness(mode: .fourteenXiaohe)
+    split.editor.withholdReadback = true
+    split.input("nihc")
+    split.pump()
+    _ = split.choose("你")
+    split.coordinator.accept(.mixed("A"))
+    split.coordinator.accept(.mixed("1"))
+    split.input("h")
+    split.pump()
+    verify(split.editor.inserted == ["你", "好A", "1"], "Segment followed by two mixed writes")
+    for text in ["你", "好A1"] {
+        split.editor.before += text
+        verify(split.coordinator.validatePosition(), "Acknowledge by controller before notification")
+        split.coordinator.textDidChangeExternally()
+        split.pump()
+        verify(split.coordinator.state.composition.preedit == "h", "Partial, then combined acknowledgement")
+    }
+    verify(MigalaCoreBridge.backupUserDict(path: split.dictionaryPath)?.contains("你好") != true, "No late learning after segment")
+    print("  ACK split + mixed partial/merged preserved=h")
+    for direct in [false, true] {
+        for missingSuffix in [false, true] {
+            for allowLearning in [false, true] {
+                for rejected in [false, true] {
+                    let h = OrderingHarness(mode: .fourteenXiaohe, allowLearning: allowLearning)
+                    h.editor.missingSuffix = missingSuffix
+                    h.coordinator.start(editor: h.editor)
+                    if rejected { h.editor.acceptedCharacters = 0 }
+                    if !direct { h.input("nihc") }
+                    h.coordinator.accept(.mixed("A"))
+                    h.pump()
+                    verify(h.editor.inserted == [direct ? "A" : "你好A"], "One dispatch per release")
+                    if rejected { waitForReadback() }
+                    verify(h.coordinator.state.notice.isEmpty != rejected, "Readable prefix controls refusal feedback")
+                    let learned = MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") == true
+                    verify(learned == (!direct && !missingSuffix && allowLearning && !rejected), "Exact confirmation gate")
+                }
+            }
+        }
+    }
+    print("  FEEDBACK direct/combined, nil suffix, no learning, accept/refuse PASS")
+}
+
+private func verifyMixedDelivery() {
+    for count in 0...3 {
+        let h = OrderingHarness(mode: .fourteenXiaohe)
+        h.editor.acceptedCharacters = count
+        h.input("nihc")
+        h.coordinator.accept(.mixed("A"))
+        h.pump()
+        let learned = MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") == true
+        verify(h.editor.inserted == ["你好A"], "Single mixed dispatch")
+        verify(h.editor.before == "已有" + String("你好A".prefix(count)), "Filtered text")
+        verify(learned == (count == 3), "Learn only after exact readback")
+        if count == 0 { waitForReadback() }
+        verify(h.coordinator.state.notice.isEmpty == (count == 3), "Rejected or truncated feedback")
+        print("  HOST accepted=\(count) learned=\(learned) dispatches=\(h.editor.inserted.count)")
+    }
+    for delayed in [false, true] {
+        let h = OrderingHarness(mode: .fourteenXiaohe)
+        h.editor.withholdReadback = delayed
+        if !delayed { h.editor.readWindow = 3 }
+        h.input("nihc")
+        h.coordinator.accept(.mixed("A"))
+        h.pump()
+        if delayed {
+            h.input("h")
+            h.editor.before += "你好A"
+        }
+        h.coordinator.textDidChangeExternally()
+        h.pump()
+        if delayed { verify(h.coordinator.state.composition.preedit == "h", "Own async acknowledgement preserves new code") }
+        verify(h.editor.inserted == ["你好A"], "Never retry uncertain writes")
+        verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") != true, "Skip uncertain learning")
+    }
+    for range in [false, true] {
+        for notify in [false, true] {
+            let h = OrderingHarness(mode: .fourteenXiaohe)
+            h.input("ni")
+            h.pump()
+            h.coordinator.accept(.mixed("A"))
+            h.worker.sync {}
+            h.editor.adjustTextPosition(byCharacterOffset: -1)
+            if range { h.editor.selection = "有" }
+            if notify { h.coordinator.textDidChangeExternally() }
+            h.pump()
+            verify(h.editor.inserted.isEmpty, "Moved caret invalidates pending delivery")
+        }
+    }
+    let own = OrderingHarness(mode: .fourteenXiaohe)
+    own.coordinator.accept(.mixed("A"))
+    own.input("ni")
+    own.coordinator.textDidChangeExternally()
+    own.coordinator.accept(.mixed("1"))
+    own.pump()
+    verify(own.editor.before == "已有A你1", "Own selection callback keeps the next mutation")
+    print("  HOST delayed, sliding, external caret, selected range and own callbacks PASS")
+}
+
+private func verifyCandidateVersions() {
+    let stale = OrderingHarness(mode: .fourteenQuanpin)
+    stale.input("n")
+    stale.pump()
+    stale.hold(true) {
+        stale.input("ibv")
+        _ = stale.choose("你")
+    }
+    verify(stale.editor.inserted.isEmpty && stale.coordinator.state.composition.preedit == "nibv", "Reject obsolete selection")
+    verify(stale.coordinator.state.notice.contains("重新选词"), "Stale selection feedback")
+    for (index, remaining) in [(215, "ibv"), (2, "bv")] {
+        let h = OrderingHarness(mode: .fourteenQuanpin, allowLearning: false)
+        h.input("nibv")
+        h.pump()
+        let list = h.coordinator.state.composition.candidates
+        let ranked = NeuralRerankerSession.applyScores(candidates: list, slots: [0, index], neuralScores: [-100, 100])
+        h.coordinator.accept(.select(index: 0, candidate: ranked[0]))
+        h.pump()
+        verify(h.editor.inserted == ["你"] && h.coordinator.state.composition.preedit == remaining, "Exact consumption after ranking")
+        print("  SPAN native=\(index) remaining=\(remaining)")
+    }
+}
+
+private func verifyCursorDrag() {
+    for window in [16, 47, 48, 49] {
+        let host = OrderingHarness(mode: .fourteenXiaohe)
+        let client = host.editor
+        let session = host.coordinator
+        let text = String(repeating: "a", count: 60)
+        client.readWindow = window
+        client.afterWindow = window
+        client.before = text
+        client.after = text
+        session.start(editor: client)
+        verify(session.beginCursorDrag()?(-1) == true && session.beginCursorDrag()?(1) == true,
+               "Repeated truncated readback permits a second gesture")
+        host.input("nihc")
+        session.accept(.mixed("A"))
+        host.pump()
+        verify(client.before == text + "你好A", "Full mixed commit on sliding host")
+        verify(MigalaCoreBridge.backupUserDict(path: host.dictionaryPath)?.contains("你好") == true,
+               "Sliding host retains verified learning")
+        client.before = text
+        session.start(editor: client)
+        verify(session.beginCursorDrag()?(-1) == true, "Move before external selection")
+        host.input("n")
+        host.pump()
+        client.selection = "x"
+        session.textDidChangeExternally()
+        host.pump()
+        verify(!session.state.composition.active, "External selection retires pending code")
+    }
+    let delayed = OrderingHarness(mode: .fourteenXiaohe)
+    delayed.editor.before = "aaaa"
+    delayed.editor.after = "aaaa"
+    delayed.editor.deferMove = true
+    delayed.coordinator.start(editor: delayed.editor)
+    verify(delayed.coordinator.beginCursorDrag()?(-1) == true, "Ambiguous deferred move")
+    delayed.input("n")
+    delayed.editor.deferMove = false
+    delayed.editor.adjustTextPosition(byCharacterOffset: -1)
+    delayed.coordinator.textDidChangeExternally()
+    delayed.pump()
+    verify(delayed.coordinator.state.composition.preedit == "n", "Repeated text delayed callback keeps n")
+    print("  DRAG fixed windows, verified learning, external selection and delayed echo PASS")
+    let h = OrderingHarness(mode: .fourteenXiaohe)
+    let c = h.coordinator
+    let e = h.editor
+    for length in [47, 48, 49, 60] {
+        for step in [-1, 1] {
+            e.before = String(repeating: "a", count: length)
+            e.after = e.before
+            c.start(editor: e)
+            let drag = c.beginCursorDrag()!
+            let count = min(length, 55)
+            for _ in 0..<count { verify(drag(step), "Repeated window step") }
+            verify(e.before.count == length + step * count && e.after.count == length - step * count,
+                   "Repeated window caret")
+            verify(c.beginCursorDrag() != nil, "Next gesture after identical readback")
+        }
+    }
+    let long = String(repeating: "中a", count: 2500)
+    e.before = long + "👩🏾‍💻🇨🇳e\u{301}"
+    e.after = "完"
+    c.start(editor: e)
+    e.onMove = { [weak c] in c?.textDidChangeExternally() }
+    let drag = c.beginCursorDrag()!
+    verify(drag(-3) && e.before == long, "Emoji clusters")
+    verify(drag(4) && e.after == "" && drag(1), "Reverse and clamp")
+    c.textDidChangeExternally()
+    h.input("n")
+    c.textDidChangeExternally()
+    h.pump()
+    verify(c.state.composition.preedit == "n" && c.beginCursorDrag() == nil, "Self callback preserves first key")
+    e.before = "ax"
+    e.after = "yz"
+    e.selection = "中"
+    c.start(editor: e)
+    verify(!drag(1), "Expired gesture")
+    let collapse = c.beginCursorDrag()!
+    verify(collapse(-1) && e.after == "中yz", "Existing selection")
+    e.before = "outside"
+    verify(!collapse(1) && e.before == "outside", "External selection")
+    e.before = "ab"
+    e.after = "cd"
+    c.start(editor: e)
+    e.deferMove = true
+    verify(c.beginCursorDrag()!(-1), "Delayed adjustment")
+    h.input("n")
+    e.deferMove = false
+    e.adjustTextPosition(byCharacterOffset: -1)
+    h.pump()
+    verify(c.state.composition.preedit == "n", "Delayed movement preserves first key")
+    let privateEditor = VerifyMockEditor(route: EditorRoute(panel: MigalaPanels.english, allowChinese: false,
+                                                            allowLearning: false, privateInput: true))
+    c.start(editor: privateEditor)
+    verify(c.beginCursorDrag() == nil && privateEditor.reads == 0, "Private document")
+    c.warmEngine()
+    c.start(editor: e, settings: KeyboardSettings(chineseMode: .fourteenXiaohe))
+    h.input("nihc")
+    h.pump()
+    verify(h.choose("你好") == "你好", "Immediate burst after switching fields")
+    print("  DRAG graphemes, reverse, boundary, selection, synchronous/delayed callbacks, privacy, burst PASS")
+}
+
 func verifyCoordinatorOrdering() {
+    verifyCursorDrag()
+    verifyInsertionAcknowledgements()
+    verifyMixedDelivery()
+    verifyCandidateVersions()
     verifySessionBoundaries()
+    for held in [true, false] {
+        let h = OrderingHarness(mode: .fourteenXiaohe, allowLearning: false)
+        h.hold(held) {
+            h.input("B")
+            h.coordinator.accept(.mixed("X"))
+        }
+        verify(h.coordinator.state.composition.preedit == "B" && h.editor.before == "已有", "Preserve partial initial")
+        h.coordinator.accept(.backspace)
+        h.hold(held) {
+            h.input("nihc")
+            h.coordinator.accept(.mixed("A"))
+            h.coordinator.accept(.mixed("1"))
+            h.input("uijp")
+        }
+        verify(h.editor.before == "已有你好A1", "Ordered mixed insertion")
+        verify(h.choose("世界") == "世界", "Exact second phrase")
+        h.pump()
+        verify(h.editor.before == "已有你好A1世界", "Mixed sequence with no duplicate")
+        h.input("BUGC")
+        h.pump()
+        let top = h.coordinator.state.composition.candidates.first!.text
+        h.coordinator.accept(.mixed("Q"))
+        h.pump()
+        verify(h.editor.before.hasSuffix(top + "Q"), "Grouped unselected composition follows visible top")
+    }
+    print("  MIXED 你好A1世界 / grouped / incomplete / held worker and held main PASS")
     let profiles: [(MigalaInputMode, String)] = [
         (.xiaohe, "mktm"), (.ziranma, "mytm"), (.microsoft, "m;tm"),
         (.sogou, "m;tm"), (.smartABC, "mytw"), (.jiajia, "mqtj"),
@@ -186,7 +658,7 @@ func verifyCoordinatorOrdering() {
                     case 0: harness.coordinator.accept(.switchPanel(MigalaPanels.english))
                     case 1: harness.coordinator.accept(.switchPanel(MigalaPanels.number))
                     case 2: harness.coordinator.accept(.setMode(.qwertyQuanpin))
-                    case 3: harness.coordinator.accept(.togglePinyin)
+                    case 3: harness.coordinator.accept(.setMode(.fourteenMicrosoft))
                     default:
                         harness.coordinator.applySettings(KeyboardSettings(chineseMode: .t9Quanpin))
                     }
@@ -246,17 +718,17 @@ func verifyCoordinatorOrdering() {
             cycle.pump()
             cycle.hold(workerHeld) {
                 _ = cycle.choose("明天")
-                for _ in 0..<6 {
-                    preferences.cycleChineseMode()
+                for target in [MigalaInputMode.fourteenMicrosoft, .t9Quanpin, .xiaohe, .fourteenQuanpin, .qwertyQuanpin, mode] {
+                    preferences.setChineseMode(target)
                     cycle.coordinator.applySettings(preferences.settings())
                 }
             }
             verify(cycle.coordinator.state.settings.chineseMode == mode && cycle.editor.before == "已有明天"
-                   && !cycle.coordinator.state.composition.active, "Production preference cycle preserves accepted commit")
+                   && !cycle.coordinator.state.composition.active, "Direct mode selection preserves accepted commit")
             defaults.removePersistentDomain(forName: suite)
             cases += 1
         }
-        print("  ORDERING \(mode): first-key panel/delete/space/Enter, burst, accepted/partial commit, mode/cycle, no-learning PASS")
+        print("  ORDERING \(mode): first-key panel/delete/space/Enter, burst, accepted/partial commit, mode/menu, no-learning PASS")
     }
 
     for (mode, code, expected) in [(MigalaInputMode.t9Shuangpin, "8146", "中国"), (.qwertyQuanpin, "zhongguo", "中国"),

@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.10-build141
+  IPA_BASENAME: TianshuIME-iOS-v1.2.11-build144
 
 jobs:
   build-ios:
@@ -207,8 +207,8 @@ jobs:
               "AUTHORS-rime-stroke", "LICENSE-rime-stroke"
           )) + pathlib.Path("LICENSE").read_bytes()
           for bundle in (app, keyboard):
-              if (bundle / "StrokeDataLicenses.txt").read_bytes() != expected_notice:
-                  sys.exit(f"{bundle.name}: stroke data notices differ from the source notices")
+              if (bundle / "ThirdPartyLicenses.txt").read_bytes() != expected_notice:
+                  sys.exit(f"{bundle.name}: third-party notices differ from the source notices")
           for bundle, suffix in ((app, ""), (keyboard, ".keyboard"), (widget, ".voicewidget")):
               info = plistlib.loads((bundle / "Info.plist").read_bytes())
               signed = plistlib.loads(subprocess.check_output(
@@ -216,10 +216,10 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleShortVersionString") != "1.2.10":
-                  sys.exit(f"{bundle.name}: expected version 1.2.10, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "141":
-                  sys.exit(f"{bundle.name}: expected build 141, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleShortVersionString") != "1.2.11":
+                  sys.exit(f"{bundle.name}: expected version 1.2.11, got {info.get('CFBundleShortVersionString')}")
+              if info.get("CFBundleVersion") != "144":
+                  sys.exit(f"{bundle.name}: expected build 144, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

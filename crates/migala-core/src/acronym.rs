@@ -124,6 +124,11 @@ impl LexiconAux {
 
         for entry in dictionary.entries() {
             let log_p = log_probability(entry.frequency);
+            // Both indexes require the same floor. Lower weights cannot
+            // replace an existing entry because frequency is monotonic.
+            if log_p < -14.6 {
+                continue;
+            }
             let h = fnv1a(entry.word);
             match word_hash_to_id.get_mut(&h) {
                 Some(existing) => {
@@ -131,14 +136,13 @@ impl LexiconAux {
                         *existing = (entry.id, entry.frequency);
                     }
                 }
-                None if log_p >= -14.6 => {
+                None => {
                     word_hash_to_id.insert(h, (entry.id, entry.frequency));
                 }
-                None => {}
             }
 
             let syl_count = entry.syllables().len();
-            if !(2..=12).contains(&syl_count) || log_p < -14.6 {
+            if !(2..=12).contains(&syl_count) {
                 continue;
             }
 

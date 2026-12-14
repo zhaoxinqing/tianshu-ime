@@ -84,7 +84,7 @@ final class MigalaCoreKitTests: XCTestCase {
             XCTAssertFalse(toolbar.contains { $0.control == "ai_badge" })
             for (control, action): (String, KeyboardAction) in [
                 ("globe_switch", .nextInputMode),
-                ("mode_icon", .togglePinyin),
+
                 ("toolbar_mic", .voice),
                 ("tool_one_handed", .setOneHanded(state.settings.oneHanded.next())),
                 ("tool_edit", .switchPanel(MigalaPanels.edit)),
@@ -93,8 +93,10 @@ final class MigalaCoreKitTests: XCTestCase {
             ] {
                 let key = try XCTUnwrap(toolbar.first { $0.control == control })
                 XCTAssertEqual(key.action, action)
-                if control == "mode_icon" { XCTAssertFalse(key.accent) }
             }
+            let icon = try XCTUnwrap(toolbar.first { $0.control == "mode_icon" })
+            XCTAssertNil(icon.action)
+            XCTAssertFalse(icon.accent)
             let spacebar = try XCTUnwrap(keys.first { $0.control == "space_key" })
             XCTAssertEqual(spacebar.gesture, .cursorAndSpaceVoice)
         }
@@ -333,9 +335,9 @@ final class MigalaCoreKitTests: XCTestCase {
             state: renderedState,
             candidateWidth: { CGFloat($0.count * 18 + 24) }
         )
-        XCTAssertFalse(predKeys.contains(where: { $0.control == "mode_icon" }))
+        XCTAssertTrue(predKeys.contains(where: { $0.control == "mode_icon" }))
         let firstPred = predKeys.first(where: { if case .selectPrediction = $0.action { return true }; return false })
-        XCTAssertEqual(firstPred?.bounds.minX, 4)
+        XCTAssertEqual(firstPred?.bounds.minX, 42)
 
         // Offline English word prediction, contraction mapping (`dont -> don't`), and prefix replacement
         editor.before = ""

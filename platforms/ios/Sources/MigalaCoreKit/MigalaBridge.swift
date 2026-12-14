@@ -38,6 +38,7 @@ private struct RawCandidateDTO: Decodable {
     let score: Float
     let kind: CandidateKind
     let consumed_syllables: Int
+    let consumed_units: Int?
     let pinyin: String
     let pinned: Bool
     let corrected: Bool
@@ -81,13 +82,6 @@ public final class MigalaCoreBridge {
     static func qwertyHints(_ mode: MigalaInputMode) -> [String: [String: String]] {
         guard let json = takeOwnedString(migala_qwerty_hints_json(mode.rawValue)) else { return [:] }
         return (try? JSONDecoder().decode([String: [String: String]].self, from: Data(json.utf8))) ?? [:]
-    }
-
-    static func candidateFirstStrokes(_ candidate: Candidate, slot: Int) -> UInt8 {
-        guard let slot = UInt32(exactly: slot) else { return 0 }
-        return candidate.text.withCString { word in
-            migala_candidate_first_strokes(word, slot)
-        }
     }
 
     private var engineHandle: UInt64 = 0
@@ -284,7 +278,8 @@ public final class MigalaCoreBridge {
                 pinned: c.pinned,
                 score: c.score,
                 corrected: c.corrected,
-                userBoosted: c.user_boosted
+                userBoosted: c.user_boosted,
+                consumedUnits: c.consumed_units
             )
         }
         let choices = dto.pinyin_candidates.map { PinyinChoice(slot: $0.slot, spelling: $0.spelling) }
@@ -342,7 +337,8 @@ public final class MigalaCoreBridge {
                 pinned: c.pinned,
                 score: c.score,
                 corrected: c.corrected,
-                userBoosted: c.user_boosted
+                userBoosted: c.user_boosted,
+                consumedUnits: c.consumed_units
             )
         }
     }
