@@ -4,17 +4,25 @@
 
 **[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/tianshu-ime-v1.2.11-release.apk)** · **[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/TianshuIME-iOS-v1.2.11-build145.ipa)**
 
-**14 键 · 小鹤双拼**　「天气」排在候选栏首位，字母下方用蓝色标出可用的韵母。
+**14 键 · 小鹤双拼**　「天气」排在候选栏首位，字母下方的可用韵母以蓝色原位高亮。
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-14-xiaohe.png"><img src="docs/images/tianshu-14-xiaohe.png" width="560" alt="14 键输入 tian 和 QW，候选有天气、天文、甜味，字母下方的可用韵母以蓝色高亮"></a>
+
+**14 键 · 整键韵母**　在 BN 键上左滑选 b。再点正中的「eng ang」键，候选栏里就有「崩」和「帮」。
+
+<a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-14-xiaohe-b-finals.png"><img src="docs/images/tianshu-14-xiaohe-b-finals.png" width="560" alt="14 键小鹤双拼选中 b，候选有被、吧、把。eng 和 ang 同键，ER、TY、L、ZX 四键变灰"></a>
+
+**26 键 · 小鹤双拼**　同样开启「整键韵母」并输入 b，不能相拼的键变灰。玫红色的 eng 和 ang 各占一键，分别拼出 beng 和 bang。
+
+<a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-26-xiaohe-b-finals.png"><img src="docs/images/tianshu-26-xiaohe-b-finals.png" width="560" alt="26 键小鹤双拼开启整键韵母，输入 b 后有 16 键显示玫红色韵母，另 10 键变灰"></a>
 
 **九宫格 · 天枢双拼**　九个大键居中，常用标点在左，退格和换行在右。
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-9-tianshu.png"><img src="docs/images/tianshu-9-tianshu.png" width="490" alt="深色九宫格，数字和字母下方标有韵母，左侧依次是逗号、句号、问号和叹号"></a>
 
-**26 键 · 小鹤双拼**　图中开启了「整键韵母」，玫红色大字就是能与 n 相拼的韵母。
+**语音输入 · iOS 界面示例**　长按空格说话，松开上屏。图中字幕来自 SenseVoice 对合成语音的离线转写。
 
-<a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-26-xiaohe.png"><img src="docs/images/tianshu-26-xiaohe.png" width="490" alt="26 键输入 n，键帽显示 iu、ei、e 等韵母，候选栏显示年、你、呢等字"></a>
+<a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-voice-preview.png"><img src="docs/images/tianshu-voice-preview.png" width="560" alt="语音面板显示正在录音、松开上屏，转写示例为「今天天气真好，我们去公园散步吧。」"></a>
 
 [正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.11) · [可选文字重排模型](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/tianshu-qwen3-distil-q4.zip) · [SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.11/SHA256SUMS.txt)
 
