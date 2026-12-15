@@ -12,7 +12,11 @@
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-14-xiaohe-b-finals.png"><img src="docs/images/tianshu-14-xiaohe-b-finals.png" width="560" alt="14 键小鹤双拼选中 b，候选有被、吧、把。eng 和 ang 同键，ER、TY、L、ZX 四键变灰"></a>
 
-**26 键 · 小鹤双拼**　同样开启「整键韵母」并输入 b，不能相拼的键变灰。玫红色的 eng 和 ang 各占一键，分别拼出 beng 和 bang。
+**26 键 · 默认高亮**　用小鹤双拼输入 b，G、H 下方的 eng、ang 以蓝色高亮。
+
+<a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-26-xiaohe-b-default.png"><img src="docs/images/tianshu-26-xiaohe-b-default.png" width="560" alt="26 键小鹤双拼输入 b，前三个候选是被、吧、把，G 键下方的 eng 和 H 键下方的 ang 原位高亮"></a>
+
+**26 键 · 整键韵母**　同样输入 b，G、H 两键直接显示玫红色的 eng、ang，分别拼出 beng 和 bang。不能相拼的键变灰。
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-26-xiaohe-b-finals.png"><img src="docs/images/tianshu-26-xiaohe-b-finals.png" width="560" alt="26 键小鹤双拼开启整键韵母，输入 b 后有 16 键显示玫红色韵母，另 10 键变灰"></a>
 
