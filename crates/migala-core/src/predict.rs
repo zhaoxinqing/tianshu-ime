@@ -71,8 +71,9 @@ pub(crate) fn predict_next_words(
     // 1. Personal UserDict phrase continuations (highest loyalty!)
     if !user_cache.is_empty() {
         let mut user_hits: Vec<(bool, i64, i64, &str)> = Vec::new();
-        for rows in user_cache.values() {
-            for (uw, _) in rows {
+        for rows in user_cache.groups.values() {
+            for row in rows {
+                let uw = &row.0;
                 if uw.blocked || (uw.frequency == 0 && !uw.pinned) {
                     continue;
                 }

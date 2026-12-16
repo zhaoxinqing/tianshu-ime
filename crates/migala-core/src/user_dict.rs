@@ -3,7 +3,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -57,7 +60,102 @@ pub(crate) fn pinyin_text(ids: impl IntoIterator<Item = SyllableId>) -> String {
     text
 }
 
-pub(crate) type GroupedUserWords = HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>>;
+pub(crate) type UserRow = Arc<(UserWord, Vec<SyllableId>)>;
+
+// Shared rows avoid duplicating strings in the full syllable and initial indexes.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct GroupedUserWords {
+    pub groups: HashMap<SyllableId, Vec<UserRow>>,
+    pub qwerty: HashMap<u64, Vec<UserRow>>,
+    pub t9: HashMap<u64, Vec<UserRow>>,
+    blocked: HashMap<String, std::collections::HashSet<String>>,
+}
+
+impl GroupedUserWords {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+    pub fn blocked(&self, word: &str, pinyin: &str) -> bool {
+        self.blocked
+            .get(word)
+            .is_some_and(|readings| readings.contains(pinyin))
+    }
+
+    fn update(&mut self, word: &str, pinyin: &str, updated: Option<UserWord>, bulk: bool) {
+        let ids: Vec<_> = pinyin
+            .split_whitespace()
+            .filter_map(SyllableId::parse)
+            .collect();
+        let Some(&first) = ids.first() else { return };
+        if updated.as_ref().is_some_and(|row| row.blocked) {
+            self.blocked
+                .entry(word.to_owned())
+                .or_default()
+                .insert(pinyin.to_owned());
+        } else if let Some(readings) = self.blocked.get_mut(word) {
+            readings.remove(pinyin);
+            if readings.is_empty() {
+                self.blocked.remove(word);
+            }
+        }
+        let letters: String = ids
+            .iter()
+            .filter_map(|id| id.spelling().chars().next())
+            .collect();
+        let digits: Vec<_> = letters
+            .chars()
+            .filter_map(crate::full_pinyin::char_to_t9)
+            .collect();
+        let row = updated.map(|state| Arc::new((state, ids.clone())));
+        let group = self.groups.entry(first).or_default();
+        if bulk {
+            group.push(row.as_ref().unwrap().clone());
+        } else {
+            let pos = group.binary_search_by(|r| {
+                (&r.1, r.0.word.as_str(), r.0.pinyin.as_str()).cmp(&(&ids, word, pinyin))
+            });
+            replace_row(group, pos, &row);
+            if group.is_empty() {
+                self.groups.remove(&first);
+            }
+        }
+        for (index, key) in [
+            (
+                &mut self.qwerty,
+                crate::acronym::pack_qwerty_acronym(&letters),
+            ),
+            (&mut self.t9, crate::acronym::pack_t9_acronym(&digits)),
+        ] {
+            let Some(key) = key else { continue };
+            let matches = index.entry(key).or_default();
+            let pos = matches.binary_search_by(|r| {
+                (r.1[0], r.0.word.as_str(), r.0.pinyin.as_str()).cmp(&(first, word, pinyin))
+            });
+            replace_row(matches, pos, &row);
+            if matches.is_empty() {
+                index.remove(&key);
+            }
+        }
+    }
+}
+
+fn replace_row(
+    rows: &mut Vec<UserRow>,
+    position: std::result::Result<usize, usize>,
+    row: &Option<UserRow>,
+) {
+    match (position, row) {
+        (Ok(i), Some(new)) => rows[i] = new.clone(),
+        (Err(i), Some(new)) => rows.insert(i, new.clone()),
+        (Ok(i), None) => {
+            rows.remove(i);
+        }
+        (Err(_), None) => (),
+    }
+}
 
 pub struct UserDict {
     connection: Connection,
@@ -112,23 +210,7 @@ impl UserDict {
                         english.insert(position.unwrap_or_else(|index| index), row);
                     }
                 } else {
-                    let ids: Vec<_> = pinyin
-                        .split_whitespace()
-                        .filter_map(SyllableId::parse)
-                        .collect();
-                    let Some(&first) = ids.first() else { continue };
-                    let group = grouped.entry(first).or_default();
-                    let position = group
-                        .binary_search_by(|(row, _)| (&row.word, &row.pinyin).cmp(&(word, pinyin)));
-                    if let Ok(index) = position {
-                        group.remove(index);
-                    }
-                    if let Some(row) = updated {
-                        group.insert(position.unwrap_or_else(|index| index), (row, ids));
-                    }
-                    if group.is_empty() {
-                        grouped.remove(&first);
-                    }
+                    grouped.update(word, pinyin, updated, false);
                 }
             }
         }
@@ -220,21 +302,18 @@ impl UserDict {
     }
 
     pub(crate) fn load_all_split(&self) -> Result<(GroupedUserWords, Vec<UserWord>)> {
-        let mut grouped: HashMap<SyllableId, Vec<(UserWord, Vec<SyllableId>)>> = HashMap::new();
+        let mut grouped = GroupedUserWords::new();
         let mut english = Vec::new();
         for row in self.all()? {
             if row.pinyin == ENGLISH_TAG {
                 english.push(row);
                 continue;
             }
-            let ids: Vec<_> = row
-                .pinyin
-                .split_whitespace()
-                .filter_map(SyllableId::parse)
-                .collect();
-            if let Some(&first) = ids.first() {
-                grouped.entry(first).or_default().push((row, ids));
-            }
+            grouped.update(&row.word.clone(), &row.pinyin.clone(), Some(row), true);
+        }
+        // SQL already orders equal readings by word and pinyin.
+        for rows in grouped.groups.values_mut() {
+            rows.sort_by(|a, b| a.1.cmp(&b.1));
         }
         Ok((grouped, english))
     }
@@ -427,14 +506,17 @@ fn incremental_cache_matches_reload() {
                 user.remove("中国", "zhong guo").unwrap();
                 user.set_blocked("hello", ENGLISH_TAG, true).unwrap();
             }
-            3 => user.import_tsv("# migala-userdict\t2\n你好\tni hao\t4\t1\t0\t0\n").unwrap(),
+            3 => user
+                .import_tsv("# migala-userdict\t2\n你好\tni hao\t4\t1\t0\t0\n")
+                .unwrap(),
             _ => {
                 for _ in 0..130 {
                     user.learn("明天", "ming tian", 1).unwrap();
                 }
             }
         }
-        user.update_cache(version, &mut grouped, &mut english).unwrap();
+        user.update_cache(version, &mut grouped, &mut english)
+            .unwrap();
         version = user.version();
         let (expected, foreign) = user.load_all_split().unwrap();
         assert_eq!(grouped, expected);

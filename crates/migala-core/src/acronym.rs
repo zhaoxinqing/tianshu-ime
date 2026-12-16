@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     dictionary::{log_probability, StaticDictionary},
@@ -49,19 +49,40 @@ impl TopEntries {
     }
 }
 
-/// Compact zero-heap-item auxiliary index built once per `StaticDictionary`:
-/// 1) 26-key Super Jianpin acronym lookup (`aq` -> 安全, `da` -> 答案, `ylsf` -> 一路顺风, `zhrmghg` -> 中华人民共和国)
-/// 2) 9-key T9 Super Jianpin acronym lookup (`9573` -> 一路顺风, `2497` -> 不好意思, `7496` -> 人工智能)
-/// 3) Fast word -> static `id` + 1/2-char prefix -> phrase continuation lookup for Post-Commit Next-Word Prediction!
-///
-/// Total dirty memory footprint is ~1.5 MB (`u64` keys -> inline 40-byte structs), well within
-/// the iOS `UIInputViewController` 60 MB Jetsam ceiling.
+// Frequencies are only needed during construction. Store just the ranked IDs
+// and slice boundaries afterwards. The old five inline hash tables retained
+// ~12.2 MB with the bundled dictionary (64-bit release, tests/aux_heap.rs).
+struct RankedIds {
+    offsets: HashMap<u64, (u32, u8)>,
+    ids: Vec<u32>,
+}
+impl From<HashMap<u64, TopEntries>> for RankedIds {
+    fn from(entries: HashMap<u64, TopEntries>) -> Self {
+        let mut ids = Vec::with_capacity(entries.values().map(|v| v.slice().len()).sum());
+        let mut offsets = HashMap::with_capacity(entries.len());
+        for (key, top) in entries {
+            offsets.insert(key, (ids.len() as u32, top.len));
+            ids.extend_from_slice(top.slice());
+        }
+        Self { offsets, ids }
+    }
+}
+impl RankedIds {
+    fn get(&self, key: u64) -> &[u32] {
+        let Some(&(start, len)) = self.offsets.get(&key) else {
+            return &[];
+        };
+        &self.ids[start as usize..start as usize + usize::from(len)]
+    }
+}
+
 pub(crate) struct LexiconAux {
-    qwerty_acronyms: HashMap<u64, TopEntries>,
-    t9_acronyms: HashMap<u64, TopEntries>,
+    qwerty_acronyms: RankedIds,
+    alternate_initials: HashMap<u64, u32>,
+    t9_acronyms: RankedIds,
     word_hash_to_id: HashMap<u64, (u32, u16)>,
-    prefix1_phrases: HashMap<u64, TopEntries>,
-    prefix2_phrases: HashMap<u64, TopEntries>,
+    prefix1_phrases: RankedIds,
+    prefix2_phrases: RankedIds,
 }
 
 pub(crate) fn pack_qwerty_acronym(letters: &str) -> Option<u64> {
@@ -113,6 +134,16 @@ fn pack_prefix2(c0: char, c1: char) -> u64 {
 impl LexiconAux {
     pub(crate) fn build(dictionary: &StaticDictionary) -> Self {
         let mut qwerty_acronyms: HashMap<u64, TopEntries> = HashMap::with_capacity(16_384);
+        let daily: HashSet<_> = include_str!("../../../shared-assets/dict_src/modern_daily.tsv")
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let word = fields.next()?;
+                let frequency = fields.nth(1)?.parse::<u32>().ok()?;
+                (frequency >= 10_000).then_some(word)
+            })
+            .collect();
+        let mut alternatives = HashMap::<u64, (u32, u16)>::new();
         let mut t9_acronyms: HashMap<u64, TopEntries> = HashMap::with_capacity(8_192);
         let mut word_hash_to_id: HashMap<u64, (u32, u16)> = HashMap::with_capacity(32_768);
         let mut prefix1_phrases: HashMap<u64, TopEntries> = HashMap::with_capacity(4_096);
@@ -190,6 +221,28 @@ impl LexiconAux {
                             .entry(q_key)
                             .or_default()
                             .insert(entry.id, entry.frequency);
+                        if syl_count >= 3
+                            && !q_str.contains(['a', 'e', 'i', 'o', 'u', 'v'])
+                            && q_str
+                                .as_bytes()
+                                .windows(2)
+                                .any(|s| matches!(s, b"zh" | b"ch" | b"sh"))
+                        {
+                            let bonus = if daily.contains(entry.word) {
+                                5 * 1024
+                            } else if log_p >= -9.0 {
+                                1024
+                            } else {
+                                0
+                            };
+                            if bonus > 0 {
+                                let rank = entry.frequency.saturating_add(bonus);
+                                let best = alternatives.entry(q_key).or_default();
+                                if rank > best.1 {
+                                    *best = (entry.id, rank);
+                                }
+                            }
+                        }
                     }
                 }
                 if has_digraph && d_len <= 12 {
@@ -228,25 +281,38 @@ impl LexiconAux {
             }
         }
 
+        // Do not displace a digraph entry in the frequency index. Only
+        // retain an alternate reading strong enough to beat the fourth
+        // regular injection and absent from those four positions.
+        let alternate_initials = alternatives
+            .into_iter()
+            .filter_map(|(key, (id, rank))| {
+                let bucket = &qwerty_acronyms[&key];
+                (rank > bucket.freqs[3] && !bucket.ids[..4].contains(&id)).then_some((key, id))
+            })
+            .collect();
         Self {
-            qwerty_acronyms,
-            t9_acronyms,
+            alternate_initials,
+            qwerty_acronyms: qwerty_acronyms.into(),
+            t9_acronyms: t9_acronyms.into(),
             word_hash_to_id,
-            prefix1_phrases,
-            prefix2_phrases,
+            prefix1_phrases: prefix1_phrases.into(),
+            prefix2_phrases: prefix2_phrases.into(),
         }
     }
 
     pub(crate) fn qwerty_ids(&self, letters: &str) -> &[u32] {
-        pack_qwerty_acronym(letters)
-            .and_then(|k| self.qwerty_acronyms.get(&k))
-            .map_or(&[], TopEntries::slice)
+        pack_qwerty_acronym(letters).map_or(&[], |k| self.qwerty_acronyms.get(k))
+    }
+
+    pub(crate) fn alternate_initial(&self, letters: &str) -> Option<u32> {
+        self.alternate_initials
+            .get(&pack_qwerty_acronym(letters)?)
+            .copied()
     }
 
     pub(crate) fn t9_ids(&self, digits: &[u8]) -> &[u32] {
-        pack_t9_acronym(digits)
-            .and_then(|k| self.t9_acronyms.get(&k))
-            .map_or(&[], TopEntries::slice)
+        pack_t9_acronym(digits).map_or(&[], |k| self.t9_acronyms.get(k))
     }
 
     pub(crate) fn word_id(&self, dictionary: &StaticDictionary, word: &str) -> Option<u32> {
@@ -256,14 +322,10 @@ impl LexiconAux {
     }
 
     pub(crate) fn prefix1_ids(&self, c0: char) -> &[u32] {
-        self.prefix1_phrases
-            .get(&pack_prefix1(c0))
-            .map_or(&[], TopEntries::slice)
+        self.prefix1_phrases.get(pack_prefix1(c0))
     }
 
     pub(crate) fn prefix2_ids(&self, c0: char, c1: char) -> &[u32] {
-        self.prefix2_phrases
-            .get(&pack_prefix2(c0, c1))
-            .map_or(&[], TopEntries::slice)
+        self.prefix2_phrases.get(pack_prefix2(c0, c1))
     }
 }

@@ -163,6 +163,78 @@ fn tables() -> &'static EnglishTables {
     &TABLES
 }
 
+// Only used on a terminal edge in 26-key full pinyin. Keep these
+// abbreviations out of English completion and the digit index.
+pub(crate) fn mixed_suffix(slice: &str) -> Option<(&'static str, f32)> {
+    let value = match slice {
+        "gps" => "GPS",
+        "atm" => "ATM",
+        "dna" => "DNA",
+        "vpn" => "VPN",
+        "sms" => "SMS",
+        "faq" => "FAQ",
+        "nfc" => "NFC",
+        "pin" => "PIN",
+        "id" => "ID",
+        "ip" => "IP",
+        "lcd" => "LCD",
+        "led" => "LED",
+        "gif" => "GIF",
+        "jpg" => "JPG",
+        "png" => "PNG",
+        "csv" => "CSV",
+        "xml" => "XML",
+        "dvd" => "DVD",
+        "simd" => "SIMD",
+        "qr" => "QR",
+        "vr" => "VR",
+        "ar" => "AR",
+        _ => return None,
+    };
+    // A syllable is usually Chinese. Short or vowel-bearing suffixes also
+    // frequently coincide with a partially typed Chinese continuation.
+    let has_vowel = slice.contains(['a', 'e', 'i', 'o', 'u']);
+    let score = if crate::SyllableId::parse(slice).is_some() {
+        -16.0
+    } else if slice.len() == 2 && !has_vowel {
+        // Two bare initials compete with common two-syllable words.
+        -15.0
+    } else if has_vowel {
+        -12.0
+    } else {
+        -11.0
+    };
+    Some((value, score))
+}
+
+pub(crate) fn suffix_context_bonus(head: &str, head_score: f32, suffix: &str) -> f32 {
+    const CREDENTIALS: &[&str] = &[
+        "密码", "口令", "输入", "重置", "验证", "修改", "忘记", "设置", "更改", "绑定",
+    ];
+    // Context only adjusts a competing path. It never licenses or excludes
+    // an abbreviation. Match the last word even inside a longer phrase.
+    const TECHNICAL_ACTIONS: &[&str] = &[
+        "连接", "断开", "检测", "测试", "扫描", "检查", "分析", "鉴定", "识别", "解析", "读取",
+        "上传", "下载", "发送", "接收", "保存", "导入", "导出", "转换", "编辑", "插入",
+    ];
+    if suffix == "PIN" {
+        return if CREDENTIALS.iter().any(|word| head.ends_with(word)) {
+            9.0
+        } else {
+            0.0
+        };
+    }
+    // A frequent lexical unit is stronger evidence of a boundary for
+    // identifiers than a single syllable or a rare partial segmentation.
+    let frequent_identifier =
+        matches!(suffix, "ID" | "IP") && head_score >= -10.0 && head.chars().count() >= 2;
+    if frequent_identifier || TECHNICAL_ACTIONS.contains(&head) {
+        4.0
+    } else {
+        0.0
+    }
+}
+
 /// Find inline English words starting at `slice` for mixed CJK+English Viterbi paths
 /// (e.g. `lianjiewifi` -> `连接` + `WiFi`, `kanxiabug` -> `看下` + `Bug`).
 pub(crate) fn inline_matches(
