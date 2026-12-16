@@ -718,6 +718,298 @@ fn odd_pos_zero_guard_and_tail_word_calibration_and_context_reranker() {
 }
 
 #[test]
+fn suffixes_preserve_pinyin_words_prefixes_and_initials() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, expected) in [
+        ("guojishangpin", "国际商品"),
+        ("buzhishipin", "不知视频"),
+        ("zhidaotaid", "知道太多"),
+        ("zhidaoled", "知道了的"),
+        ("zenmeqr", "怎么确认"),
+        ("haizaiqr", "还在确认"),
+        ("bxqr", "必须确认"),
+        ("wxml", "我想买了"),
+        ("meiyousms", "没有什么是"),
+        ("jianghuatm", "讲话他们"),
+    ] {
+        ime.clear();
+        input(&mut ime, keys);
+        assert_eq!(ime.snapshot().candidates[0].text, expected, "{keys}");
+    }
+    ime.clear();
+    input(&mut ime, "shipin");
+    assert!(ime
+        .snapshot()
+        .candidates
+        .iter()
+        .take(5)
+        .all(|c| !c.text.contains("PIN")));
+}
+
+#[test]
+fn initial_reading_frequency_budgets() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    let mut cache = std::collections::HashMap::new();
+    let mut hits = [[0usize; 4]; 4];
+    for row in include_str!("../../accuracy-bench/data/wordfreq-zh.tsv").lines() {
+        let mut fields = row.split('\t');
+        let word = fields.next().unwrap();
+        let syllables: Vec<_> = fields.next().unwrap().split_whitespace().collect();
+        let mut single = String::new();
+        let mut digraph = String::new();
+        for syllable in &syllables {
+            let first = syllable.chars().next().unwrap();
+            single.push(first);
+            digraph.push(first);
+            if matches!(syllable.get(..2), Some("zh" | "ch" | "sh")) {
+                digraph.push('h');
+            }
+        }
+        for (index, keys) in [&single, &digraph].into_iter().enumerate() {
+            if (index == 1 && digraph == single) || !keys.is_ascii() || keys.len() < 2 {
+                continue;
+            }
+            let candidates = cache.entry(keys.clone()).or_insert_with(|| {
+                ime.clear();
+                ime.clear_context();
+                for key in keys.chars() {
+                    ime.input_key_deferred(key).unwrap();
+                }
+                ime.snapshot()
+                    .candidates
+                    .iter()
+                    .take(8)
+                    .map(|c| c.text.clone())
+                    .collect::<Vec<_>>()
+            });
+            let group = &mut hits[index * 2 + syllables.len() - 2];
+            group[0] += 1;
+            for (count, limit) in group[1..].iter_mut().zip([1, 5, 8]) {
+                *count += usize::from(candidates.iter().take(limit).any(|c| c == word));
+            }
+        }
+    }
+    // Rows: single-letter then digraph initials, two then three syllables.
+    // Columns: corpus size, top one, top five, top eight.
+    let baseline = [
+        [4696, 368, 1301, 1301],
+        [304, 167, 260, 261],
+        [1551, 108, 411, 431],
+        [121, 69, 111, 113],
+    ];
+    for (actual, minimum) in hits.into_iter().zip(baseline) {
+        assert_eq!(actual[0], minimum[0]);
+        assert!(
+            actual.iter().zip(minimum).all(|(&hit, floor)| hit >= floor),
+            "{actual:?} below {minimum:?}"
+        );
+    }
+}
+
+#[test]
+fn frequent_two_syllable_digraphs_keep_front_page() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, word) in [
+        ("zhg", "找个"),
+        ("shy", "收益"),
+        ("shz", "实在"),
+        ("shz", "数字"),
+    ] {
+        ime.clear();
+        input(&mut ime, keys);
+        assert!(
+            ime.snapshot()
+                .candidates
+                .iter()
+                .take(5)
+                .any(|c| c.text == word),
+            "{keys}: {word}"
+        );
+    }
+}
+
+#[test]
+fn ambiguous_initials_keep_daily_and_digraph_readings() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, expected) in [("zsh", "早上好"), ("zsh", "这是"), ("ysh", "有时候")] {
+        ime.clear();
+        input(&mut ime, keys);
+        assert!(
+            ime.snapshot()
+                .candidates
+                .iter()
+                .take(5)
+                .any(|c| c.text == expected),
+            "{keys}: {expected}"
+        );
+    }
+}
+
+fn production_ime() -> MigalaEngine {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets/dicts/sys_dict.bin");
+    MigalaEngine::new(
+        ShuangpinSchemeLoader::builtin().unwrap(),
+        unsafe { StaticDictionary::open(path).unwrap() },
+        UserDict::in_memory().unwrap(),
+    )
+}
+
+#[test]
+fn t9_preserves_standalone_english_identifiers() {
+    let mut ime = production_ime();
+    for mode in [InputMode::T9Quanpin, InputMode::T9Shuangpin] {
+        ime.set_mode(mode);
+        for (keys, expected) in [("43", "ID"), ("47", "IP")] {
+            ime.clear();
+            input(&mut ime, keys);
+            assert!(
+                ime.snapshot().candidates.iter().any(|c| c.text == expected),
+                "{mode:?} {keys}: missing {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_suffixes_are_exclusive_to_full_qwerty_pinyin() {
+    let mut ime = production_ime();
+    let acronyms = [
+        "GPS", "ATM", "DNA", "VPN", "SMS", "FAQ", "NFC", "PIN", "ID", "IP", "LCD", "LED", "GIF",
+        "JPG", "PNG", "CSV", "XML", "DVD", "SIMD", "QR", "VR", "AR",
+    ];
+    let modes = [
+        InputMode::T9Quanpin,
+        InputMode::T9Shuangpin,
+        InputMode::FourteenQuanpin,
+    ];
+    let profiles = (3..=8)
+        .chain(13..=18)
+        .map(|id| InputMode::QwertyShuangpin(QwertyScheme::try_from(id).unwrap()));
+    for mode in modes.into_iter().chain(profiles) {
+        ime.set_mode(mode);
+        for acronym in acronyms {
+            for prefix in ["", "dakai"] {
+                ime.clear();
+                let letters = format!("{prefix}{}", acronym.to_ascii_lowercase());
+                for ch in letters.chars() {
+                    let key = if matches!(mode, InputMode::T9Quanpin | InputMode::T9Shuangpin) {
+                        let group = ["abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"]
+                            .iter()
+                            .position(|g| g.contains(ch))
+                            .unwrap();
+                        char::from(b'2' + group as u8)
+                    } else if matches!(mode, InputMode::FourteenQuanpin)
+                        || matches!(mode, InputMode::QwertyShuangpin(profile) if profile.is_fourteen())
+                    {
+                        let pairs = "qwertyuiopasdfghjkl;zxcvbnm";
+                        pairs.as_bytes()[pairs.find(ch).unwrap() & !1].to_ascii_uppercase() as char
+                    } else {
+                        ch
+                    };
+                    ime.input_key_deferred(key).unwrap();
+                }
+                for candidate in ime.snapshot().candidates {
+                    let mixed = !candidate.text.is_ascii() && candidate.text.ends_with(acronym);
+                    assert!(!mixed, "{mode:?} {letters}: {}", candidate.text);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn suffixes_follow_fully_spelled_words_and_sentences() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, expected) in [
+        ("woyaodakaigps", "我要打开GPS"),
+        ("shoujigps", "手机GPS"),
+        ("fujinyouatm", "附近有ATM"),
+        ("qingguanbinfc", "请关闭NFC"),
+    ] {
+        ime.clear();
+        ime.clear_context();
+        input(&mut ime, keys);
+        assert_eq!(ime.snapshot().candidates[0].text, expected, "{keys}");
+        ime.select_candidate_deferred(0).unwrap();
+        assert_eq!(ime.snapshot().committed_text, Some(expected));
+        assert!(ime.snapshot().preedit.is_empty());
+    }
+}
+
+#[test]
+fn initials_and_corrected_words_do_not_license_mixed_suffixes() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, suffix) in [
+        ("jgps", "GPS"),
+        ("tsms", "SMS"),
+        ("bxqr", "QR"),
+        ("zhongguangps", "GPS"),
+        ("zhognkaigps", "GPS"),
+    ] {
+        ime.clear();
+        input(&mut ime, keys);
+        for candidate in ime.snapshot().candidates {
+            if !candidate.text.ends_with(suffix) {
+                continue;
+            }
+            assert!(!candidate.corrected);
+            assert_eq!(
+                candidate.pinyin.replace(' ', ""),
+                keys,
+                "{keys}: {}",
+                candidate.text
+            );
+        }
+    }
+}
+
+#[test]
+fn common_acronyms_complete_chinese_phrases() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, expected) in [
+        ("dakaigps", "打开GPS"),
+        ("dakaipdf", "打开PDF"),
+        ("fujinatm", "附近ATM"),
+    ] {
+        ime.clear();
+        input(&mut ime, keys);
+        assert_eq!(ime.snapshot().candidates[0].text, expected);
+        ime.select_candidate_deferred(0).unwrap();
+        assert_eq!(ime.snapshot().committed_text, Some(expected));
+    }
+}
+
+#[test]
+fn suffix_acronyms_preserve_chinese_first_choices() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::QwertyQuanpin);
+    for (keys, word) in [("gps", "管培生"), ("atm", "奥特曼"), ("chanpin", "产品")] {
+        ime.clear();
+        input(&mut ime, keys);
+        assert_eq!(ime.snapshot().candidates[0].text, word);
+    }
+    for mode in [InputMode::T9Quanpin, InputMode::T9Shuangpin] {
+        ime.set_mode(mode);
+        for keys in ["477", "286", "362", "637", "767", "746"] {
+            ime.clear();
+            input(&mut ime, keys);
+            let head = &ime.snapshot().candidates[0].text;
+            assert!(
+                head.chars().any(|ch| !ch.is_ascii()),
+                "{mode:?} {keys} -> {head}"
+            );
+        }
+    }
+}
+
+#[test]
 fn lock_retains_choices_focus_slot_fuzzy_typo_and_mixed_chinese_english() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shared-assets");
     let dict = unsafe { StaticDictionary::open(root.join("dicts/sys_dict.bin")).unwrap() };
@@ -1282,5 +1574,61 @@ fn candidate_selection_ranking_single_chars_shuangpin_lock_and_deep_grid_pool() 
     assert!(
         !zhishi_top.contains(&"知是".to_owned()),
         "synthetic splice 知是 must never pollute real 2-char words in top 6: {zhishi_top:?}"
+    );
+}
+
+#[test]
+fn legacy_user_candidates_in_order() {
+    let mut ime = engine(
+        &[
+            entry("你", "ni", 50000),
+            entry("好", "hao", 50000),
+            entry("你好", "ni hao", 58000),
+            entry("拟好", "ni hao", 56000),
+        ],
+        &[],
+    );
+    ime.import_tsv(
+        "# migala-userdict	2
+泥号	ni hao	7	1	0	0
+拟好	ni hao	3	0	1	0
+你好	ni hao	4	0	0	0
+你好吗	ni hao ma	2	0	0	0
+",
+    )
+    .unwrap();
+    let mut signatures = Vec::new();
+    for (mode, keys) in [
+        (InputMode::QwertyQuanpin, "nihao"),
+        (InputMode::QwertyQuanpin, "nh"),
+        (InputMode::T9Quanpin, "64426"),
+        (InputMode::FourteenQuanpin, "BUGAO"),
+        (InputMode::QwertyQuanpin, "lihao"),
+        (InputMode::T9Shuangpin, "6447"),
+    ] {
+        ime.clear();
+        ime.clear_context();
+        ime.set_mode(mode);
+        ime.set_fuzzy(FuzzyConfig::N_L).unwrap();
+        input(&mut ime, keys);
+        signatures.push(
+            ime.snapshot()
+                .candidates
+                .iter()
+                .map(|item| crc32fast::hash(&serde_json::to_vec(item).unwrap()))
+                .collect::<Vec<_>>(),
+        );
+    }
+    // One hash per complete serialized candidate in baseline order, including scores and flags.
+    assert_eq!(
+        signatures,
+        vec![
+            vec![3328038280, 1241711902, 2585704253, 3478023972],
+            vec![3298505065, 3137773632, 2855439412, 1730142116],
+            vec![3328038280, 1241711902, 3478023972],
+            vec![3328038280, 1241711902, 3478023972],
+            vec![3197139894, 3036140432, 13486792, 4215529061],
+            vec![3354950718, 1744877070, 3478023972]
+        ]
     );
 }
