@@ -215,8 +215,6 @@ public final class KeyboardLayoutEngine {
         }
     }
 
-    public static let readingFontSize: CGFloat = 15
-
     public func visualBounds(for key: LayoutKey, panel: String, state: KeyboardUiState) -> CGRect {
         guard MigalaPanels.isChinese(panel), state.composition.active, state.voiceStatus.isEmpty,
               key.bounds.minY == 0, key.bounds.maxY == headerHeight,
@@ -564,7 +562,6 @@ public final class KeyboardLayoutEngine {
         preeditSlotWidths: [CGFloat],
         showPreedit: Bool = false,
         gridLeft: CGFloat,
-        stripLeft: CGFloat = 0,
         candidateWidth: (String) -> CGFloat
     ) -> Bool {
         if !state.composition.active && state.composition.candidates.isEmpty {
@@ -629,20 +626,20 @@ public final class KeyboardLayoutEngine {
         let candidates = state.composition.candidates
         let indices = candidates.indices
         if !candidates.isEmpty {
-            let edge = max(stripLeft, width - 44 * pt - menuWidth)
-            let stripRect = CGRect(x: stripLeft, y: 0, width: edge - stripLeft, height: headerHeight)
+            let edge = max(0, width - 44 * pt - menuWidth)
+            let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
                 return min(max(candidateWidth(cand.text), 46 * pt), max(46 * pt, stripRect.width))
             }
             stripLimit = max(0, widths.reduce(0, +) - stripRect.width)
             let clamped = min(max(stripOffset, 0), stripLimit)
-            var left = stripLeft - clamped
+            var left = -clamped
             for (displayIndex, index) in indices.enumerated() {
                 let cand = candidates[index]
                 let w = widths[displayIndex]
                 let right = left + w
-                if right > stripLeft && left < edge {
+                if right > 0 && left < edge {
                     keys.append(LayoutKey(
                         label: cand.text,
                         bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
@@ -949,10 +946,8 @@ public final class KeyboardLayoutEngine {
         let top = headerHeight
         let row = max(0, height - top) / 4.0
         let composition = state.composition
-        let readings = mode.isFourteen && !composition.pinyinChoices.isEmpty && !composition.candidates.isEmpty
-        // Reserve the full header height at the leading edge, outside the candidate strip.
-        let readingWidth = readings ? 54 * pt : 0
-        let side = expanded && readings ? max(readingWidth, width * 0.15) : 0
+        let showReadings = expanded && mode.isFourteen && !composition.pinyinChoices.isEmpty && !composition.candidates.isEmpty
+        let side = showReadings ? max(54 * pt, width * 0.15) : 0
         if side > 0 {
             let items = composition.pinyinChoices.map { choice in
                 SideItem(label: choice.spelling, action: .lock(choice), muted: false, locked: composition.locks[choice.slot] == choice.spelling)
@@ -960,17 +955,12 @@ public final class KeyboardLayoutEngine {
             let visibleSlots = min(4, items.count, max(1, Int(row * 4 / max(1, 44 * pt))))
             buildSideColumn(items, width: side, top: top, height: row * 4, offset: sideOffset, visibleSlots: visibleSlots)
         }
-        let gridOpen = buildChineseHeader(
+        if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side, stripLeft: readingWidth,
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side,
             candidateWidth: candidateWidth
-        )
-        if readings {
-            keys.append(LayoutKey(label: expanded ? "收起 ▴" : "选音 ▾",
-                                  bounds: CGRect(x: 0, y: 0, width: readingWidth, height: headerHeight), control: "readings", plain: true))
-        }
-        if gridOpen { return }
+        ) { return }
         let isDouble = mode.isLetterShuangpin
         if isDouble && hintMode != mode {
             qwertyHints = MigalaCoreBridge.qwertyHints(mode)

@@ -1339,15 +1339,15 @@ private func verifyReadingTouches() {
         viewport.constrain(to: layout)
         return keys
     }
-    func tap(_ label: String) {
+    func tap(_ label: String, at point: CGPoint? = nil) {
         let keys = render()
         guard let key = keys.first(where: { $0.label == label }),
-              let hit = KeyboardLayoutEngine.hitTest(CGPoint(x: key.bounds.midX, y: key.bounds.midY), in: keys),
+              let hit = KeyboardLayoutEngine.hitTest(point ?? CGPoint(x: key.bounds.midX, y: key.bounds.midY), in: keys),
               hit == key else {
             verify(false, "Expected 320 pt target \(label)")
             return
         }
-        if hit.control == "readings" {
+        if hit.control == "expand" {
             viewport.toggle()
             return
         }
@@ -1358,11 +1358,15 @@ private func verifyReadingTouches() {
         h.pump()
         viewport.update(from: before, panel: panel, to: h.coordinator.state, panel: h.coordinator.panel)
     }
-    for label in ["BN", "UI", "GH", "CV", "选音 ▾", "ni"] { tap(label) }
+    for label in ["BN", "UI", "GH", "CV", "∨", "∧", "∨", "ni"] { tap(label) }
     verify(!viewport.expanded && h.coordinator.state.composition.locks[0] == "ni" && h.editor.inserted.isEmpty,
            "reading touch locks without committing")
     tap("你好")
     verify(h.editor.inserted == ["你好"] && viewport == CandidateViewport(), "14-key target commits once")
+    for label in ["BN", "UI", "∨", "ni"] { tap(label) }
+    let first = h.coordinator.state.composition.candidates[0].text
+    tap(first, at: CGPoint(x: 2, y: 5))
+    verify(h.editor.inserted == ["你好", first] && viewport == CandidateViewport(), "leading header commits first candidate")
     print("  PASS 320 pt 14-key hits, reading lock and candidate commit")
 }
 

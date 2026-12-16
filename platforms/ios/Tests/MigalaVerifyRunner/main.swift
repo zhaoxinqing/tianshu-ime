@@ -571,6 +571,14 @@ func runAllChecks() throws {
         if code == "MLTM" { verify(mode.preciseLetter(on: "L;", dx: 20, dy: 0) == ";", "Semicolon gesture") }
         typeCode(String(code.prefix(1)))
         if mode.isShuangpin14 {
+            verify(latestState.composition.pinyinChoices.isEmpty, "first half has no completed reading")
+            let pending = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
+                                       expanded: true, candidateWidth: measure)
+            let area = layout.activeArea(size: CGSize(width: 320, height: 212), side: latestState.settings.oneHanded)
+            verify(!pending.contains { $0.gesture == .sideScroll }, "no reading column for pending pair")
+            if !latestState.composition.candidates.isEmpty {
+                verify(pending.first { $0.gesture == .gridScroll }?.bounds.minX == area.minX, "pending grid fills width")
+            }
             verify(visibleKeys().contains { $0.action == .pinyin(Array(code)[1]) && !$0.accent && $0.activeFinals.isSubset(of: Set($0.hint.split(separator: " ").map(String.init))) }, "Only visible finals highlighted")
             verify(visibleKeys().contains { $0.label == "清空" && $0.action == .utility(.clear, latestState.inputVersion, mode) }, "Pending clear")
             prefs.update { $0.shuangpinHints = false }
@@ -581,11 +589,17 @@ func runAllChecks() throws {
         tapKey(.backspace)
         waitUntil { latestState.composition.preedit == String(code.dropLast()) }
         typeCode(String(code.suffix(1)))
+        let header = visibleKeys()
+        let area = layout.activeArea(size: CGSize(width: 320, height: 212), side: latestState.settings.oneHanded)
+        let first = KeyboardLayoutEngine.hitTest(CGPoint(x: area.minX + 1, y: 5), in: header)
+        verify(first?.gesture == .stripScroll && first?.label == latestState.composition.candidates.first?.text,
+               "leading target selects first candidate for \(mode)")
+        verify(header.contains { $0.control == "expand" } && !header.contains { $0.gesture == .sideScroll }, "collapsed header")
+        let readings = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
+                                    expanded: true, candidateWidth: measure)
+        verify(readings.contains { $0.gesture == .sideScroll }, "expanded reading rail for \(mode)")
         if mode == .fourteenXiaohe {
             guard let choice = latestState.composition.pinyinChoices.first(where: { $0.spelling == "ni" }) else { verify(false, "Missing ni"); return }
-            verify(visibleKeys().contains { $0.control == "readings" }, "Reading toggle")
-            let readings = layout.build(panel: latestPanel, width: 320, height: 212, state: latestState,
-                                        expanded: true, candidateWidth: measure)
             verify(readings.contains { $0.action == .lock(choice) }, "Expanded readings")
             coord.accept(.lock(choice))
             waitUntil { latestState.composition.locks[0] == "ni" }

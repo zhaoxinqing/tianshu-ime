@@ -1,8 +1,5 @@
 import Foundation
 import MigalaCoreKit
-#if os(macOS)
-import AppKit
-#endif
 
 private let widths: [CGFloat] = [320, 375, 393, 430]
 private let modes: [MigalaInputMode] = [.t9Shuangpin, .fourteenXiaohe, .xiaohe, .qwertyQuanpin]
@@ -56,13 +53,13 @@ func verifyNarrowKeys() {
                 let code = keys.filter(isCode)
                 let keycaps = code.map { $0.bounds.insetBy(dx: 2.6, dy: 3.2) }
                 let body = keys.filter { $0.bounds.minY >= 50 }
-                if mode.isFourteen {
-                    let toggle = keys.first { $0.control == "readings" }!
-                    let strip = keys.first { $0.gesture == .stripScroll }!
-                    if toggle.bounds.height < 44 || toggle.bounds.width < 44 || strip.clip!.minX < toggle.bounds.maxX {
-                        tooSmall += 1
-                    }
-                }
+                let area = layout.activeArea(size: CGSize(width: width, height: 266), side: side)
+                let first = keys.first { $0.gesture == .stripScroll }!
+                verify(first.bounds.minX == area.minX && first.clip?.minX == area.minX, "strip begins at active edge")
+                verify(abs(first.clip!.width - (area.width - 88)) < 0.01, "strip reserves only mode and arrow")
+                let arrow = keys.first { $0.control == "expand" }!
+                verify(arrow.bounds.width == 44 && arrow.bounds.height == 50 && abs(arrow.bounds.maxX - area.maxX) < 0.01,
+                       "full-height arrow at right edge")
                 if side == .off {
                     if mode == .t9Shuangpin && body.contains(where: { $0.gesture == .sideScroll && $0.bounds.height < 44 }) {
                         tooSmall += 1
@@ -78,18 +75,16 @@ func verifyNarrowKeys() {
                     for expanded in [true, false] {
                         let visible = layout.build(panel: mode.panelId, width: width, height: 266, state: state,
                                                    expanded: expanded, stripOffset: 138, candidateWidth: { _ in 60 })
-                        let toggle = visible.first { $0.control == "readings" }!
-                        let strip = visible.first { $0.gesture == .stripScroll }!
-                        verify(strip.clip!.minX >= toggle.bounds.maxX, "reading hit area isolated during strip scroll")
-                        #if os(macOS)
-                        let font = NSFont.boldSystemFont(ofSize: KeyboardLayoutEngine.readingFontSize)
-                        let size = (toggle.label as NSString).size(withAttributes: [.font: font])
-                        verify(size.width + 6 <= toggle.bounds.width && size.height < toggle.bounds.height, "unclipped reading label")
-                        #endif
-                        for y in stride(from: CGFloat(0.5), to: toggle.bounds.height, by: 4) {
-                            for x in stride(from: toggle.bounds.minX + 0.5, to: toggle.bounds.maxX, by: 4) {
-                                verify(KeyboardLayoutEngine.hitTest(CGPoint(x: x, y: y), in: visible) == toggle, "reading toggle owns full target")
+                        verify(abs(layout.stripLimit - (80 * 60 - first.clip!.width)) < 0.01, "full strip scroll range")
+                        verify(visible.contains { $0.gesture == .sideScroll } == expanded, "reading rail only in grid")
+                        for y in [CGFloat(0.5), 13.5, 32, 49.5] {
+                            for dx in [CGFloat(0.5), 41, 43, 53.5] {
+                                let hit = KeyboardLayoutEngine.hitTest(CGPoint(x: area.minX + dx, y: y), in: visible)
+                                verify(hit?.gesture == .stripScroll && hit?.label == (dx < 42 ? "字2" : "字3"),
+                                       "scrolled candidates own the full leading header")
                             }
+                            let hit = KeyboardLayoutEngine.hitTest(CGPoint(x: area.maxX - 1, y: y), in: visible)
+                            verify(hit?.control == "expand" && hit?.label == (expanded ? "∧" : "∨"), "arrow toggles grid")
                         }
                     }
                 }

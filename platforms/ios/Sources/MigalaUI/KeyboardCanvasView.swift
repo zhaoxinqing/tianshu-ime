@@ -477,10 +477,9 @@ public final class KeyboardCanvasView: UIView {
             ctx.fill(CGRect(x: 0, y: 0, width: bounds.width, height: 0.6))
         }
 
-        // Compact 16pt top pinyin composition strip across both 9-key T9 and 26-key Chinese panels
+        // The visual preedit spans the active keyboard above the candidate labels.
         if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty {
-            let start = keys.first { $0.control == "readings" }?.bounds.maxX ?? activeLeft
-            drawPreeditBar(ctx: ctx, leftEdge: start, rightEdge: activeRight, p: p)
+            drawPreeditBar(ctx: ctx, leftEdge: activeLeft, rightEdge: activeRight, p: p)
         }
 
         // Minimal centered floating voice capsule (`v1.2.2`)
@@ -716,13 +715,6 @@ public final class KeyboardCanvasView: UIView {
     }
 
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
-        if key.control == "readings" {
-            if activePress?.key == key && activePress?.leftBounds == false {
-                UIBezierPath(roundedRect: key.bounds.insetBy(dx: 2, dy: 3), cornerRadius: 7).fill(with: p.pressed)
-            }
-            drawLabel(key.label, in: key.bounds, size: KeyboardLayoutEngine.readingFontSize, color: p.accent, bold: true)
-            return
-        }
         guard key.control != "candidate_grid_background" else { return }
         let visualBounds = layoutEngine.visualBounds(for: key, panel: panel, state: uiState)
         var keyRect = visualBounds
@@ -1638,7 +1630,7 @@ public final class KeyboardCanvasView: UIView {
         }
         guard !press.leftBounds else { return }
 
-        if key.control == "expand" || key.control == "readings" {
+        if key.control == "expand" {
             viewport.toggle()
             rebuildKeys()
             return
