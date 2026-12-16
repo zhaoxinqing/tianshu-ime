@@ -20,10 +20,9 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
     private var segmentHandler: ((String) -> Void)?
     private var partialHandler: ((String) -> Void)?
     private var contextualHints: [String] = []
-    private var latestTranscript: String = ""
-    private var committedPrefixLength: Int = 0
+    private var transcript = DictationTranscript()
     private var silenceFramesCount: Int = 0
-    private let finishSema = DispatchSemaphore(value: 0)
+    private var finishSema: DispatchSemaphore?
     private var finishedFinal = false
 
     public init(locale: Locale = Locale(identifier: "zh-CN"), contextualStrings: [String] = []) {
@@ -126,11 +125,12 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
             req.addsPunctuation = true
         }
 
+        let completion = DispatchSemaphore(value: 0)
         lock.withLock {
+            self.finishSema = completion
             self.mode = mode
             self.segmentHandler = onSegment
-            self.latestTranscript = ""
-            self.committedPrefixLength = 0
+            self.transcript = DictationTranscript()
             self.silenceFramesCount = 0
             self.finishedFinal = false
             self.request = req
@@ -142,14 +142,15 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
             var livePreview: String?
             var partialCb: ((String) -> Void)?
             self.lock.withLock {
+                guard self.finishSema === completion, !self.finishedFinal else { return }
                 if let result {
-                    let full = result.bestTranscription.formattedString
-                    self.latestTranscript = full
-                    if full.count >= self.committedPrefixLength {
-                        let startIdx = full.index(full.startIndex, offsetBy: self.committedPrefixLength)
-                        livePreview = String(full[startIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                        partialCb = self.partialHandler
+                    let best = result.bestTranscription
+                    let segments = best.segments.map {
+                        DictationTranscript.Segment(range: $0.substringRange, start: $0.timestamp, duration: $0.duration)
                     }
+                    self.transcript.update(best.formattedString, segments: segments)
+                    livePreview = self.transcript.preview
+                    partialCb = self.partialHandler
                     if result.isFinal {
                         self.finishedFinal = true
                         signalDone = true
@@ -164,7 +165,7 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
                 partialCb(livePreview)
             }
             if signalDone {
-                self.finishSema.signal()
+                completion.signal()
             }
         }
     }
@@ -205,15 +206,10 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
             if rmsPower < 1.2e-5 {
                 silenceFramesCount += 1
                 if silenceFramesCount >= 11 {
-                    let full = latestTranscript
-                    if full.count > committedPrefixLength {
-                        let startIdx = full.index(full.startIndex, offsetBy: committedPrefixLength)
-                        let delta = String(full[startIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !delta.isEmpty {
-                            committedPrefixLength = full.count
-                            segmentToEmit = delta
-                            callback = segmentHandler
-                        }
+                    let delta = transcript.commit()
+                    if !delta.isEmpty {
+                        segmentToEmit = delta
+                        callback = segmentHandler
                     }
                     silenceFramesCount = 0
                 }
@@ -227,19 +223,13 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
     }
 
     public func finish() -> String {
-        let activeReq: SFSpeechAudioBufferRecognitionRequest? = lock.withLock { request }
-        activeReq?.endAudio()
-
-        let alreadyFinal: Bool = lock.withLock { finishedFinal }
-        if !alreadyFinal {
-            _ = finishSema.wait(timeout: .now() + .milliseconds(420))
-        }
-
-        let remainder: String = lock.withLock {
-            let full = latestTranscript
-            guard full.count > committedPrefixLength else { return "" }
-            let idx = full.index(full.startIndex, offsetBy: committedPrefixLength)
-            return String(full[idx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let (activeReq, completion) = lock.withLock { (request, finishSema) }
+        guard let activeReq, let completion else { return "" }
+        activeReq.endAudio()
+        _ = completion.wait(timeout: .now() + DictationTranscript.finalWait)
+        let remainder = lock.withLock { () -> String in
+            guard finishSema === completion else { return "" }
+            return transcript.commit()
         }
         cancel()
         return remainder
@@ -252,8 +242,9 @@ public final class AppleOnDeviceSpeechEngine: AsrEngineProvider {
             request = nil
             task = nil
             segmentHandler = nil
-            latestTranscript = ""
-            committedPrefixLength = 0
+            transcript = DictationTranscript()
+            finishSema?.signal()
+            finishSema = nil
             silenceFramesCount = 0
             return (r, t)
         }

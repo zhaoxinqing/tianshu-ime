@@ -516,6 +516,7 @@ public struct KeyboardUiState: Equatable, Sendable {
     public var sessionId: Int64 = 0
     public var decoding = false
     public var inputVersion: Int64 = 0
+    public var partialSelectionId: Int64 = 0
     public var predictionId: Int64 = 0
     public var notice = ""
     public var noticeId: Int64 = 0

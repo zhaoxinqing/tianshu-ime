@@ -2,6 +2,51 @@ import Foundation
 import MigalaCoreKit
 import MigalaJumpFreeVoice
 
+public enum HostAppOpening {
+    public static func open(primary: (@escaping (Bool) -> Void) -> Void, fallback: @escaping () -> Void) {
+        primary { opened in
+            if !opened { fallback() }
+        }
+    }
+}
+
+public enum KeyboardHostPolicy {
+    public static func accepts(_ action: KeyboardAction, currentDocument: Bool) -> Bool {
+        currentDocument || action == .openSettings || action == .dismissKeyboard || action == .nextInputMode
+    }
+
+    public static func lineEdgeOffset(_ kind: EditKind, context: String?) -> Int {
+        guard let context else { return 0 }
+        switch kind {
+        case .lineStart: return -context.reversed().prefix { !$0.isNewline }.count
+        case .lineEnd: return context.prefix { !$0.isNewline }.count
+        default: return 0
+        }
+    }
+
+    public static func defaultScheme(container: AppGroupContainer, bundleURL: URL?) -> String {
+        if let bundleURL,
+           let str = try? String(contentsOf: bundleURL, encoding: .utf8) {
+            return str
+        }
+        if let str = try? String(contentsOf: container.bundledSchemeFallbackURL, encoding: .utf8) {
+            return str
+        }
+        return #"{"schemeId":"migala3","displayName":"米旮旯3","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
+    }
+
+    public static func openEngine(container: AppGroupContainer, assets: LocalAssetStore,
+                                  dictionary: URL?, scheme: URL?) -> MigalaCoreBridge? {
+        do {
+            let path = try container.ensureStaticAssetsInstalled(bundledDictURL: dictionary, bundledSchemeURL: scheme)
+            return try MigalaCoreBridge(dictPath: path.path, userDictPath: container.userDictURL.path,
+                                        schemeJson: assets.currentScheme().json)
+        } catch {
+            return nil
+        }
+    }
+}
+
 #if canImport(UIKit) && os(iOS)
 #if canImport(AppIntents)
 import AppIntents
@@ -91,20 +136,20 @@ public final class TextDocumentProxyAdapter: MigalaEditorClient {
         proxy.adjustTextPosition(byCharacterOffset: offset)
     }
 
+    public var hasClipboardAccess: Bool { controller?.hasFullAccess == true }
+
     public func performEdit(_ kind: EditKind) {
-        guard let proxy = controller?.textDocumentProxy else { return }
+        guard isCurrentDocument, let proxy = controller?.textDocumentProxy, proxy.isSecureTextEntry != true else { return }
         switch kind {
         case .left:
             proxy.adjustTextPosition(byCharacterOffset: -1)
         case .right:
             proxy.adjustTextPosition(byCharacterOffset: 1)
-        case .up, .lineStart:
-            let count = proxy.documentContextBeforeInput?.components(separatedBy: "\n").last?.count ?? 0
-            if count > 0 { proxy.adjustTextPosition(byCharacterOffset: -count) }
-        case .down, .lineEnd:
-            let count = proxy.documentContextAfterInput?.components(separatedBy: "\n").first?.count ?? 0
-            if count > 0 { proxy.adjustTextPosition(byCharacterOffset: count) }
-        case .selectAll:
+        case .lineStart, .lineEnd:
+            let context = kind == .lineStart ? proxy.documentContextBeforeInput : proxy.documentContextAfterInput
+            let offset = KeyboardHostPolicy.lineEdgeOffset(kind, context: context)
+            if offset != 0 { proxy.adjustTextPosition(byCharacterOffset: offset) }
+        case .up, .down, .selectAll: // Handled by InputSessionCoordinator.
             break
         case .copy:
             if let sel = proxy.selectedText, !sel.isEmpty {
@@ -129,14 +174,7 @@ open class MigalaKeyboardViewController: UIInputViewController {
     private lazy var container = AppGroupContainer()
     private lazy var preferences = ImePreferences()
     private lazy var assetStore = LocalAssetStore(container: container) { [container] in
-        if let bundleURL = Bundle.main.url(forResource: "migala3", withExtension: "json"),
-           let str = try? String(contentsOf: bundleURL, encoding: .utf8) {
-            return str
-        }
-        if let str = try? String(contentsOf: container.bundledSchemeFallbackURL, encoding: .utf8) {
-            return str
-        }
-        return #"{"schemeId":"migala3","displayName":"天枢双拼","version":1,"zeroInitialKey":"2","initials":{"2":["b","c"],"3":["d","f","ch"],"4":["g","h","r"],"5":["j","k","l"],"6":["m","n"],"7":["p","q","s"],"8":["t","zh","sh"],"9":["w","x","y","z"]},"finals":{"1":["ong","ou","ing"],"2":["a","iang","ai"],"3":["e","ve","ue","er","en"],"4":["i","ia","uang","ie"],"5":["ang","an"],"6":["o","in","uo","iong","ui"],"7":["ao","uan"],"8":["un","iu","eng","u","v","ei"],"9":["ian","ua","uai","iao"]}}"#
+        KeyboardHostPolicy.defaultScheme(container: container, bundleURL: Bundle.main.url(forResource: "migala3", withExtension: "json"))
     }
     private lazy var rerankerStore = TextRerankerModelStore(root: container.textRerankerModelsRoot)
     private lazy var rerankerSession = NeuralRerankerSession(activeModelProvider: { [weak self] in
@@ -162,14 +200,6 @@ open class MigalaKeyboardViewController: UIInputViewController {
         let worker = DispatchQueue(label: "org.zacard.migalaime.session-engine", qos: .userInteractive)
         let assets = assetStore
         let shared = container
-        // Installation, opening and all input operations share a FIFO. No view
-        // or proxy access on this queue, including during an immediate first tap.
-        worker.async {
-            let dict = Bundle.main.url(forResource: "sys_dict", withExtension: "bin")
-            let scheme = Bundle.main.url(forResource: "migala3", withExtension: "json")
-            _ = try? shared.ensureStaticAssetsInstalled(bundledDictURL: dict, bundledSchemeURL: scheme)
-        }
-
         proxyAdapter = TextDocumentProxyAdapter(controller: self)
         let handleVoiceUiSnapshot: (KeyboardVoiceClient.UiSnapshot) -> Void = { [weak self] snap in
             self?.coordinator?.updateVoiceUi(
@@ -210,12 +240,9 @@ open class MigalaKeyboardViewController: UIInputViewController {
 
         coordinator = InputSessionCoordinator(
             engineFactory: {
-                let schemeJson = try? assets.currentScheme().json
-                return MigalaCoreBridge(
-                    dictPath: shared.sysDictURL.path,
-                    userDictPath: shared.userDictURL.path,
-                    schemeJson: schemeJson
-                )
+                KeyboardHostPolicy.openEngine(container: shared, assets: assets,
+                    dictionary: Bundle.main.url(forResource: "sys_dict", withExtension: "bin"),
+                    scheme: Bundle.main.url(forResource: "migala3", withExtension: "json"))
             },
             schemeProvider: { try? assets.currentScheme() },
             reranker: rerankerSession,
@@ -334,11 +361,12 @@ open class MigalaKeyboardViewController: UIInputViewController {
             coordinator.start(editor: proxyAdapter, needsInputModeSwitchKey: needsInputModeSwitchKey)
             return
         }
+        if proxyAdapter.route.privateInput && isAnyVoiceSessionActive { cancelAllVoiceSessions() }
         coordinator?.textDidChangeExternally()
     }
 
     private func handleKeyboardAction(_ action: KeyboardAction) {
-        guard proxyAdapter.isCurrentDocument, coordinator.validatePosition() else { return }
+        guard KeyboardHostPolicy.accepts(action, currentDocument: proxyAdapter.isCurrentDocument) else { return }
         switch action {
         case .openSettings:
             cancelAllVoiceSessions()
@@ -450,7 +478,18 @@ open class MigalaKeyboardViewController: UIInputViewController {
     }
 
     private func openContainingAppURL(_ url: URL) {
-        extensionContext?.open(url, completionHandler: nil)
+        HostAppOpening.open(primary: { completion in
+            guard let context = extensionContext else {
+                completion(false)
+                return
+            }
+            context.open(url, completionHandler: completion)
+        }, fallback: { [weak self] in
+            DispatchQueue.main.async { self?.openThroughResponderChain(url) }
+        })
+    }
+
+    private func openThroughResponderChain(_ url: URL) {
         // Modern `openURL:options:completionHandler:` responder-chain fallback for iOS 16/17
         let modernSel = sel_registerName("openURL:options:completionHandler:")
         var responder: UIResponder? = self

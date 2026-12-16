@@ -21,6 +21,7 @@ private func waitUntil(timeout: TimeInterval = 2.5, _ condition: () -> Bool) {
 
 final class VerifyMockEditor: MigalaEditorClient {
     var route: EditorRoute
+    var isCurrentDocument = true
     var before: String = ""
     var after: String = ""
     var selection: String?
@@ -30,6 +31,7 @@ final class VerifyMockEditor: MigalaEditorClient {
     var readWindow: Int?
     var afterWindow: Int?
     var withholdReadback = false
+    var nilAtEdges = false
     var missingSuffix = false
     var unreadable = false
     var onInsert: (() -> Void)?
@@ -43,11 +45,11 @@ final class VerifyMockEditor: MigalaEditorClient {
 
     func documentContextBeforeInput() -> String? {
         reads += 1
-        if unreadable { return nil }
+        if unreadable || (nilAtEdges && before.isEmpty) { return nil }
         return readWindow.map { String(before.suffix($0)) } ?? before
     }
     func documentContextAfterInput() -> String? {
-        if missingSuffix || unreadable { return nil }
+        if missingSuffix || unreadable || (nilAtEdges && after.isEmpty) { return nil }
         return afterWindow.map { String(after.prefix($0)) } ?? after
     }
     func selectedText() -> String? { selection }
@@ -784,8 +786,11 @@ func runAllChecks() throws {
     }
     verify(DictationSegments.hasContinuationSpeech(voiced), "Accepts voiced speech harmonic")
 
+    verifySharedDailyInputs()
     print("ALL 5 IOS CORE & JUMP-FREE VOICE VERIFICATION SUITES PASSED!")
 }
 
+try verifyKeyboardChecks()
+verifyVoiceChecks()
 verifyCoordinatorOrdering()
 try runAllChecks()

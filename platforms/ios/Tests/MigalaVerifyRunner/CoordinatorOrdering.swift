@@ -55,8 +55,8 @@ private final class OrderingHarness {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func pump() {
-        for _ in 0..<200 {
+    func pump(limit: Int = 200) {
+        for _ in 0..<limit {
             worker.sync {}
             if !main.runNext() { return }
         }
@@ -65,7 +65,7 @@ private final class OrderingHarness {
 
     func input(_ code: String) {
         for key in code {
-            if coordinator.state.settings.chineseMode == .t9Shuangpin {
+            if coordinator.state.settings.chineseMode.panelId == MigalaPanels.chinese {
                 coordinator.accept(.digit(Int(String(key))!))
             } else {
                 coordinator.accept(.pinyin(key))
@@ -305,7 +305,13 @@ private func verifyInsertionAcknowledgements() {
             h.editor.adjustTextPosition(byCharacterOffset: -1)
             h.coordinator.textDidChangeExternally()
             h.pump()
-            verify(!h.coordinator.state.composition.active, "Moving back to an acknowledged position is external")
+            verify(h.coordinator.state.sessionId != session, "Moving back to an acknowledged position is external")
+            if segment {
+                verify(!h.coordinator.state.composition.active, "Retire split phrase across positions")
+            } else {
+                verify(h.coordinator.state.composition.preedit == code && !h.coordinator.state.notice.isEmpty,
+                       "Keep the fresh preedit for explicit reselection at the changed position")
+            }
         }
         print("  ACK \(kind) preserved=\(code) calls=\(dispatched)")
     }
@@ -343,7 +349,7 @@ private func verifyInsertionAcknowledgements() {
                     if rejected { waitForReadback() }
                     verify(h.coordinator.state.notice.isEmpty != rejected, "Readable prefix controls refusal feedback")
                     let learned = MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("你好") == true
-                    verify(learned == (!direct && !missingSuffix && allowLearning && !rejected), "Exact confirmation gate")
+                    verify(learned == (!direct && allowLearning && !rejected), "Exact confirmation gate")
                 }
             }
         }
@@ -699,7 +705,707 @@ private func verifySymbolInput() {
     verify(editor.reads == 0 && editor.before == "3。", "Private editor must not be queried")
 }
 
+private func frequency(_ h: OrderingHarness, _ word: String) -> Int {
+    guard let rows = MigalaCoreBridge.backupUserDict(path: h.dictionaryPath) else {
+        verify(false, "Expected readable test dictionary")
+        return -1
+    }
+    for row in rows.split(separator: "\n") {
+        let fields = row.split(separator: "\t")
+        if fields.count >= 3 && fields[0] == word { return Int(fields[2]) ?? -1 }
+    }
+    return 0
+}
+
+private func verifyCommitRecovery() {
+    for timing in ["before", "worker", "notification", "mixed", "unreadable"] {
+        let h = OrderingHarness(mode: .xiaohe)
+        let session = h.coordinator
+        h.input("vsgo")
+        h.pump()
+        if timing == "before" { h.editor.before = "新位置" }
+        if timing == "mixed" { session.accept(.mixed("A")) } else { _ = h.choose("中国") }
+        h.worker.sync {}
+        if timing == "unreadable" { h.editor.unreadable = true } else { h.editor.before = "新位置" }
+        if timing == "notification" { session.textDidChangeExternally() }
+        h.pump()
+        verify(h.editor.inserted.isEmpty && frequency(h, "中国") == 0, "stale write \(timing)")
+        verify(session.state.composition.preedit == "vsgo" && !session.state.notice.isEmpty, "recover \(timing)")
+        if timing == "unreadable" {
+            h.editor.unreadable = false
+            session.textDidChangeExternally()
+        }
+        _ = h.choose("中国")
+        h.pump()
+        verify(h.editor.inserted == ["中国"] && frequency(h, "中国") == 1, "reselect \(timing)")
+    }
+
+    let movedSegment = OrderingHarness(mode: .xiaohe)
+    movedSegment.input("vsgo")
+    movedSegment.pump()
+    _ = movedSegment.choose("中")
+    movedSegment.pump()
+    movedSegment.editor.adjustTextPosition(byCharacterOffset: -1)
+    movedSegment.coordinator.textDidChangeExternally()
+    verify(!movedSegment.coordinator.state.composition.active, "retire already split phrase on external move")
+
+    let zero = OrderingHarness(mode: .t9Shuangpin)
+    zero.input("8146")
+    zero.pump()
+    zero.input("0")
+    zero.worker.sync {}
+    zero.editor.before = "光标"
+    zero.pump()
+    verify(zero.coordinator.state.composition.preedit == "8146" && zero.editor.inserted.isEmpty, "T9 zero retains input")
+    if zero.coordinator.state.composition.active {
+        _ = zero.choose()
+        zero.pump()
+        verify(zero.editor.before == "光标中国", "T9 zero can reselect")
+    }
+
+    let moved = OrderingHarness(mode: .xiaohe)
+    moved.input("vsgo")
+    moved.pump()
+    moved.editor.before = "新"
+    moved.coordinator.textDidChangeExternally()
+    verify(moved.coordinator.state.composition.preedit == "vsgo", "notified caret between keys")
+    let queued = OrderingHarness(mode: .xiaohe)
+    queued.input("vsgo")
+    queued.pump()
+    _ = queued.choose()
+    queued.coordinator.accept(.switchPanel(MigalaPanels.english))
+    queued.editor.before = "变动"
+    queued.pump()
+    verify(queued.coordinator.panel == MigalaPanels.english && queued.editor.inserted.isEmpty, "panel after stale commit")
+
+    let queuedSlip = OrderingHarness(mode: .xiaohe)
+    queuedSlip.input("vsgo")
+    queuedSlip.pump()
+    _ = queuedSlip.choose()
+    queuedSlip.coordinator.accept(.text("。"))
+    queuedSlip.editor.before = "移动"
+    queuedSlip.pump()
+    verify(queuedSlip.editor.before == "移动" && queuedSlip.coordinator.state.composition.preedit == "vsgo",
+           "queued punctuation cannot trigger a blind retry")
+    let blocked = OrderingHarness(mode: .xiaohe)
+    blocked.input("vsgo")
+    blocked.pump()
+    blocked.editor.unreadable = true
+    _ = blocked.choose()
+    blocked.pump()
+    if blocked.coordinator.state.composition.active {
+        _ = blocked.choose()
+        blocked.pump()
+    }
+    verify(blocked.editor.inserted.isEmpty && blocked.coordinator.state.composition.active, "no blind retry")
+}
+
+private func verifyCompositionKeys() {
+    let modes: [(MigalaInputMode, String)] = [(.t9Shuangpin, "8146"), (.t9Quanpin, "94664486"),
+                                            (.fourteenQuanpin, "zhongguo"), (.fourteenXiaohe, "CAGO"),
+                                            (.xiaohe, "vsgo"), (.qwertyQuanpin, "zhongguo")]
+    for (mode, code) in modes {
+        for action in [KeyboardAction.text(" "), .enter, .text("，"), .text("（）", cursorInsidePair: true)] {
+            let h = OrderingHarness(mode: mode)
+            h.input(code)
+            h.coordinator.accept(action)
+            h.pump()
+            let raw = action == .enter && mode == .qwertyQuanpin
+            let pair = action == .text("（）", cursorInsidePair: true)
+            let suffix = pair ? "（" : (action == .text("，") ? "，" : "")
+            verify(h.editor.before == "已有" + (raw ? code : "中国") + suffix && h.editor.after == (pair ? "）" : ""), "commit \(mode) \(action)")
+            verify(frequency(h, "中国") == (raw ? 0 : 1), "learn \(mode) \(action)")
+        }
+    }
+    for action in [KeyboardAction.text(" "), .enter, .text("，")] {
+        let grouped = OrderingHarness(mode: .fourteenQuanpin)
+        grouped.input("v")
+        grouped.pump()
+        verify(grouped.coordinator.state.composition.active && grouped.coordinator.state.composition.candidates.isEmpty,
+              "empty 14-key fixture")
+        grouped.coordinator.accept(action)
+        grouped.pump()
+        verify(grouped.editor.before == (action == .text("，") ? "已有，" : "已有") && !grouped.coordinator.state.composition.active,
+              "empty 14-key \(action)")
+        let h = OrderingHarness(mode: .qwertyQuanpin)
+        h.input("v")
+        h.pump()
+        verify(h.coordinator.state.composition.candidates.isEmpty, "empty v fixture")
+        h.coordinator.accept(action)
+        h.pump()
+        verify(h.editor.before == (action == .text("，") ? "已有v，" : "已有v"), "empty full pinyin \(action)")
+    }
+
+    let fragmented = OrderingHarness(mode: .xiaohe)
+    fragmented.input("vsgo")
+    fragmented.pump()
+    _ = fragmented.choose("中")
+    fragmented.pump()
+    let visible = fragmented.coordinator.state.composition.candidates.first!.text
+    fragmented.coordinator.accept(.text("！"))
+    fragmented.pump()
+    verify(fragmented.editor.before == "已有中" + visible + "！" && frequency(fragmented, "中" + visible) == 1,
+           "segmented selection before punctuation teaches one phrase")
+    let rejectedPair = OrderingHarness(mode: .xiaohe)
+    rejectedPair.editor.acceptedCharacters = 0
+    rejectedPair.coordinator.accept(.text("（）", cursorInsidePair: true))
+    verify(rejectedPair.editor.before == "已有", "rejected pair must not move cursor")
+}
+
+private func verifyLearningReadback() {
+    for (left, right, kind) in [("已有", "", "end"), ("前", "后", "middle"), ("", "", "empty"),
+                                ("", "后", "start"), ("前", "", "hidden"), ("前", "", "refused"), ("前", "", "suffixChanged")] {
+        let h = OrderingHarness(mode: .xiaohe)
+        h.editor.nilAtEdges = true
+        h.editor.before = left
+        h.editor.after = right
+        h.coordinator.start(editor: h.editor)
+        if kind == "hidden" { h.editor.onInsert = { [weak h] in h?.editor.unreadable = true } }
+        if kind == "suffixChanged" { h.editor.onInsert = { [weak h] in h?.editor.after = "外" } }
+        if kind == "refused" { h.editor.acceptedCharacters = 0 }
+        h.input("vsgo")
+        h.coordinator.accept(.text(" "))
+        h.pump()
+        verify(frequency(h, "中国") == (["hidden", "refused", "suffixChanged"].contains(kind) ? 0 : 1), "readback \(kind)")
+    }
+    let optOut = OrderingHarness(mode: .xiaohe, allowLearning: false)
+    optOut.input("vsgo")
+    optOut.pump()
+    _ = optOut.choose()
+    optOut.editor.route = EditorRoute(allowLearning: true)
+    optOut.pump()
+    verify(frequency(optOut, "中国") == 0, "selection made while learning disabled")
+    let noLearn = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
+    noLearn.input("8146")
+    noLearn.coordinator.accept(.text("。"))
+    noLearn.pump()
+    verify(noLearn.editor.before == "已有中国。" && frequency(noLearn, "中国") == 0, "punctuation honors learning opt-out")
+    let voice = OrderingHarness(mode: .xiaohe)
+    voice.coordinator.commitDictation("听写文本")
+    voice.pump()
+    verify(voice.editor.before == "已有听写文本" && frequency(voice, "听写文本") == 0, "dictation never learns")
+    let number = OrderingHarness(mode: .xiaohe)
+    number.editor.route = EditorRoute(panel: MigalaPanels.number, allowChinese: false)
+    number.coordinator.start(editor: number.editor)
+    number.editor.reads = 0
+    number.coordinator.commitDictation("尾句")
+    number.pump()
+    verify(frequency(number, "尾句") == 0, "no dictation learning on number panel")
+    let partial = OrderingHarness(mode: .xiaohe)
+    partial.editor.acceptedCharacters = 0
+    partial.editor.before = ""
+    partial.editor.nilAtEdges = true
+    partial.coordinator.start(editor: partial.editor)
+    partial.input("vsgo")
+    partial.pump()
+    _ = partial.choose("中")
+    partial.pump()
+    partial.editor.acceptedCharacters = nil
+    _ = partial.choose("国")
+    partial.pump()
+    verify(frequency(partial, "中国") == 0, "rejected first segment cannot teach whole phrase")
+
+    let delayedSegment = OrderingHarness(mode: .xiaohe)
+    delayedSegment.input("vsgo")
+    delayedSegment.pump()
+    delayedSegment.editor.withholdReadback = true
+    _ = delayedSegment.choose("中")
+    delayedSegment.pump()
+    delayedSegment.editor.before += "中"
+    delayedSegment.editor.withholdReadback = false
+    delayedSegment.coordinator.textDidChangeExternally()
+    _ = delayedSegment.choose("国")
+    delayedSegment.pump()
+    verify(delayedSegment.editor.before == "已有中国" && frequency(delayedSegment, "中国") == 0,
+          "acknowledged late segment cannot teach phrase")
+    let firstDenied = OrderingHarness(mode: .xiaohe)
+    firstDenied.input("vsgo")
+    firstDenied.pump()
+    firstDenied.editor.acceptedCharacters = 0
+    _ = firstDenied.choose("中")
+    firstDenied.pump()
+    firstDenied.editor.acceptedCharacters = nil
+    _ = firstDenied.choose("国")
+    firstDenied.pump()
+    verify(firstDenied.editor.before == "已有国" && frequency(firstDenied, "中国") == 0, "rejected split prefix never learns")
+    let transient = OrderingHarness(mode: .xiaohe)
+    transient.input("vsgo")
+    transient.pump()
+    transient.editor.onInsert = { [weak transient] in transient?.editor.unreadable = true }
+    _ = transient.choose("中")
+    transient.pump()
+    transient.editor.onInsert = nil
+    transient.editor.unreadable = false
+    transient.coordinator.textDidChangeExternally()
+    verify(frequency(transient, "中国") == 0, "hidden first segment cannot teach phrase")
+
+    let noSelection = OrderingHarness(mode: .xiaohe)
+    noSelection.input("vsgo")
+    noSelection.pump()
+    noSelection.editor.after = "右侧"
+    noSelection.coordinator.textDidChangeExternally()
+    noSelection.editor.onInsert = { [weak noSelection] in noSelection?.editor.selection = "无法确认" }
+    noSelection.coordinator.accept(.text("，"))
+    noSelection.pump()
+    verify(noSelection.editor.inserted == ["中国"] && frequency(noSelection, "中国") == 0, "selection changed during commit")
+    let silent = OrderingHarness(mode: .xiaohe)
+    silent.editor.before = String(repeating: "中国", count: 24)
+    silent.editor.readWindow = 48
+    silent.coordinator.start(editor: silent.editor)
+    silent.editor.acceptedCharacters = 0
+    silent.input("vsgo")
+    silent.coordinator.accept(.text(" "))
+    silent.pump()
+    verify(frequency(silent, "中国") == 0, "unchanged sliding text cannot prove insertion")
+    let refusedFollowup = OrderingHarness(mode: .xiaohe)
+    refusedFollowup.input("vsgo")
+    refusedFollowup.editor.acceptedCharacters = 0
+    refusedFollowup.coordinator.accept(.text("，"))
+    refusedFollowup.pump()
+    verify(refusedFollowup.editor.inserted == ["中国", "，"] && frequency(refusedFollowup, "中国") == 0,
+           "refused punctuation sequence never teaches the selected word")
+    let alternateReadback = OrderingHarness(mode: .xiaohe)
+    alternateReadback.editor.nilAtEdges = true
+    alternateReadback.coordinator.start(editor: alternateReadback.editor)
+    alternateReadback.input("vsgo")
+    alternateReadback.pump()
+    alternateReadback.editor.nilAtEdges = false
+    _ = alternateReadback.choose()
+    alternateReadback.pump()
+    verify(alternateReadback.editor.before == "已有中国" && frequency(alternateReadback, "中国") == 1,
+          "nil and empty suffix represent same edge between keys")
+    let doubleEntry = OrderingHarness(mode: .xiaohe)
+    doubleEntry.input("vsgo")
+    doubleEntry.pump()
+    let first = doubleEntry.coordinator.state.composition.candidates.first!
+    doubleEntry.coordinator.accept(.select(index: 0, candidate: first))
+    doubleEntry.coordinator.accept(.select(index: 0, candidate: first))
+    doubleEntry.pump()
+    verify(doubleEntry.editor.inserted == ["中国"] && frequency(doubleEntry, "中国") == 1, "rapid double selection learns once")
+    let stalePair = OrderingHarness(mode: .xiaohe)
+    stalePair.editor.nilAtEdges = true
+    stalePair.editor.before = ""
+    stalePair.coordinator.start(editor: stalePair.editor)
+    stalePair.editor.withholdReadback = true
+    stalePair.input("vsgo")
+    stalePair.coordinator.accept(.text("。"))
+    stalePair.pump()
+    verify(stalePair.editor.inserted == ["中国", "。"] && frequency(stalePair, "中国") == 0,
+          "delayed empty proxy punctuation")
+
+    let staleEnglish = OrderingHarness(mode: .xiaohe)
+    staleEnglish.coordinator.accept(.switchPanel(MigalaPanels.english))
+    staleEnglish.coordinator.accept(.text("d"))
+    staleEnglish.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    staleEnglish.editor.reads = 0
+    staleEnglish.pump()
+    verify(staleEnglish.editor.reads == 0 && !staleEnglish.coordinator.state.composition.active,
+           "hide English suggestions during private transition")
+    let english = OrderingHarness(mode: .xiaohe)
+    english.coordinator.accept(.switchPanel(MigalaPanels.english))
+    for ch in "dont" { english.coordinator.accept(.text(String(ch))) }
+    english.pump()
+    english.editor.acceptedCharacters = 0
+    verify(english.choose("don't") == "don't", "English replacement available")
+    english.pump()
+    verify(frequency(english, "don't") == 0, "rejected English replacement")
+}
+
+private func verifyEngineRetry() {
+    let host = OrderingHarness(mode: .xiaohe)
+    let retryWorker = DispatchQueue(label: "verify.engine.retry")
+    let retryMain = ControlledMainQueue()
+    var attempts = 0
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let dict = root.appendingPathComponent("shared-assets/dicts/sys_dict.bin").path
+    let retry = InputSessionCoordinator(engineFactory: {
+        attempts += 1
+        if attempts <= 2 { return nil }
+        let native = MigalaCoreBridge(dictPath: dict, userDictPath: host.dictionaryPath)
+        if attempts == 3 { native?.close() }
+        return native
+    }, worker: retryWorker, postToMain: { retryMain.append($0) }, onRender: { _, _ in })
+    retry.start(editor: host.editor)
+    for attempt in 1...3 {
+        retry.accept(.digit(8))
+        retryWorker.sync {}
+        while retryMain.runNext() { retryWorker.sync {} }
+        if attempt < 3 { verify(!retry.state.notice.isEmpty, "engine failure feedback \(attempt)") }
+    }
+    verify(retry.state.composition.preedit == "8" && attempts == 4, "reopen after mode failure")
+    retry.finish()
+    retryWorker.sync {}
+}
+
+private func verifyQueuedCaretChanges() {
+    let editBetween = OrderingHarness(mode: .xiaohe)
+    editBetween.input("vsgo")
+    editBetween.pump()
+    editBetween.editor.before = "变化"
+    editBetween.coordinator.accept(.text("，"))
+    editBetween.pump()
+    verify(editBetween.editor.inserted.isEmpty && editBetween.coordinator.state.composition.active, "stale punctuation does not write")
+    editBetween.coordinator.accept(.text("，"))
+    editBetween.pump()
+    verify(editBetween.editor.before == "变化中国，" && frequency(editBetween, "中国") == 1, "explicit punctuation retry")
+    let staleSpace = OrderingHarness(mode: .xiaohe)
+    staleSpace.input("vsgo")
+    staleSpace.coordinator.accept(.text(" "))
+    staleSpace.editor.before = "新位置"
+    staleSpace.coordinator.textDidChangeExternally()
+    staleSpace.pump()
+    verify(staleSpace.coordinator.state.composition.preedit == "vsgo" && staleSpace.editor.inserted.isEmpty,
+          "preserve pending letters but discard stale space")
+    let pendingCode = OrderingHarness(mode: .xiaohe)
+    pendingCode.input("vsgo")
+    pendingCode.editor.before = "新位置"
+    pendingCode.coordinator.textDidChangeExternally()
+    pendingCode.pump()
+    verify(pendingCode.coordinator.state.composition.preedit == "vsgo" && pendingCode.editor.inserted.isEmpty,
+          "host move during first code key")
+    let movedAfterWrite = OrderingHarness(mode: .xiaohe)
+    movedAfterWrite.input("vsgo")
+    movedAfterWrite.editor.onInsert = { [weak movedAfterWrite] in movedAfterWrite?.editor.after = "发生变化" }
+    movedAfterWrite.coordinator.accept(.text("，"))
+    movedAfterWrite.pump()
+    verify(movedAfterWrite.editor.inserted == ["中国"] && frequency(movedAfterWrite, "中国") == 0,
+          "host moves while inserting, refuse trailing punctuation")
+    let movedAfterRaw = OrderingHarness(mode: .qwertyQuanpin)
+    movedAfterRaw.input("v")
+    movedAfterRaw.pump()
+    movedAfterRaw.editor.onInsert = { [weak movedAfterRaw] in movedAfterRaw?.editor.after = "宿主移动" }
+    movedAfterRaw.coordinator.accept(.text("，"))
+    movedAfterRaw.pump()
+    verify(movedAfterRaw.editor.inserted == ["v"] && !movedAfterRaw.coordinator.state.notice.isEmpty,
+           "host moves while inserting raw pinyin, refuse trailing punctuation")
+    let typed = OrderingHarness(mode: .xiaohe)
+    typed.input("vs")
+    typed.pump()
+    typed.editor.before = "移动"
+    typed.input("go")
+    typed.pump()
+    verify(typed.coordinator.state.composition.preedit == "vsgo" && typed.editor.inserted.isEmpty, "retain fresh keys after move")
+    let leftDocument = OrderingHarness(mode: .xiaohe)
+    leftDocument.input("vsgo")
+    leftDocument.pump()
+    _ = leftDocument.choose()
+    leftDocument.editor.isCurrentDocument = false
+    leftDocument.pump()
+    verify(leftDocument.editor.inserted.isEmpty, "detached selection must not write")
+    leftDocument.editor.isCurrentDocument = true
+    _ = leftDocument.choose()
+    leftDocument.pump()
+    verify(leftDocument.editor.inserted == ["中国"], "recover after transient document mismatch")
+}
+
+private func verifyPrivateTransitions() {
+    let privateBefore = OrderingHarness(mode: .xiaohe)
+    privateBefore.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    privateBefore.coordinator.start(editor: privateBefore.editor)
+    privateBefore.editor.reads = 0
+    privateBefore.coordinator.accept(.switchPanel(MigalaPanels.phrases))
+    privateBefore.coordinator.accept(.text("私密短语"))
+    privateBefore.pump()
+    verify(privateBefore.editor.inserted.isEmpty && privateBefore.editor.reads == 0, "private input suppresses stale Chinese literals")
+    let secret = OrderingHarness(mode: .xiaohe)
+    secret.input("vsgo")
+    secret.pump()
+    _ = secret.choose("中国")
+    secret.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    secret.editor.reads = 0
+    secret.pump()
+    verify(secret.editor.inserted.isEmpty && secret.editor.reads == 0, "route turned private")
+
+    let englishPrivacy = OrderingHarness(mode: .xiaohe)
+    englishPrivacy.coordinator.accept(.switchPanel(MigalaPanels.english))
+    englishPrivacy.coordinator.accept(.text("d"))
+    englishPrivacy.pump()
+    englishPrivacy.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    englishPrivacy.editor.reads = 0
+    englishPrivacy.coordinator.accept(.text("e"))
+    verify(englishPrivacy.editor.reads == 0, "no context after private transition")
+    let changedPrivacy = OrderingHarness(mode: .xiaohe)
+    changedPrivacy.input("v")
+    changedPrivacy.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    changedPrivacy.editor.reads = 0
+    changedPrivacy.pump()
+    verify(changedPrivacy.editor.reads == 0 && !changedPrivacy.coordinator.state.composition.active, "private while decoding")
+    let privateCode = OrderingHarness(mode: .xiaohe)
+    privateCode.input("vsgo")
+    privateCode.pump()
+    privateCode.editor.reads = 0
+    privateCode.editor.route = EditorRoute(privateInput: true)
+    privateCode.coordinator.textDidChangeExternally()
+    privateCode.coordinator.accept(.text("x"))
+    privateCode.pump()
+    verify(privateCode.editor.reads == 0 && privateCode.editor.before == "已有x" && !privateCode.coordinator.state.allowChinese,
+           "private flag overrides default route flags")
+    let password = OrderingHarness(mode: .xiaohe)
+    password.editor.route = EditorRoute(panel: MigalaPanels.english, allowChinese: false, allowLearning: false, privateInput: true)
+    password.coordinator.start(editor: password.editor)
+    password.editor.reads = 0
+    password.coordinator.accept(.switchPanel(MigalaPanels.chinese))
+    password.coordinator.accept(.editCommand(.up))
+    password.coordinator.commitDictation("听写文本")
+    password.pump()
+    verify(password.editor.reads == 0 && password.editor.inserted.isEmpty && !password.coordinator.permitsVoice &&
+          !MigalaPanels.isChinese(password.coordinator.panel), "private panel cannot switch to Chinese")
+}
+
+private func verifySlidingPunctuation() {
+    for window in [16, 48, 64] {
+        let h = OrderingHarness(mode: .t9Shuangpin)
+        let prefix = String(repeating: "前", count: 70)
+        h.editor.before = prefix
+        h.editor.readWindow = window
+        h.coordinator.start(editor: h.editor)
+        h.input("8146")
+        h.coordinator.accept(.text("，"))
+        h.pump()
+        verify(h.editor.before == prefix + "中国，" && frequency(h, "中国") == 1,
+               "sliding \(window) preserves punctuation and confirmed learning")
+    }
+    let h = OrderingHarness(mode: .t9Shuangpin, allowLearning: false)
+    h.editor.readWindow = 48
+    for _ in 0..<22 {
+        h.input("8146")
+        h.coordinator.accept(.text("，"))
+        h.coordinator.accept(.switchPanel(MigalaPanels.number))
+        h.coordinator.accept(.text("3"))
+        h.coordinator.accept(.backspace)
+        h.coordinator.accept(.returnPanel)
+        h.pump()
+    }
+    verify(h.editor.before == "已有" + String(repeating: "中国，", count: 22), "rolling 48-character boundary")
+}
+
+private func verifyRapidMixedInput() {
+    let h = OrderingHarness(mode: .xiaohe, allowLearning: false)
+    h.worker.suspend()
+    for _ in 0..<60 {
+        h.input("vsgo")
+        h.coordinator.accept(.text(" "))
+        h.coordinator.accept(.text("，"))
+        h.coordinator.accept(.switchPanel(MigalaPanels.number))
+        h.coordinator.accept(.text("1"))
+        h.coordinator.accept(.text("2"))
+        h.coordinator.accept(.backspace)
+        h.coordinator.accept(.returnPanel)
+    }
+    h.worker.resume()
+    h.pump(limit: 660)
+    verify(h.editor.before == "已有" + String(repeating: "中国，1", count: 60) && h.editor.deletionCount == 60,
+           "660 rapid mixed actions preserve exact text and order")
+    print("  PASS 660 rapid mixed actions")
+}
+
+func verifySharedDailyInputs() {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let data = root.appendingPathComponent("crates/migala-core/tests/data")
+    let daily = try! String(contentsOf: data.appendingPathComponent("daily.tsv"), encoding: .utf8).split(separator: "\n")
+    let extended = try! String(contentsOf: data.appendingPathComponent("extended.tsv"), encoding: .utf8).split(separator: "\n")
+    verify(daily.count == 35, "shared daily input count")
+    verify(extended.count == 92, "shared extended input count")
+    let sets = [("daily", daily), ("train", extended.filter { $0.hasSuffix("\ttrain") }),
+                ("holdout", extended.filter { $0.hasSuffix("\tholdout") })]
+    for (dataset, lines) in sets {
+        if dataset != "daily" { verify(lines.count == 46, "extended split \(dataset)") }
+        verifyCandidateSet(lines, dataset: dataset, root: root)
+    }
+}
+
+private func verifyCandidateSet(_ lines: [Substring], dataset: String, root: URL) {
+    let dictionary = root.appendingPathComponent("shared-assets/dicts/sys_dict.bin").path
+    let modes: [String: MigalaInputMode] = ["q": .qwertyQuanpin, "abbr": .qwertyQuanpin, "mix": .qwertyQuanpin,
+                                            "t": .t9Quanpin, "s": .t9Shuangpin, "x": .xiaohe, "f": .fourteenQuanpin]
+    let categories: Set<String> = ["digraph", "initial", "mix", "collision"]
+    let daily = dataset == "daily"
+    var top = 0
+    var topFive = 0
+    var missing = [String]()
+    for line in lines {
+        let fields = line.split(separator: "\t").map(String.init)
+        guard fields.count == (daily ? 3 : 4),
+              let mode = daily ? modes[fields[0]] : (categories.contains(fields[0]) ? MigalaInputMode.qwertyQuanpin : nil) else {
+            verify(false, "Malformed daily input \(line)")
+            return
+        }
+        let keys = fields[1]
+        let target = fields[2]
+        let h = OrderingHarness(mode: mode, allowLearning: false)
+        h.editor.before = ""
+        h.coordinator.start(editor: h.editor)
+        let native = MigalaCoreBridge(dictPath: dictionary, userDictPath: h.directory.appendingPathComponent("reference.tsv").path)!
+        verify(native.setMode(mode), "native mode \(line)")
+        for key in keys { verify(native.inputKeyDeferred(key), "native key \(key) for \(line)") }
+        h.input(keys)
+        h.pump()
+        let candidates = h.coordinator.state.composition.candidates
+        let reference = native.snapshot()!.composition.candidates
+        verify(!reference.isEmpty && candidates == reference, "coordinator candidate ordering \(line)")
+        // Compare actual first-choice delivery even if the dictionary misses the intended word.
+        let rank = reference.firstIndex { $0.text == target }
+        let index = rank ?? 0
+        if rank == nil {
+            if daily { verify(false, "missing daily target \(line)") }
+            missing.append("\(keys) → \(reference[index].text) (expected \(target))")
+        }
+        if rank == 0 { top += 1 }
+        if let rank, rank < 5 { topFive += 1 }
+        let firstFive = candidates.prefix(5).map(\.text)
+        if keys == "zsh" {
+            verify(firstFive.contains("这是") && firstFive.contains("早上好"), "zsh first five")
+        }
+        if keys == "dakaigps" { verify(candidates.first?.text == "打开GPS", "mixed GPS first choice") }
+        let position = rank.map { $0 + 1 } ?? 0
+        let steps = position == 0 ? 0 : keys.count + 1 + (position > 5 ? 1 : 0)
+        print(["TSV", dataset, fields[0], keys, target, String(position), String(steps), firstFive.joined(separator: "|")].joined(separator: "\t"))
+        verify(native.selectCandidateDeferred(index), "native selection \(line)")
+        let result = native.snapshot()
+        verify(result?.committedText == reference[index].text, "native commit \(line)")
+        if rank != nil { verify(result?.composition.active == false, "unconsumed daily input \(line)") }
+        h.coordinator.accept(.select(index: index, candidate: candidates[index]))
+        h.pump()
+        verify(h.editor.inserted == [reference[index].text] && h.editor.before == result?.committedText &&
+               h.coordinator.state.composition.preedit == result?.composition.preedit,
+               "daily coordinator commit \(line)")
+    }
+    if daily {
+        verify(missing.isEmpty, "missing daily targets \(missing)")
+        verify(top >= 28 && topFive == 35, "daily first and top-five choices")
+    }
+    print("  PASS \(lines.count) shared \(dataset) inputs, \(top) first choices, \(topFive) top five, native rank and commit, missing \(missing)")
+}
+
+private func verifyUnreadableBursts() {
+    let h = OrderingHarness(mode: .xiaohe)
+    h.editor.unreadable = true
+    h.coordinator.start(editor: h.editor)
+    h.editor.onInsert = { [weak h] in h?.coordinator.textDidChangeExternally() }
+    h.pump()
+    h.coordinator.accept(.backspace)
+    h.coordinator.accept(.mixed("A"))
+    h.coordinator.accept(.mixed("7"))
+    h.coordinator.accept(.text("，"))
+    h.input("vsgo")
+    h.pump()
+    verify(h.choose("中国") == "中国", "unreadable host candidate")
+    h.pump()
+    verify(h.editor.before == "已A7，中国" && h.editor.deletionCount == 1 &&
+           h.editor.inserted == ["A", "7", "，", "中国"], "unreadable host after backspace, exact dispatches")
+    verify(h.coordinator.state.notice.isEmpty && frequency(h, "中国") == 0, "unreadable host no learning or blocked input")
+
+    // Hold the worker so each key after the first letter is queued behind pending decoding.
+    h.worker.suspend()
+    for _ in 0..<64 {
+        h.input("vsgo")
+        h.coordinator.accept(.text(" "))
+        h.coordinator.accept(.mixed("X"))
+        h.coordinator.accept(.backspace)
+        h.coordinator.accept(.mixed("B"))
+        h.coordinator.accept(.mixed("8"))
+        h.coordinator.accept(.text("！"))
+    }
+    h.worker.resume()
+    h.pump(limit: 1280)
+    verify(h.editor.before == "已A7，中国" + String(repeating: "中国B8！", count: 64), "640 unreadable host actions")
+    let writes = Array(repeating: ["中国", "X", "B", "8", "！"], count: 64).flatMap { $0 }
+    verify(h.editor.deletionCount == 65 && h.editor.inserted.dropFirst(4).elementsEqual(writes), "unreadable host exactly once")
+    verify(frequency(h, "中国") == 0 && h.coordinator.state.notice.isEmpty, "no learning while unreadable")
+    h.worker.suspend()
+    h.input("vsgo")
+    h.coordinator.accept(.text("，"))
+    h.coordinator.accept(.mixed("C"))
+    let other = VerifyMockEditor()
+    h.coordinator.start(editor: other)
+    h.worker.resume()
+    h.pump()
+    verify(other.inserted.isEmpty && h.editor.inserted.count == writes.count + 4, "cancel pending writes on editor change")
+    print("  PASS unreadable host backspace, letter, digit, punctuation, candidate, 640 queued operations, document switch")
+}
+
+private func verifyReadingTouches() {
+    let h = OrderingHarness(mode: .fourteenXiaohe, allowLearning: false)
+    let layout = KeyboardLayoutEngine()
+    let panel = h.coordinator.panel
+    var viewport = CandidateViewport()
+    func render() -> [LayoutKey] {
+        let keys = layout.build(panel: panel, width: 320, height: 266, state: h.coordinator.state,
+                                expanded: viewport.expanded, sideOffset: viewport.sideOffset,
+                                stripOffset: viewport.stripOffset, gridOffset: viewport.gridOffset,
+                                candidateWidth: { _ in 56 })
+        viewport.constrain(to: layout)
+        return keys
+    }
+    func tap(_ label: String) {
+        let keys = render()
+        guard let key = keys.first(where: { $0.label == label }),
+              let hit = KeyboardLayoutEngine.hitTest(CGPoint(x: key.bounds.midX, y: key.bounds.midY), in: keys),
+              hit == key else {
+            verify(false, "Expected 320 pt target \(label)")
+            return
+        }
+        if hit.control == "readings" {
+            viewport.toggle()
+            return
+        }
+        guard let action = hit.action else { verify(false, "Inactive \(label)"); return }
+        let before = h.coordinator.state
+        viewport.willSend(action, mode: .fourteenXiaohe)
+        h.coordinator.accept(action)
+        h.pump()
+        viewport.update(from: before, panel: panel, to: h.coordinator.state, panel: h.coordinator.panel)
+    }
+    for label in ["BN", "UI", "GH", "CV", "选音 ▾", "ni"] { tap(label) }
+    verify(!viewport.expanded && h.coordinator.state.composition.locks[0] == "ni" && h.editor.inserted.isEmpty,
+           "reading touch locks without committing")
+    tap("你好")
+    verify(h.editor.inserted == ["你好"] && viewport == CandidateViewport(), "14-key target commits once")
+    print("  PASS 320 pt 14-key hits, reading lock and candidate commit")
+}
+
+private func verifyPartialSelectionViewport() {
+    let h = OrderingHarness(mode: .xiaohe)
+    h.input("vsgo")
+    h.pump()
+    let before = h.coordinator.state
+    var viewport = CandidateViewport()
+    viewport.toggle()
+    let layout = KeyboardLayoutEngine()
+    _ = layout.build(panel: h.coordinator.panel, width: 320, height: 266, state: before, expanded: true,
+                     candidateWidth: { _ in 56 })
+    viewport.scroll(.gridScroll, by: -95, in: layout)
+    viewport.scroll(.stripScroll, by: -38, in: layout)
+    _ = h.choose("中")
+    h.pump()
+    let after = h.coordinator.state
+    let panel = h.coordinator.panel
+    verify(after.composition.preedit == "go" && after.partialSelectionId != before.partialSelectionId,
+           "engine partial selection distinguished from deletion")
+    viewport.update(from: before, panel: panel, to: after, panel: panel)
+    verify(viewport.gridOffset == 95 && viewport.stripOffset == 38, "engine preserves partial viewport")
+    h.coordinator.accept(.backspace)
+    h.pump()
+    viewport.update(from: after, panel: panel, to: h.coordinator.state, panel: panel)
+    verify(viewport == CandidateViewport(), "backspace after partial selection resets both offsets")
+    print("  PASS real partial selection keeps candidate position until next backspace")
+}
+
 func verifyCoordinatorOrdering() {
+    verifyReadingTouches()
+    verifyPartialSelectionViewport()
+    verifyUnreadableBursts()
+    verifySlidingPunctuation()
+    verifyCommitRecovery()
+    verifyCompositionKeys()
+    verifyLearningReadback()
+    verifyEngineRetry()
+    verifyQueuedCaretChanges()
+    verifyPrivateTransitions()
+    print("  PASS position rollback, native selection, engine retry, exact learning and nil edges")
+    verifyRapidMixedInput()
     verifyComposedPeriod()
     verifySymbolInput()
     verifyCursorDrag()

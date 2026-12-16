@@ -2,6 +2,28 @@ import Foundation
 import MigalaCoreKit
 import MigalaJumpFreeVoice
 
+public enum VoiceCaptureCommand: Equatable {
+    case start(VoiceIpcMode), finish, cancel, bootstrap, ignore
+
+    public static func resolve(_ action: KeyboardAction, recording: VoiceIpcMode?, stopping: Bool,
+                               finalizing: Bool) -> VoiceCaptureCommand {
+        switch action {
+        case .voiceCancel: return .cancel
+        case .voiceBootstrap: return .bootstrap
+        default: break
+        }
+        guard !stopping && !finalizing else { return .ignore }
+        switch action {
+        case .voice: return recording == nil ? .start(.dictation) : .finish
+        case .voiceHold:
+            if recording == .dictation { return .finish }
+            return recording == nil ? .start(.pushToTalk) : .ignore
+        case .voiceRelease: return recording == .pushToTalk ? .finish : .ignore
+        default: return .ignore
+        }
+    }
+}
+
 #if canImport(WebKit) && canImport(UIKit) && os(iOS)
 import AVFoundation
 import os
@@ -68,7 +90,7 @@ final class InKeyboardVoiceController {
     }
 
     var isSessionActive: Bool {
-        activeRunId != nil
+        VoiceCapturePolicy.isSessionActive(recording: activeRunId, finalizing: finalizingRunId)
     }
 
     func attachExistingCaptureIfAuthorized() {
@@ -95,44 +117,18 @@ final class InKeyboardVoiceController {
     }
 
     func handle(_ action: KeyboardAction) {
-        switch action {
-        case .voiceDown:
-            // Do NOT open the microphone on mere touch-down so accidental taps never flash the mic dot;
-            // short-tap `.voice` or 220ms/260ms `.voiceHold` opens it cleanly on demand!
-            break
-
-        case .voice:
-            if activeRunId != nil && !isStopping {
-                finishCurrentSession()
-                return
-            }
-            guard !isStopping else { return }
-            startCaptureSession(mode: .dictation)
-
-        case .voiceHold:
-            if activeMode == .dictation, activeRunId != nil, !isStopping {
-                finishCurrentSession()
-                return
-            }
-            guard activeRunId == nil, !isStopping else { return }
-            startCaptureSession(mode: .pushToTalk)
-
-        case .voiceRelease:
-            if activeMode == .pushToTalk, activeRunId != nil, !isStopping {
-                finishCurrentSession()
-            }
-
-        case .voiceCancel:
-            cancelActiveSession()
-
-        case .voiceBootstrap:
+        switch VoiceCaptureCommand.resolve(action, recording: activeMode, stopping: isStopping,
+                                           finalizing: finalizingRunId != nil) {
+        case .start(let mode): startCaptureSession(mode: mode)
+        case .finish: finishCurrentSession()
+        case .cancel: cancelActiveSession()
+        case .bootstrap:
             if let url = URL(string: "migalaime://voice-permissions") {
                 onOpenBootstrapURL(url)
             }
             onUiUpdate(.hidden)
 
-        default:
-            break
+        case .ignore: break
         }
     }
 
@@ -329,6 +325,11 @@ final class InKeyboardVoiceController {
                 message: isPerm ? "需要授权麦克风权限" : "无法打开麦克风（请检查是否有通话占用）",
                 needsBootstrap: isPerm
             )
+
+        case .offlineRuleFailure:
+            Self.sharedCapture?.tearDown()
+            Self.sharedCapture = nil
+            failSession(message: "离线保护规则加载失败，请重新点按麦克风", needsBootstrap: false)
 
         case .processTerminated:
             Self.sharedCapture?.tearDown()

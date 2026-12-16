@@ -136,13 +136,10 @@ public final class KeyboardCanvasView: UIView {
     public private(set) var keys: [LayoutKey] = []
     private var modeMenu: [LayoutKey] = []
     private var lastSize = CGSize.zero
-    private var expanded = false
+    private var viewport = CandidateViewport()
     private var shiftState: KeyboardShiftState = .lower
     private var lastShiftTapTime: TimeInterval = 0
     private var symbolTab = 0
-    private var sideOffset: CGFloat = 0
-    private var stripOffset: CGFloat = 0
-    private var gridOffset: CGFloat = 0
     private var preeditSegments: [PreeditFormatter.Segment] = []
     private var preeditSlotWidths: [CGFloat] = []
     private var pendingInitialLabel: String = ""
@@ -269,27 +266,7 @@ public final class KeyboardCanvasView: UIView {
             return
         }
 
-        if oldState.composition.candidates != state.composition.candidates || oldState.predictions != state.predictions {
-            stripOffset = 0
-            gridOffset = 0
-        }
-        let parityChanged = (oldState.composition.digits.count % 2) != (state.composition.digits.count % 2)
-        if oldState.composition.pinyinChoices != state.composition.pinyinChoices
-            || oldState.composition.active != state.composition.active
-            || parityChanged {
-            sideOffset = 0
-        }
-        let old = oldState.composition
-        let next = state.composition
-        let appended = next.digits.count > old.digits.count && next.digits.starts(with: old.digits)
-        if expanded && MigalaPanels.isChinese(previousPanel) && (panelChanged || old.locks != next.locks
-            || oldState.settings.chineseMode != state.settings.chineseMode || oldState.voiceStatus != state.voiceStatus
-            || (!appended && (old.digits != next.digits || old.preedit != next.preedit))) {
-            resetCandidateControls()
-        }
-        if state.composition.candidates.isEmpty {
-            expanded = false
-        }
+        viewport.update(from: oldState, panel: previousPanel, to: state, panel: panel)
         recomputePreeditMetrics()
         rebuildKeys()
         setNeedsDisplay()
@@ -307,14 +284,7 @@ public final class KeyboardCanvasView: UIView {
         modeMenu = []
         cancelTimers()
         activePress = nil
-        resetCandidateControls()
-    }
-
-    private func resetCandidateControls() {
-        expanded = false
-        stripOffset = 0
-        gridOffset = 0
-        sideOffset = 0
+        viewport = CandidateViewport()
     }
 
     public override func layoutSubviews() {
@@ -365,17 +335,18 @@ public final class KeyboardCanvasView: UIView {
             width: bounds.width,
             height: bounds.height,
             state: uiState,
-            expanded: expanded,
+            expanded: viewport.expanded,
             shift: shiftState,
             symbolTab: symbolTab,
-            sideOffset: sideOffset,
-            stripOffset: stripOffset,
-            gridOffset: gridOffset,
+            sideOffset: viewport.sideOffset,
+            stripOffset: viewport.stripOffset,
+            gridOffset: viewport.gridOffset,
             preeditSlotWidths: preeditSlotWidths,
             candidateWidth: { word in
                 (word as NSString).size(withAttributes: [.font: candFont]).width + 22
             }
         )
+        viewport.constrain(to: layoutEngine)
     }
 
     // MARK: - Palette (`KeyboardView.kt` 1:1 Surface Tokens)
@@ -481,9 +452,7 @@ public final class KeyboardCanvasView: UIView {
     // MARK: - CoreGraphics Drawing (`KeyboardView.onDraw` 1:1 Parity)
 
     private var activeArea: CGRect {
-        let side = uiState.settings.oneHanded
-        let gap = side != .off && bounds.width >= 260 ? bounds.width * 0.18 : 0
-        return CGRect(x: side == .right ? gap : 0, y: 0, width: bounds.width - gap, height: bounds.height)
+        layoutEngine.activeArea(size: bounds.size, side: uiState.settings.oneHanded)
     }
 
     public override func draw(_ rect: CGRect) {
@@ -748,19 +717,14 @@ public final class KeyboardCanvasView: UIView {
 
     private func drawKey(ctx: CGContext, key: LayoutKey, p: Palette) {
         if key.control == "readings" {
-            drawLabel(key.label, in: key.bounds, size: 10, color: p.accent, bold: true, shrink: true)
+            if activePress?.key == key && activePress?.leftBounds == false {
+                UIBezierPath(roundedRect: key.bounds.insetBy(dx: 2, dy: 3), cornerRadius: 7).fill(with: p.pressed)
+            }
+            drawLabel(key.label, in: key.bounds, size: KeyboardLayoutEngine.readingFontSize, color: p.accent, bold: true)
             return
         }
         guard key.control != "candidate_grid_background" else { return }
-        var visualBounds = key.bounds
-        // Keep full 0..50pt touch bounds for Chinese header candidates & expand button, while shifting
-        // their visual box below the 14pt compact pinyin strip (`14..50pt` = `36pt` clean visual box)
-        if MigalaPanels.isChinese(panel) && uiState.composition.active && uiState.voiceStatus.isEmpty
-            && visualBounds.minY == 0 && visualBounds.maxY == layoutEngine.headerHeight
-            && (key.gesture == .stripScroll || key.control == "expand" || key.action == .clear) {
-            visualBounds.origin.y = layoutEngine.preeditHeight
-            visualBounds.size.height = max(0, layoutEngine.headerHeight - layoutEngine.preeditHeight)
-        }
+        let visualBounds = layoutEngine.visualBounds(for: key, panel: panel, state: uiState)
         var keyRect = visualBounds
         let down = activePress.map {
             !$0.leftBounds && $0.key.bounds == key.bounds && $0.key.action == key.action && $0.key.control == key.control
@@ -833,9 +797,7 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if !key.plain {
-            let insetX: CGFloat = (key.control == "phrase_item") ? 2.0 : 2.6
-            let insetY: CGFloat = (key.control == "phrase_item") ? 2.0 : 3.2
-            keyRect = keyRect.insetBy(dx: insetX, dy: insetY)
+            keyRect = key.keycap
             let radius = theme.keyCornerRadiusPt
             UIBezierPath(roundedRect: keyRect.offsetBy(dx: 0, dy: theme.keyShadowAlpha), cornerRadius: radius).fill(with: p.shadow)
 
@@ -947,7 +909,7 @@ public final class KeyboardCanvasView: UIView {
                     drawMicrophone(ctx: ctx, bounds: keyRect, scale: scale, color: scale < 1.0 ? p.muted : p.foreground)
                 }
             } else if key.control == "mode_icon" {
-                drawInputModeIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
+                drawInputModeIcon(ctx: ctx, bounds: visualBounds, color: down ? p.accent : p.muted)
             } else if key.control == "tool_phrases" {
                 drawPhrasesIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.control == "tool_edit" {
@@ -964,7 +926,7 @@ public final class KeyboardCanvasView: UIView {
             } else if key.control == "globe_switch" {
                 drawGlobeIcon(ctx: ctx, bounds: key.bounds, color: down ? p.accent : p.muted)
             } else if key.plain && key.control == "expand" {
-                drawChevronIcon(ctx: ctx, bounds: visualBounds, up: expanded, color: down ? p.accent : p.muted)
+                drawChevronIcon(ctx: ctx, bounds: visualBounds, up: viewport.expanded, color: down ? p.accent : p.muted)
             } else if key.action == .backspace {
                 drawBackspaceIcon(ctx: ctx, bounds: keyRect, color: p.foreground)
             } else {
@@ -1563,62 +1525,24 @@ public final class KeyboardCanvasView: UIView {
             return
         }
 
-        let stepDx = pt.x - press.lastPoint.x
-        let stepDy = pt.y - press.lastPoint.y
-
         switch press.key.gesture {
-        case .sideScroll:
-            if !press.dragged {
-                let outX = pt.x < press.key.bounds.minX - 24 || pt.x > press.key.bounds.maxX + 24
-                if press.leftBounds != outX {
-                    press.leftBounds = outX
-                    setNeedsDisplay()
-                }
-            }
-            if abs(dy) > 12 || press.dragged {
-                press.dragged = true
-                press.leftBounds = false
-                press.lastPoint = pt
-                sideOffset = min(max(sideOffset - stepDy, 0), layoutEngine.sideLimit)
-                rebuildKeys()
-                setNeedsDisplay()
-            }
-        case .stripScroll:
-            if !press.dragged {
-                let outY = pt.y < -18 || pt.y > press.key.bounds.maxY + 22
-                if press.leftBounds != outY {
-                    press.leftBounds = outY
-                    if outY { candidateLongPressItem?.cancel() }
-                    setNeedsDisplay()
-                }
-            }
-            if abs(dx) > 12 || press.dragged {
+        case .sideScroll, .stripScroll, .gridScroll:
+            switch CandidateDrag.resolve(key: press.key, start: press.startPoint, previous: press.lastPoint,
+                                         current: pt, dragging: press.dragged) {
+            case .tap(let inside):
+                let outside = !inside
+                guard press.leftBounds != outside else { return }
+                press.leftBounds = outside
+                if outside { candidateLongPressItem?.cancel() }
+            case .scroll(let delta):
                 press.dragged = true
                 press.leftBounds = false
                 press.lastPoint = pt
                 cancelTimers()
-                stripOffset = min(max(stripOffset - stepDx, 0), layoutEngine.stripLimit)
+                viewport.scroll(press.key.gesture, by: delta, in: layoutEngine)
                 rebuildKeys()
-                setNeedsDisplay()
             }
-        case .gridScroll:
-            if !press.dragged {
-                let outX = pt.x < press.key.bounds.minX - 24 || pt.x > press.key.bounds.maxX + 24
-                if press.leftBounds != outX {
-                    press.leftBounds = outX
-                    if outX { candidateLongPressItem?.cancel() }
-                    setNeedsDisplay()
-                }
-            }
-            if abs(dy) > 12 || press.dragged {
-                press.dragged = true
-                press.leftBounds = false
-                press.lastPoint = pt
-                cancelTimers()
-                gridOffset = min(max(gridOffset - stepDy, 0), layoutEngine.gridLimit)
-                rebuildKeys()
-                setNeedsDisplay()
-            }
+            setNeedsDisplay()
         case .cursorAndSpaceVoice:
             if abs(dx) > 10 || press.dragged {
                 press.dragged = true
@@ -1715,8 +1639,7 @@ public final class KeyboardCanvasView: UIView {
         guard !press.leftBounds else { return }
 
         if key.control == "expand" || key.control == "readings" {
-            expanded.toggle()
-            gridOffset = 0
+            viewport.toggle()
             rebuildKeys()
             return
         }
@@ -1743,14 +1666,9 @@ public final class KeyboardCanvasView: UIView {
         }
 
         if let action = key.action {
-            if case .lock = action, expanded, uiState.settings.chineseMode.isFourteen {
-                resetCandidateControls()
-                rebuildKeys()
-            }
-            if case .select = action, expanded {
-                expanded = false
-                gridOffset = 0
-            }
+            let wasExpanded = viewport.expanded
+            viewport.willSend(action, mode: uiState.settings.chineseMode)
+            if viewport.expanded != wasExpanded { rebuildKeys() }
             onAction?(action)
             if shiftState == .once, case .text = action {
                 shiftState = .lower
@@ -1758,29 +1676,24 @@ public final class KeyboardCanvasView: UIView {
             } else if shiftState == .once, case .pinyin = action {
                 shiftState = .lower
                 rebuildKeys()
-            } else if case .select = action {
-                rebuildKeys()
             }
         }
     }
 
     private func hitTestKey(at point: CGPoint) -> LayoutKey? {
-        for key in keys.reversed() {
-            if let clip = key.clip, !clip.contains(point) { continue }
-            if key.bounds.contains(point) {
-                return key
-            }
-        }
-        return nil
+        guard bounds.contains(point) else { return nil }
+        return KeyboardLayoutEngine.hitTest(point, in: keys)
     }
 
-    private func scheduleBackspaceRepeat() {
-        onAction?(.backspace)
+    private func scheduleBackspaceRepeat(after repeats: Int = 0) {
         backspaceTimer?.invalidate()
-        backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.42, repeats: false) { [weak self] _ in
-            self?.backspaceTimer = Timer.scheduledTimer(withTimeInterval: 0.065, repeats: true) { [weak self] _ in
-                self?.onAction?(.backspace)
-            }
+        guard let press = activePress, press.key.gesture == .backspace else { return }
+        onAction?(.backspace)
+        guard activePress === press else { return }
+        let delay = KeyboardLayoutEngine.repeatDelay(after: repeats)
+        backspaceTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self, weak press] _ in
+            guard let self, let press, self.activePress === press, press.session == self.uiState.sessionId else { return }
+            self.scheduleBackspaceRepeat(after: repeats + 1)
         }
     }
 

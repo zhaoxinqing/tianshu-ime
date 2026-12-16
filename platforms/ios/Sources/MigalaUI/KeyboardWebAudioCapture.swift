@@ -28,6 +28,7 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         case samples([Int16], rmsPeak: Int)
         case stopped
         case failed(String)
+        case offlineRuleFailure
         case processTerminated
     }
 
@@ -37,9 +38,7 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     var onEvent: ((Event) -> Void)?
 
     private let webView: WKWebView
-    private var isPageLoaded = false
-    private var isContentRuleReady = false
-    private var pendingStart = false
+    private var readiness = VoiceCaptureReadiness()
 
     init(host: UIView) {
         let config = WKWebViewConfiguration()
@@ -65,20 +64,24 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
 
     private func installOfflineRuleListAndLoadPage() {
         guard let store = WKContentRuleListStore.default() else {
-            isContentRuleReady = true
-            webView.loadHTMLString(Self.inlineCaptureHTML, baseURL: Self.localOriginURL)
+            readiness.finishInstallation(success: false)
             return
         }
         store.compileContentRuleList(
             forIdentifier: "org.zacard.migalaime.offline-lock",
             encodedContentRuleList: Self.blockAllRulesJSON
-        ) { [weak self] ruleList, _ in
+        ) { [weak self] ruleList, error in
             Task { @MainActor in
                 guard let self else { return }
-                if let ruleList {
-                    self.webView.configuration.userContentController.add(ruleList)
+                guard VoiceCapturePolicy.canLoad(hasStore: true, hasRule: ruleList != nil, failed: error != nil),
+                      let ruleList else {
+                    if self.readiness.finishInstallation(success: false) {
+                        self.onEvent?(.offlineRuleFailure)
+                    }
+                    return
                 }
-                self.isContentRuleReady = true
+                self.webView.configuration.userContentController.add(ruleList)
+                self.readiness.finishInstallation(success: true)
                 self.webView.loadHTMLString(Self.inlineCaptureHTML, baseURL: Self.localOriginURL)
             }
         }
@@ -91,27 +94,27 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
     }
 
     func detach() {
-        pendingStart = false
+        readiness.cancelStart()
         webView.removeFromSuperview()
     }
 
     func start() {
-        guard isPageLoaded && isContentRuleReady else {
-            pendingStart = true
-            return
+        switch readiness.requestStart() {
+        case .wait: return
+        case .fail: onEvent?(.offlineRuleFailure)
+        case .record: webView.evaluateJavaScript("tianshuStart()", completionHandler: nil)
         }
-        webView.evaluateJavaScript("tianshuStart()", completionHandler: nil)
     }
 
     func stop(immediate: Bool = false) {
-        pendingStart = false
-        guard isPageLoaded else { return }
+        readiness.cancelStart()
+        guard readiness.ready else { return }
         webView.evaluateJavaScript("tianshuStop(\(immediate ? "true" : "false"))", completionHandler: nil)
     }
 
     func tearDown() {
         onEvent = nil
-        pendingStart = false
+        readiness.cancelStart()
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -126,28 +129,21 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        if let url = navigationAction.request.url {
-            let absStr = url.absoluteString
-            if absStr == "about:blank" || absStr.hasPrefix("https://keyboard.tianshu.local") {
-                decisionHandler(.allow)
-                return
-            }
+        if readiness.installed && VoiceCapturePolicy.allowsNavigation(navigationAction.request.url) {
+            decisionHandler(.allow)
+            return
         }
         decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isPageLoaded = true
+        let shouldStart = readiness.pageLoaded()
         onEvent?(.loaded)
-        if pendingStart {
-            pendingStart = false
-            start()
-        }
+        if shouldStart { start() }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        isPageLoaded = false
-        pendingStart = false
+        readiness.terminated()
         onEvent?(.processTerminated)
     }
 
@@ -160,7 +156,8 @@ final class KeyboardWebAudioCapture: NSObject, WKNavigationDelegate, WKUIDelegat
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        if type == .microphone && origin.host == "keyboard.tianshu.local" {
+        if readiness.permitsMicrophone(mainFrame: frame.isMainFrame, microphone: type == .microphone,
+                                       scheme: origin.protocol, host: origin.host, port: origin.port) {
             decisionHandler(.grant)
         } else {
             decisionHandler(.deny)

@@ -33,6 +33,20 @@ public struct LayoutKey: Equatable, Sendable {
     public let typoHighlight: Bool
     public let clip: CGRect?
 
+    public var keycap: CGRect {
+        if plain { return bounds }
+        if control == "phrase_item" { return bounds.insetBy(dx: 2, dy: 2) }
+        return bounds.insetBy(dx: 2.6, dy: 3.2)
+    }
+
+    fileprivate var isCodeKey: Bool {
+        switch action {
+        case .digit: return true
+        case .pinyin(let letter): return letter != "'"
+        default: return false
+        }
+    }
+
     public init(
         label: String,
         bounds: CGRect,
@@ -201,6 +215,76 @@ public final class KeyboardLayoutEngine {
         }
     }
 
+    public static let readingFontSize: CGFloat = 15
+
+    public func visualBounds(for key: LayoutKey, panel: String, state: KeyboardUiState) -> CGRect {
+        guard MigalaPanels.isChinese(panel), state.composition.active, state.voiceStatus.isEmpty,
+              key.bounds.minY == 0, key.bounds.maxY == headerHeight,
+              key.gesture == .stripScroll || key.control == "expand" || key.control == "mode_icon" || key.action == .clear else {
+            return key.bounds
+        }
+        return CGRect(x: key.bounds.minX, y: preeditHeight, width: key.bounds.width, height: headerHeight - preeditHeight)
+    }
+
+    public func activeArea(size: CGSize, side: OneHandedMode) -> CGRect {
+        let width = side != .off && size.width >= 260 * pt ? size.width * 0.82 : size.width
+        return CGRect(x: side == .right ? size.width - width : 0, y: 0, width: width, height: size.height)
+    }
+
+    public static func hitTest(_ point: CGPoint, in keys: [LayoutKey]) -> LayoutKey? {
+        let cell = keys.last { $0.bounds.contains(point) && $0.clip?.contains(point) != false }
+        if let cell, cell.plain || cell.keycap.contains(point) { return cell }
+
+        // A narrow symbol key can borrow the adjacent insets, but never a cap.
+        if let cell, cell.control == "space_key" || cell.action == .switchPanel(MigalaPanels.number),
+           let symbol = keys.first(where: { $0.action == .switchPanel(MigalaPanels.symbols) }),
+           symbol.bounds.width < 44, point.y >= symbol.bounds.minY, abs(point.x - symbol.bounds.midX) <= 22 {
+            return symbol
+        }
+
+        // Preserve visible caps and the gutter. In the gaps use the distance to
+        // the drawn rectangle, including adjacent rows of a staggered keyboard.
+        var nearest: LayoutKey?
+        var best = CGFloat.infinity
+        var inCodeArea = false
+        var rowBounds = CGRect.null
+        for key in keys where key.isCodeKey {
+            let cap = key.keycap
+            let dx = max(0, cap.minX - point.x, point.x - cap.maxX)
+            let dy = max(0, cap.minY - point.y, point.y - cap.maxY)
+            let distance = dx * dx + dy * dy
+            if distance < best || (distance == best && key == cell) {
+                nearest = key
+                best = distance
+            }
+            // Include the opposing half of a seam, stopping at the adjacent cap.
+            // Only staggered rows leave an unoccupied horizontal margin.
+            let row = key.bounds
+            rowBounds = rowBounds.union(row)
+            if row.insetBy(dx: -2.6, dy: -3.2).contains(point) { inCodeArea = true }
+        }
+        if point.y >= rowBounds.minY && point.y < rowBounds.maxY {
+            if inCodeArea && cell != nil { return nearest }
+            // Extend the middle-row margins across the seam above the bottom row.
+            let seamEnd = rowBounds.maxY - rowBounds.height / 3 + 3.2
+            if rowBounds.contains(point) && (cell == nil || point.y < seamEnd) { return nearest }
+        }
+        // English has the same half-key margins beside its middle row.
+        return cell ?? keys.first { key in
+            guard case .text = key.action, key.clip == nil, key.label.count == 1,
+                  key.label.first?.isLetter == true else { return false }
+            return key.bounds.insetBy(dx: -key.bounds.width / 2, dy: 0).contains(point)
+        }
+    }
+
+    public static func repeatDelay(after repeats: Int) -> TimeInterval {
+        switch repeats {
+        case 0: return 0.42
+        case 1..<12: return 0.065
+        default: return 0.04
+        }
+    }
+
     public func initials(for digit: Int, state: KeyboardUiState) -> [String] {
         let raw: String
         if let hints = state.schemeHints, digit >= 0 && digit < hints.digits.count {
@@ -232,9 +316,9 @@ public final class KeyboardLayoutEngine {
         stripLimit = 0
         gridLimit = 0
         let oneHanded = state.settings.oneHanded
-        let useOneHanded = oneHanded != .off && width >= 260 * pt
-        let activeWidth = useOneHanded ? width * 0.82 : width
-        let offsetX = (useOneHanded && oneHanded == .right) ? (width - activeWidth) : 0
+        let area = activeArea(size: CGSize(width: width, height: height), side: oneHanded)
+        let activeWidth = area.width
+        let offsetX = area.minX
 
         if !state.voiceStatus.isEmpty {
             buildVoicePanel(width: activeWidth, height: height, state: state)
@@ -298,7 +382,7 @@ public final class KeyboardLayoutEngine {
             }
         }
 
-        if useOneHanded {
+        if activeWidth < width {
             let gutterLeft = oneHanded == .left ? activeWidth : 0
             let gutterRight = oneHanded == .left ? width : offsetX
             keys.append(LayoutKey(
@@ -362,10 +446,13 @@ public final class KeyboardLayoutEngine {
     // MARK: - Top Toolbar & Chinese Header
 
     private func buildToolbar(width: CGFloat, state: KeyboardUiState) {
-        let padX = 5 * pt
-        let iconW = 38 * pt
-        let top = 4 * pt
-        let h = headerHeight - 8 * pt
+        // Fit the globe and all six editing controls even on a 320 pt screen.
+        // Retain the compact spacing when a clipboard suggestion needs the gap.
+        let compact = width < 320 * pt || state.clipboardSuggestion?.isEmpty == false
+        let iconW = (compact ? 38 : 44) * pt
+        let padX = compact ? 5 * pt : 0
+        let top: CGFloat = 0
+        let h = headerHeight
 
         var leftCursor = padX
         if state.needsInputModeSwitchKey {
@@ -410,7 +497,7 @@ public final class KeyboardLayoutEngine {
             rightCursor -= iconW + 1 * pt
         }
 
-        if rightCursor - leftCursor >= iconW * 3 + 6 * pt {
+        if rightCursor - leftCursor >= iconW * 3 + 4 * pt {
             keys.append(LayoutKey(
                 label: "单手",
                 bounds: CGRect(x: rightCursor - iconW, y: top, width: iconW, height: h),
@@ -422,7 +509,7 @@ public final class KeyboardLayoutEngine {
             rightCursor -= iconW + 1 * pt
         }
 
-        if rightCursor - leftCursor >= iconW * 2 + 4 * pt {
+        if rightCursor - leftCursor >= iconW * 2 + 3 * pt {
             keys.append(LayoutKey(
                 label: "编辑",
                 bounds: CGRect(x: rightCursor - iconW, y: top, width: iconW, height: h),
@@ -433,7 +520,7 @@ public final class KeyboardLayoutEngine {
             rightCursor -= iconW + 1 * pt
         }
 
-        if !state.privateInput && rightCursor - leftCursor >= iconW + 4 * pt {
+        if !state.privateInput && rightCursor - leftCursor >= iconW + 2 * pt {
             keys.append(LayoutKey(
                 label: "短语",
                 bounds: CGRect(x: rightCursor - iconW, y: top, width: iconW, height: h),
@@ -477,6 +564,7 @@ public final class KeyboardLayoutEngine {
         preeditSlotWidths: [CGFloat],
         showPreedit: Bool = false,
         gridLeft: CGFloat,
+        stripLeft: CGFloat = 0,
         candidateWidth: (String) -> CGFloat
     ) -> Bool {
         if !state.composition.active && state.composition.candidates.isEmpty {
@@ -531,30 +619,30 @@ public final class KeyboardLayoutEngine {
         // Top compact 14pt pinyin strip is drawn purely visually in KeyboardCanvasView so upper-header
         // thumb taps NEVER misfire `focusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50pt`) vertical touch hit-box!
-        let menuWidth: CGFloat = state.allowChinese && !state.privateInput ? 36 * pt : 0
+        let menuWidth: CGFloat = state.allowChinese && !state.privateInput ? 44 * pt : 0
         if menuWidth > 0 {
-            let right = width - (state.composition.candidates.isEmpty ? 56 : 42) * pt
+            let right = width - (state.composition.candidates.isEmpty ? 56 : 44) * pt
             keys.append(LayoutKey(label: "\(state.settings.chineseMode.shortLabel) ▾",
-                bounds: CGRect(x: right - menuWidth, y: preeditHeight, width: menuWidth, height: headerHeight - preeditHeight),
+                bounds: CGRect(x: right - menuWidth, y: 0, width: menuWidth, height: headerHeight),
                 control: "mode_icon", plain: true))
         }
         let candidates = state.composition.candidates
         let indices = candidates.indices
         if !candidates.isEmpty {
-            let edge = max(0, width - 42 * pt - menuWidth)
-            let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
+            let edge = max(stripLeft, width - 44 * pt - menuWidth)
+            let stripRect = CGRect(x: stripLeft, y: 0, width: edge - stripLeft, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
-                return min(max(candidateWidth(cand.text), 46 * pt), max(46 * pt, edge))
+                return min(max(candidateWidth(cand.text), 46 * pt), max(46 * pt, stripRect.width))
             }
-            stripLimit = max(0, widths.reduce(0, +) - edge)
+            stripLimit = max(0, widths.reduce(0, +) - stripRect.width)
             let clamped = min(max(stripOffset, 0), stripLimit)
-            var left = -clamped
+            var left = stripLeft - clamped
             for (displayIndex, index) in indices.enumerated() {
                 let cand = candidates[index]
                 let w = widths[displayIndex]
                 let right = left + w
-                if right > 0 && left < edge {
+                if right > stripLeft && left < edge {
                     keys.append(LayoutKey(
                         label: cand.text,
                         bounds: CGRect(x: left, y: 0, width: w, height: headerHeight),
@@ -588,7 +676,7 @@ public final class KeyboardLayoutEngine {
             let gridTop = headerHeight
             let viewport = CGRect(x: gridLeft, y: gridTop, width: width - gridLeft, height: height - gridTop)
             let availableWidth = max(1, viewport.width)
-            let minHeight = 42 * pt
+            let minHeight = 44 * pt
             let columns = max(1, Int(availableWidth / (76 * pt)))
             let cellWidth = availableWidth / CGFloat(columns)
             var cells: [CGRect] = []
@@ -676,11 +764,9 @@ public final class KeyboardLayoutEngine {
         let viewport = CGRect(x: 0, y: top, width: width, height: height)
         sideLimit = max(0, CGFloat(items.count) * slotH - height)
         let clamped = min(max(offset, 0), sideLimit)
-        let eps = 0.5 * pt
-
         for (idx, item) in items.enumerated() {
             let y = top + CGFloat(idx) * slotH - clamped
-            if y + slotH > top + eps && y < top + height - eps {
+            if y + slotH > top && y < top + height {
                 keys.append(LayoutKey(
                     label: item.label,
                     bounds: CGRect(x: 0, y: y, width: width, height: slotH),
@@ -729,7 +815,10 @@ public final class KeyboardLayoutEngine {
             rawSide = []
         }
         let sideRows: CGFloat = (expanded && !comp.candidates.isEmpty) ? 4.0 : 3.0
-        buildSideColumn(padSideToFour(rawSide), width: x[1], top: top, height: row * sideRows, offset: sideOffset, visibleSlots: 4)
+        let sideHeight = row * sideRows
+        let visibleSlots = min(4, max(1, Int(sideHeight / max(1, 44 * pt))))
+        buildSideColumn(padSideToFour(rawSide), width: x[1], top: top, height: sideHeight,
+                        offset: sideOffset, visibleSlots: visibleSlots)
 
         if buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
@@ -861,23 +950,25 @@ public final class KeyboardLayoutEngine {
         let row = max(0, height - top) / 4.0
         let composition = state.composition
         let readings = mode.isFourteen && !composition.pinyinChoices.isEmpty && !composition.candidates.isEmpty
-        // Only the expanded candidate grid shares space with the reading list.
-        let side = readings && expanded ? max(48 * pt, width * 0.15) : 0
+        // Reserve the full header height at the leading edge, outside the candidate strip.
+        let readingWidth = readings ? 54 * pt : 0
+        let side = expanded && readings ? max(readingWidth, width * 0.15) : 0
         if side > 0 {
             let items = composition.pinyinChoices.map { choice in
                 SideItem(label: choice.spelling, action: .lock(choice), muted: false, locked: composition.locks[choice.slot] == choice.spelling)
             }
-            buildSideColumn(items, width: side, top: top, height: row * 4, offset: sideOffset, visibleSlots: min(4, items.count))
+            let visibleSlots = min(4, items.count, max(1, Int(row * 4 / max(1, 44 * pt))))
+            buildSideColumn(items, width: side, top: top, height: row * 4, offset: sideOffset, visibleSlots: visibleSlots)
         }
         let gridOpen = buildChineseHeader(
             width: width, height: height, state: state, expanded: expanded,
             stripOffset: stripOffset, gridOffset: gridOffset,
-            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side,
+            preeditSlotWidths: preeditSlotWidths, showPreedit: true, gridLeft: side, stripLeft: readingWidth,
             candidateWidth: candidateWidth
         )
         if readings {
             keys.append(LayoutKey(label: expanded ? "收起 ▴" : "选音 ▾",
-                                  bounds: CGRect(x: 0, y: 0, width: 46 * pt, height: preeditHeight), control: "readings"))
+                                  bounds: CGRect(x: 0, y: 0, width: readingWidth, height: headerHeight), control: "readings", plain: true))
         }
         if gridOpen { return }
         let isDouble = mode.isLetterShuangpin
