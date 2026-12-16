@@ -147,6 +147,9 @@ class KeyboardViewTest {
                 val state = scrollState()
                 view.render(state.copy(settings = KeyboardSettings(chineseMode = mode),
                     composition = state.composition.copy(pinyinChoices = listOf(PinyinChoice(0, "shi")))))
+                val first = view.keys.first { it.gesture == Gesture.StripScroll }
+                assertEquals(0f, first.bounds.left, .01f)
+                assertEquals((width - 88) * dp, first.clip!!.width(), 1f)
                 for (y in 0 until 50 step 4) for (x in 0 until width step 4) {
                     val hits = view.keys.filter { it.bounds.contains(x * dp, y * dp) && it.clip?.contains(x * dp, y * dp) != false }
                     assertEquals("$width $mode ($x,$y)", 1, hits.size)
@@ -154,6 +157,36 @@ class KeyboardViewTest {
                 }
             }
         }
+    }
+
+    @Test fun fourteenScrolledStripKeepsLeadingHitAndOnlyGridReservesReadings() {
+        val view = keyboard(Panels.FullPinyin)
+        val dp = view.resources.displayMetrics.density
+        view.layout(0, 0, (320 * dp).toInt(), (266 * dp).toInt())
+        val base = scrollState()
+        val choice = PinyinChoice(0, "shi")
+        val state = base.copy(settings = base.settings.copy(chineseMode = ChineseInputMode.FourteenQuanpin),
+            composition = base.composition.copy(pinyinChoices = listOf(choice)))
+        view.render(state)
+        view.scrollCandidates()
+        render(view)
+        val (index, bounds) = view.firstVisible(Gesture.StripScroll)
+        assertTrue(index > 0 && bounds.left <= 0f && bounds.right > 0f)
+        assertEquals(56 * dp, view.firstVisible(Gesture.GridScroll).second.left, .01f)
+        assertTrue(view.keys.any { it.action == KeyboardAction.Lock(choice) })
+        val finger = Finger(0, bounds.right / 2, 32 * dp)
+        view.touch(MotionEvent.ACTION_DOWN, finger)
+        view.touch(MotionEvent.ACTION_UP, finger)
+        assertEquals(KeyboardAction.Select(index, state.composition.candidates[index]), actions.single())
+        assertTrue(view.keys.none { it.gesture == Gesture.GridScroll })
+
+        view.render(state.copy(composition = base.composition))
+        view.tapControl("expand")
+        assertEquals(0f, view.firstVisible(Gesture.GridScroll).second.left, .01f)
+        assertTrue(view.keys.none { it.gesture == Gesture.SideScroll })
+        view.render(state.copy(composition = state.composition.copy(candidates = emptyList())))
+        assertTrue(view.keys.none { it.control == "expand" || it.gesture == Gesture.SideScroll })
+        assertTrue(view.keys.any { it.action == KeyboardAction.Clear })
     }
 
     @Test fun middleRowEdgeTapsReachNearestLetterWithoutMovingKeycaps() {

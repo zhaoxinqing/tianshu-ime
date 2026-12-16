@@ -489,7 +489,7 @@ internal class KeyboardView(
         }
 
         if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty()) {
-            drawPreeditBar(canvas, keys.firstOrNull { it.control == "readings" }?.bounds?.right ?: activeLeft, activeRight)
+            drawPreeditBar(canvas, activeLeft, activeRight)
         }
         if (state.voiceStatus.isNotEmpty()) drawVoicePanel(canvas, activeLeft, activeRight)
         for (key in keys) drawKey(canvas, key)
@@ -658,14 +658,6 @@ internal class KeyboardView(
     private fun drawKey(canvas: Canvas, key: Key) {
         val bounds = keyBounds.apply { set(key.capBounds ?: key.bounds) }
         val down = press?.let { !it.leftBounds && it.key.bounds == key.bounds && it.key.action == key.action && it.key.control == key.control } == true
-        if (key.control == "readings") {
-            bounds.inset(3 * dp, 5 * dp)
-            paint.color = if (down) pressed else if (expanded) accent else surface
-            canvas.drawRoundRect(bounds, 9 * dp, 9 * dp, paint)
-            val ink = if (expanded && !down) Color.WHITE else foreground
-            drawLabel(canvas, key.label, bounds, 14f, ink, bold = true, shrink = true)
-            return
-        }
         if (key.control == "candidate_grid_background") return
         // Keep full 0..50dp touch bounds for Chinese header candidates & expand button, while shifting
         // their visual box below the 14dp compact pinyin strip (`14dp..50dp` = `36dp` clean visual box)
@@ -1628,7 +1620,7 @@ internal class KeyboardView(
                 modeMenu = layout.modeMenu(key.bounds, activeArea(), state.settings.chineseMode)
                 invalidate()
             }
-            key.control == "expand" || key.control == "readings" -> {
+            key.control == "expand" -> {
                 expanded = !expanded
                 rebuild()
             }

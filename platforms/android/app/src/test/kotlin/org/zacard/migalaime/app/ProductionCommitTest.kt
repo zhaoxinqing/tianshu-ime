@@ -88,23 +88,43 @@ open class ProductionCommitTest {
         }
     }
 
-    @Test fun readingToggleHasItsOwnFullHeightTarget() = Harness().use { h ->
+    @Test fun fourteenArrowLocksReadingAndLeadingHeaderTapCommitsFirstCandidate() = Harness().use { h ->
         val prefs = ImePreferences(RuntimeEnvironment.getApplication())
-        prefs.setChineseMode(ChineseInputMode.FourteenXiaohe)
         val dp = h.view.resources.displayMetrics.density
-        for (width in listOf(320, 360, 400)) for (hand in OneHandedMode.entries) {
-            prefs.setOneHanded(hand)
-            h.open(widthDp = width)
-            h.code("vsgo")
-            for (label in listOf("选音 ▾", "收起 ▴")) {
-                val toggle = h.bounds(h.keys().single { h.label(it) == label })
-                assertTrue(toggle.width() >= 44 * dp && toggle.height() >= 40 * dp)
-                val first = h.keys().first { ReflectionHelpers.getField<Any>(it, "gesture").toString() == "StripScroll" }
-                assertTrue(h.bounds(first).left >= toggle.right)
-                h.tap(label)
+        for (mode in listOf(ChineseInputMode.FourteenQuanpin, ChineseInputMode.FourteenXiaohe)) {
+            prefs.setChineseMode(mode)
+            for (width in listOf(320, 360, 400)) for (hand in OneHandedMode.entries) {
+                prefs.setOneHanded(hand)
+                h.open(widthDp = width, learn = false)
+                h.tap("BN")
+                if (mode.isShuangpin14) {
+                    assertTrue(h.state().composition.pinyinChoices.isEmpty())
+                    h.tap("∨")
+                    assertTrue(h.keys().none { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock })
+                    h.tap("∧")
+                }
+                h.tap("UI")
+                val left = if (hand == OneHandedMode.Right) h.view.width * .18f else 0f
+                for (label in listOf("∨", "∧", "∨")) {
+                    val arrow = h.rect(label)
+                    assertEquals(44 * dp, arrow.width(), .01f)
+                    assertEquals(50 * dp, arrow.height(), .01f)
+                    val first = h.keys().first { ReflectionHelpers.getField<Any>(it, "gesture").toString() == "StripScroll" }
+                    assertEquals(left, h.bounds(first).left, .01f)
+                    h.tap(label)
+                }
+                h.tap("ni") { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock }
+                assertEquals("ni", h.state().composition.locks[0])
+                assertTrue(h.keys().any { h.label(it) == "∨" })
+                assertEquals(0, h.input.dispatched)
+                val word = h.state().composition.candidates.first().text
+                h.touch(MotionEvent.ACTION_DOWN, left + 2 * dp, 5 * dp)
+                h.touch(MotionEvent.ACTION_UP, left + 2 * dp, 5 * dp)
+                h.drain()
+                assertEquals("abcde${word}f", h.edit.text.toString())
+                assertEquals(1, h.input.dispatched)
+                assertEquals(266 * dp, h.view.height.toFloat(), 1f)
             }
-            assertEquals(266 * dp, h.view.height.toFloat(), 1f)
-            assertEquals(0, h.input.dispatched)
         }
     }
 
@@ -803,7 +823,7 @@ open class ProductionCommitTest {
             verify("idle")
             h.code("ni")
             verify("ni")
-            h.tap("选音 ▾")
+            h.tap("∨")
             h.tap("ni")
             assertEquals("ni", h.state().composition.locks[0])
             verify("locked")
@@ -1016,6 +1036,11 @@ open class ProductionCommitTest {
             }
             labels.drop(1).forEach { harness.tap(it) }
             assertEquals(code, harness.state().composition.preedit)
+            val first = harness.keys().first { ReflectionHelpers.getField<Any>(it, "gesture").toString() == "StripScroll" }
+            assertEquals(harness.view.width * .18f, harness.bounds(first).left, .01f)
+            harness.tap("∨")
+            assertTrue(harness.keys().any { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock })
+            harness.tap("∧")
             harness.tap("⌫")
             assertEquals(code.dropLast(1), harness.state().composition.preedit)
             harness.tap(labels.last())
@@ -1029,7 +1054,7 @@ open class ProductionCommitTest {
         harness.tap("BN", swipe = 1)
         harness.tap("UI", swipe = 1)
         assertEquals("ni", harness.state().composition.preedit)
-        harness.tap("选音 ▾")
+        harness.tap("∨")
         harness.tap("ni") { ReflectionHelpers.getField<KeyboardAction?>(it, "action") is KeyboardAction.Lock }
         assertEquals("ni", harness.state().composition.locks[0])
         harness.tap("GH")

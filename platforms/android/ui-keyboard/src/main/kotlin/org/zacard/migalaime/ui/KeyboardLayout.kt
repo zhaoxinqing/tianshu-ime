@@ -346,7 +346,6 @@ internal class KeyboardLayout(
         stripOffset: Float,
         gridOffset: Float,
         gridLeft: Float = 0f,
-        stripStart: Float = 0f,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty()) {
@@ -414,17 +413,17 @@ internal class KeyboardLayout(
         val indices = candidates.indices
         if (candidates.isNotEmpty()) {
             val edge = (width - expandWidth - menuWidth).coerceAtLeast(0f)
-            val strip = RectF(stripStart, 0f, edge, headerHeight)
+            val strip = RectF(0f, 0f, edge, headerHeight)
             val widths = indices.map { index ->
                 val cand = candidates[index]
                 candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, strip.width()))
             }
             stripLimit = (widths.sum() - strip.width()).coerceAtLeast(0f)
-            var left = stripStart - stripOffset.coerceIn(0f, stripLimit)
+            var left = -stripOffset.coerceIn(0f, stripLimit)
             indices.forEachIndexed { displayIndex, index ->
                 val candidate = candidates[index]
                 val right = left + widths[displayIndex]
-                if (right > stripStart && left < edge) {
+                if (right > 0f && left < edge) {
                     keys += Key(
                         candidate.text,
                         RectF(left, 0f, right, headerHeight),
@@ -656,21 +655,17 @@ internal class KeyboardLayout(
         val row = (height - top).coerceAtLeast(0f) / 4f
         val mode = state.settings.chineseMode
         val composition = state.composition
-        val readings = mode.isFourteen && composition.pinyinChoices.isNotEmpty() && composition.candidates.isNotEmpty()
-        val readingWidth = if (readings) maxOf(56 * dp, width * .15f) else 0f
-        if (readings) {
-            keys += Key(if (expanded) "收起 ▴" else "选音 ▾", RectF(0f, 0f, readingWidth, headerHeight), control = "readings")
-        }
         // Only the expanded candidate grid shares space with the reading list.
-        val side = if (expanded) readingWidth else 0f
+        val showReadings = expanded && mode.isFourteen && composition.pinyinChoices.isNotEmpty() && composition.candidates.isNotEmpty()
+        val side = if (showReadings) maxOf(56 * dp, width * .15f) else 0f
         if (side > 0f) {
             val items = composition.pinyinChoices.map { choice ->
                 SideItem(choice.spelling, KeyboardAction.Lock(choice), locked = composition.locks[choice.slot] == choice.spelling)
             }
             sideKeys(items, side, top, row * 4, sideOffset, minOf(4, items.size))
         }
-        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, gridLeft = side,
-                stripStart = readingWidth, candidateWidth = candidateWidth)) return
+        if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset,
+                gridLeft = side, candidateWidth = candidateWidth)) return
         val double = mode.isLetterShuangpin
         if (double && hintMode != mode) {
             qwertyHints = JSONObject(MigalaNative.qwertyHints(mode))
