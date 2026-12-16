@@ -33,6 +33,7 @@ internal data class Key(
     val mutedText: Boolean = false,
     val typoHighlight: Boolean = false,
     val clip: RectF? = null,
+    val capBounds: RectF? = null,
 )
 
 const val KEYBOARD_HEADER_DP = 50
@@ -189,7 +190,8 @@ internal class KeyboardLayout(
                 val k = keys[i]
                 val shiftedBounds = RectF(k.bounds).apply { offset(offsetX, 0f) }
                 val shiftedClip = k.clip?.let { RectF(it).apply { offset(offsetX, 0f) } }
-                keys[i] = k.copy(bounds = shiftedBounds, clip = shiftedClip)
+                val cap = k.capBounds?.let { RectF(it).apply { offset(offsetX, 0f) } }
+                keys[i] = k.copy(bounds = shiftedBounds, clip = shiftedClip, capBounds = cap)
             }
         }
         if (useOneHanded) {
@@ -240,7 +242,11 @@ internal class KeyboardLayout(
     }
 
     private fun enterKey(state: KeyboardUiState, bounds: RectF = RectF(), composingConfirm: Boolean = false): Key {
-        val label = if (composingConfirm && state.composition.active) "确定" else state.enterLabel
+        val label = when {
+            !composingConfirm || !state.composition.active -> state.enterLabel
+            state.settings.chineseMode == ChineseInputMode.QwertyQuanpin -> "字母"
+            else -> "确定"
+        }
         return Key(label, bounds, KeyboardAction.Enter, accent = label != "换行")
     }
 
@@ -340,6 +346,7 @@ internal class KeyboardLayout(
         stripOffset: Float,
         gridOffset: Float,
         gridLeft: Float = 0f,
+        stripStart: Float = 0f,
         candidateWidth: (String) -> Float,
     ): Boolean {
         if (state.voiceStatus.isNotEmpty()) {
@@ -396,28 +403,28 @@ internal class KeyboardLayout(
             )
             return false
         }
-        // The 14-key reading toggle occupies only the leading end of the preedit strip.
-        val menuWidth = if (state.allowChinese && !state.privateInput) 36 * dp else 0f
+        val menuWidth = if (state.allowChinese && !state.privateInput) 44 * dp else 0f
+        val expandWidth = 44 * dp
         if (menuWidth > 0f) {
-            val right = width - (if (state.composition.candidates.isEmpty()) 56 else 42) * dp
-            keys += Key("${state.settings.chineseMode.shortLabel} ▾", RectF(right - menuWidth, preeditHeight, right, headerHeight),
+            val right = width - if (state.composition.candidates.isEmpty()) 56 * dp else expandWidth
+            keys += Key("${state.settings.chineseMode.shortLabel} ▾", RectF(right - menuWidth, 0f, right, headerHeight),
                 control = "mode_icon", plain = true)
         }
         val candidates = state.composition.candidates
         val indices = candidates.indices
         if (candidates.isNotEmpty()) {
-            val edge = (width - 42 * dp - menuWidth).coerceAtLeast(0f)
-            val strip = RectF(0f, 0f, edge, headerHeight)
+            val edge = (width - expandWidth - menuWidth).coerceAtLeast(0f)
+            val strip = RectF(stripStart, 0f, edge, headerHeight)
             val widths = indices.map { index ->
                 val cand = candidates[index]
-                candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, edge))
+                candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, strip.width()))
             }
-            stripLimit = (widths.sum() - edge).coerceAtLeast(0f)
-            var left = -stripOffset.coerceIn(0f, stripLimit)
+            stripLimit = (widths.sum() - strip.width()).coerceAtLeast(0f)
+            var left = stripStart - stripOffset.coerceIn(0f, stripLimit)
             indices.forEachIndexed { displayIndex, index ->
                 val candidate = candidates[index]
                 val right = left + widths[displayIndex]
-                if (right > 0 && left < edge) {
+                if (right > stripStart && left < edge) {
                     keys += Key(
                         candidate.text,
                         RectF(left, 0f, right, headerHeight),
@@ -650,11 +657,12 @@ internal class KeyboardLayout(
         val mode = state.settings.chineseMode
         val composition = state.composition
         val readings = mode.isFourteen && composition.pinyinChoices.isNotEmpty() && composition.candidates.isNotEmpty()
+        val readingWidth = if (readings) maxOf(56 * dp, width * .15f) else 0f
         if (readings) {
-            keys += Key(if (expanded) "收起 ▴" else "选音 ▾", RectF(0f, 0f, 46 * dp, preeditHeight), control = "readings")
+            keys += Key(if (expanded) "收起 ▴" else "选音 ▾", RectF(0f, 0f, readingWidth, headerHeight), control = "readings")
         }
         // Only the expanded candidate grid shares space with the reading list.
-        val side = if (readings && expanded) maxOf(48 * dp, width * .15f) else 0f
+        val side = if (expanded) readingWidth else 0f
         if (side > 0f) {
             val items = composition.pinyinChoices.map { choice ->
                 SideItem(choice.spelling, KeyboardAction.Lock(choice), locked = composition.locks[choice.slot] == choice.spelling)
@@ -662,7 +670,7 @@ internal class KeyboardLayout(
             sideKeys(items, side, top, row * 4, sideOffset, minOf(4, items.size))
         }
         if (buildChineseHeader(width, height, state, expanded, stripOffset, gridOffset, gridLeft = side,
-                candidateWidth = candidateWidth)) return
+                stripStart = readingWidth, candidateWidth = candidateWidth)) return
         val double = mode.isLetterShuangpin
         if (double && hintMode != mode) {
             qwertyHints = JSONObject(MigalaNative.qwertyHints(mode))
@@ -840,22 +848,27 @@ internal class KeyboardLayout(
         val spaceRight = width * BOTTOM_SPACE_RIGHT
         val langRight = width * BOTTOM_LANG_RIGHT
 
+        // Borrow equal amounts of the painted gutters without moving any keycaps.
+        val pad = ((44 * dp - (symRight - numRight)) / 2).coerceIn(0f, 2.6f * dp)
         keys += Key(
             "123",
-            RectF(0f, rowTop, numRight, bottom),
+            RectF(0f, rowTop, numRight - pad, bottom),
             KeyboardAction.Switch(Panels.Number),
+            capBounds = RectF(0f, rowTop, numRight, bottom),
         )
         keys += Key(
             "符",
-            RectF(numRight, rowTop, symRight, bottom),
+            RectF(numRight - pad, rowTop, symRight + pad, bottom),
             KeyboardAction.Switch(Panels.Symbols),
+            capBounds = RectF(numRight, rowTop, symRight, bottom),
             secondaryAction = commaSecondary,
             cornerHint = commaHint,
         )
         keys += Key(
             spaceLabel,
-            RectF(symRight, rowTop, spaceRight, bottom),
+            RectF(symRight + pad, rowTop, spaceRight, bottom),
             KeyboardAction.Text(" "),
+            capBounds = RectF(symRight, rowTop, spaceRight, bottom),
             secondaryAction = spaceSecondary,
             gesture = Gesture.Cursor,
         )

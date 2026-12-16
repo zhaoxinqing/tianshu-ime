@@ -50,7 +50,20 @@ internal class InputSessionCoordinator(
     private var engineSchemeRevision = -1L // worker only
     private var engineMode: ChineseInputMode? = null // worker only
     private var engineFuzzyFlags: Int = -1 // worker only
+    // The native preedit folds ASCII case. Keep the typed case for full-pinyin
+    // Enter, trimming the consumed prefix only after a successful selection.
+    private var typedLetters = ""
     private var composition = Composition()
+        set(value) {
+            field = value
+            if (engineMode != ChineseInputMode.QwertyQuanpin || !value.active) {
+                typedLetters = ""
+            } else {
+                val letters = value.preedit.filter(Char::isLetter)
+                val remaining = typedLetters.takeLast(letters.length)
+                typedLetters = if (remaining.equals(letters, ignoreCase = true)) remaining else letters
+            }
+        }
     private var inputVersion = 0L // worker, changes only with the decoded composition
     private var lastDecode = 0L // UI, last queued mutation awaiting delivery
     private var predictionId = 0L // UI, invalidates even a repeated prediction with the same text
@@ -451,15 +464,19 @@ internal class InputSessionCoordinator(
                 val submitted = if (action is KeyboardAction.Select && action.version == null) {
                     action.copy(version = state.inputVersion)
                 } else action
-                val position = if (submitted is KeyboardAction.Select && Panels.isChinese(source)) {
+                val position = if (submitted is KeyboardAction.Select) {
                     bridge.captureCandidatePosition()
                 } else null
+                val displayedPrefix = state.composition.preedit
+                if (source == Panels.English && submitted is KeyboardAction.Select &&
+                    state.composition.candidates.getOrNull(submitted.index) != submitted.candidate) return
                 val allowEn = bridge.route.allowEnglishSuggestions
                 val epochSnap = englishEpoch.get()
                 submit { token ->
                     if (source == Panels.English) {
                         if (!allowEn) return@submit Effect(direct = action)
-                        return@submit EnglishAction(action, token, epochSnap).apply()
+                        if (action is KeyboardAction.Select && displayedPrefix != englishPrefix) return@submit Effect()
+                        return@submit EnglishAction(action, token, epochSnap).apply().copy(candidatePosition = position)
                     }
                     englishPrefix = ""
                     englishWordBroken = false
@@ -659,9 +676,11 @@ internal class InputSessionCoordinator(
                     settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            LocalEventLog.record(LocalEventLog.Event.Decode, error)
             resetAfterError(token)
-        } catch (_: LinkageError) {
+        } catch (error: LinkageError) {
+            LocalEventLog.record(LocalEventLog.Event.Decode, error)
             resetAfterError(token)
         }
     }
@@ -733,9 +752,11 @@ internal class InputSessionCoordinator(
                     inputVersion = effect.previousVersion
                 }
                 while (pendingCommit == null && queuedOperations.isNotEmpty()) queuedOperations.removeFirst()()
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                LocalEventLog.record(LocalEventLog.Event.Decode, error)
                 resetAfterError(token)
-            } catch (_: LinkageError) {
+            } catch (error: LinkageError) {
+                LocalEventLog.record(LocalEventLog.Event.Decode, error)
                 resetAfterError(token)
             }
         }
@@ -761,6 +782,20 @@ internal class InputSessionCoordinator(
         }
     }
 
+    private fun learnConfirmed(phrase: ConfirmedPhrase) {
+        worker.execute {
+            try {
+                checkNotNull(engine).learn(phrase)
+            } catch (error: Exception) {
+                LocalEventLog.record(LocalEventLog.Event.Learn, error)
+                postToUi(reportEngineError)
+            } catch (error: LinkageError) {
+                LocalEventLog.record(LocalEventLog.Event.Learn, error)
+                postToUi(reportEngineError)
+            }
+        }
+    }
+
     private fun deliver(
         bridge: EditorActionBridge,
         effect: Effect,
@@ -771,9 +806,14 @@ internal class InputSessionCoordinator(
     ) {
         effect.notice?.let { showNotice(it) }
         if (effect.commit != null) {
+            val learn = effect.learning?.takeIf { bridge.route.allowLearning }?.let { phrase ->
+                {
+                    if (editor === bridge && generation == token) learnConfirmed(phrase)
+                }
+            }
             val result = if (effect.candidatePosition?.invoke() == false) EditorActionBridge.CommitResult.ContextChanged
-            else if (effect.mixed) bridge.commitMixed(effect.commit, effect.mixedPosition)
-            else if (effect.candidate) bridge.commitCandidate(effect.commit)
+            else if (effect.mixed) bridge.commitMixed(effect.commit, effect.mixedPosition, learn)
+            else if (effect.candidate) bridge.commitCandidate(effect.commit, learn)
             else bridge.commit(effect.commit)
             if (editor !== bridge || generation != token) {
                 if (effect.candidate) settleCommit(token, effect, EditorActionBridge.CommitResult.Blocked)
@@ -798,17 +838,6 @@ internal class InputSessionCoordinator(
                 rollingContext = (rollingContext + effect.commit).takeLast(MAX_ROLLING_CONTEXT)
             } else {
                 rollingContext = ""
-            }
-            effect.learning?.takeIf { result == EditorActionBridge.CommitResult.Confirmed && bridge.route.allowLearning }?.let { phrase ->
-                worker.execute {
-                    try {
-                        checkNotNull(engine).learn(phrase)
-                    } catch (_: Exception) {
-                        postToUi(reportEngineError)
-                    } catch (_: LinkageError) {
-                        postToUi(reportEngineError)
-                    }
-                }
             }
         }
         effect.composition?.takeIf { display == displayEpoch }?.let {
@@ -838,7 +867,12 @@ internal class InputSessionCoordinator(
         }
         effect.englishReplace?.let { (prefix, selectedWord) ->
             if (panel == Panels.English && englishEpoch.get() == effect.englishEpoch) {
-                val result = bridge.replaceEnglishPrefix(prefix, selectedWord)
+                val result = if (effect.candidatePosition?.invoke() == false) EditorActionBridge.CommitResult.ContextChanged
+                else bridge.replaceEnglishPrefix(prefix, selectedWord) {
+                    if (editor === bridge && generation == token && selectedWord.length >= 2) {
+                        learnConfirmed(ConfirmedPhrase(selectedWord, "@en"))
+                    }
+                }
                 state = state.copy(composition = Composition(), predictions = emptyList(), aiPromotedText = null)
                 publish()
                 if (editor !== bridge || generation != token) return
@@ -855,19 +889,6 @@ internal class InputSessionCoordinator(
                     rollingContext = (base + selectedWord).takeLast(MAX_ROLLING_CONTEXT)
                 } else {
                     rollingContext = ""
-                }
-                if (result == EditorActionBridge.CommitResult.Confirmed &&
-                    bridge.route.allowLearning && !bridge.route.privateInput && selectedWord.length >= 2
-                ) {
-                    worker.execute {
-                        try {
-                            prepareEngine(token).learn(ConfirmedPhrase(selectedWord, "@en"))
-                        } catch (_: Exception) {
-                            postToUi(reportEngineError)
-                        } catch (_: LinkageError) {
-                            postToUi(reportEngineError)
-                        }
-                    }
                 }
             }
             return
@@ -892,8 +913,9 @@ internal class InputSessionCoordinator(
                         val ep = effect.englishEpoch
                         submit { tok ->
                             if (workerEnglishEpoch == ep && englishPrefix.isEmpty() && !englishWordBroken) {
+                                val native = prepareEngine(tok)
                                 englishPrefix = probed
-                                val cands = prepareEngine(tok).suggestEnglish(probed, 16)
+                                val cands = native.suggestEnglish(probed, 16)
                                 Effect(
                                     englishComposition = Composition(preedit = probed, candidates = cands),
                                     englishEpoch = ep,
@@ -1038,8 +1060,9 @@ internal class InputSessionCoordinator(
                     val isInnerApostrophe = !op.cursorInsidePair && ch == '\'' && englishPrefix.isNotEmpty()
                     if ((isLetter && !englishWordBroken) || isInnerApostrophe) {
                         if (englishPrefix.length < 40) {
+                            val native = prepareEngine(token)
                             englishPrefix += ch
-                            val cands = prepareEngine(token).suggestEnglish(englishPrefix, 16)
+                            val cands = native.suggestEnglish(englishPrefix, 16)
                             Effect(
                                 direct = op,
                                 englishComposition = Composition(preedit = englishPrefix, candidates = cands),
@@ -1158,9 +1181,18 @@ internal class InputSessionCoordinator(
                     if (operation.value == " ") {
                         return finishComposition(selectedTop)
                     }
-                    return finishComposition(selectedTop).copy(direct = operation)
+                    val selection = finishComposition(selectedTop)
+                    // A second absolute insertion could use the stale pre-commit cursor
+                    // on async hosts. Keep the engine's learning record separate.
+                    if (selection.commit != null && !operation.cursorInsidePair && !operation.verbatim &&
+                        operation.value.length == 1 && operation.value[0] in "，。？！、：；…～“”") {
+                        val suffix = if (operation.value == "。" && selection.commit.endsWithDecimalDigit()) "." else operation.value
+                        return selection.copy(commit = selection.commit + suffix)
+                    }
+                    return selection.copy(direct = operation)
                 }
                 KeyboardAction.Enter -> {
+                    if (engineMode == ChineseInputMode.QwertyQuanpin) return commitLetters()
                     return finishComposition(selectedTop)
                 }
                 is KeyboardAction.Cursor -> {
@@ -1171,6 +1203,11 @@ internal class InputSessionCoordinator(
                 else -> return Effect()
             }
             val snapshot = native.snapshot()
+            if (engineMode == ChineseInputMode.QwertyQuanpin) {
+                val length = snapshot.composition.preedit.count(Char::isLetter)
+                if (action is KeyboardAction.Pinyin && length > typedLetters.length) typedLetters += action.letter
+                if (action == KeyboardAction.Backspace) typedLetters = typedLetters.take(length)
+            }
             val candidate = snapshot.committed != null && (snapshot.action == "Commit" || action is KeyboardAction.Select)
             if (checkpoint && !candidate) native.settle(keep = true)
             return Effect(
@@ -1202,10 +1239,7 @@ internal class InputSessionCoordinator(
             preferredTopCandidate = null
             val index = if (preferredTop != null) {
                 resolve(preferredTop) ?: return Effect(notice = "候选已更新，请重新选词")
-            } else composition.candidates
-                    .indexOfFirst { it.consumedSyllables == composition.syllableCount }
-                    .takeIf { it >= 0 }
-                ?: if (composition.candidates.isNotEmpty()) 0 else -1
+            } else if (composition.candidates.isNotEmpty()) 0 else -1
             if (index >= 0) {
                 native.checkpoint()
                 native.select(index)
@@ -1218,11 +1252,13 @@ internal class InputSessionCoordinator(
                     checkpoint = true,
                 )
             }
-            if (engineMode?.isFourteen == true) {
-                native.clear()
-                return Effect(Composition())
-            }
-            return Effect(Composition(), composition.preedit, candidate = true)
+            if (engineMode == ChineseInputMode.QwertyQuanpin) return commitLetters()
+            native.clear()
+            return Effect(Composition())
+        }
+
+        private fun commitLetters(): Effect {
+            return Effect(Composition(), typedLetters, candidate = true)
         }
 
         private fun resolve(candidate: Candidate, index: Int = -1): Int? {

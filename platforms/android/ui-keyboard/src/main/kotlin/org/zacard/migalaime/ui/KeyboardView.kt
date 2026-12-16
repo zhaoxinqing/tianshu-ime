@@ -93,6 +93,8 @@ internal class KeyboardView(
     private val onAction: (KeyboardAction) -> Unit,
 ) : KeyboardPanelView(context) {
     private val dp = resources.displayMetrics.density
+    private val keyInsetX = 2.6f * dp
+    private val keyInsetY = 3.2f * dp
     private data class CandidateLayoutKey(val label: String, val width: Int, val bold: Boolean)
     private val candidateLayouts = LruCache<CandidateLayoutKey, StaticLayout>(128)
     private val candidateRegular = expandedCandidatePaint(false)
@@ -209,6 +211,7 @@ internal class KeyboardView(
     private var sideOffset = 0f
     private var stripOffset = 0f
     private var gridOffset = 0f
+    private var selectedSuffix: String? = null
     private var modeMenu = emptyList<Key>()
     private var press: Press? = null
     private var popup: PopupMenu? = null
@@ -342,24 +345,22 @@ internal class KeyboardView(
         val old = previous.composition
         val composition = state.composition
         val contextChanged = old.locks != composition.locks || previous.settings.chineseMode != state.settings.chineseMode ||
-            previous.voiceStatus != state.voiceStatus || composition.candidates.isEmpty()
+            previous.voiceStatus != state.voiceStatus || (old.candidates.isNotEmpty() && composition.candidates.isEmpty())
         // A digit queued before expanding may finish decoding after the grid opens. Existing slots stay valid.
         val appendedDigits = composition.digits.size > old.digits.size &&
             composition.digits.subList(0, old.digits.size) == old.digits
         val inputChanged = old.digits != composition.digits || old.preedit != composition.preedit
-        if (contextChanged || (inputChanged && !appendedDigits)) {
-            if (expanded && Panels.isChinese(panel)) {
-                stopFling()
-                expanded = false
-                stripOffset = 0f
-                gridOffset = 0f
-                sideOffset = 0f
-            }
+        if (expanded && Panels.isChinese(panel) && (contextChanged || (inputChanged && !appendedDigits))) {
+            expanded = false
+            sideOffset = 0f
         }
-        if (old.candidates != state.composition.candidates || previous.predictions != state.predictions) {
+        if (inputChanged || contextChanged || previous.predictions != state.predictions) {
             stopFling()
             stripOffset = 0f
-            gridOffset = 0f
+            // A partial choice consumes a prefix within the same composition.
+            // Only carry the grid into the exact remainder of that choice.
+            if (selectedSuffix == null || selectedSuffix != composition.preedit.replace("'", "")) gridOffset = 0f
+            selectedSuffix = null
         }
         if (old != state.composition || previous.schemeHints != state.schemeHints || previous.settings.chineseMode != state.settings.chineseMode) {
             updatePreeditDisplay(state)
@@ -464,6 +465,8 @@ internal class KeyboardView(
         ) {
             text.measureText(it) + 24 * dp
         }
+        stripOffset = stripOffset.coerceAtMost(layout.stripLimit)
+        if (expanded) gridOffset = gridOffset.coerceAtMost(layout.gridLimit)
         invalidate()
     }
 
@@ -653,22 +656,25 @@ internal class KeyboardView(
     }
 
     private fun drawKey(canvas: Canvas, key: Key) {
+        val bounds = keyBounds.apply { set(key.capBounds ?: key.bounds) }
+        val down = press?.let { !it.leftBounds && it.key.bounds == key.bounds && it.key.action == key.action && it.key.control == key.control } == true
         if (key.control == "readings") {
-            drawLabel(canvas, key.label, key.bounds, 10f, accent, bold = true, shrink = true)
+            bounds.inset(3 * dp, 5 * dp)
+            paint.color = if (down) pressed else if (expanded) accent else surface
+            canvas.drawRoundRect(bounds, 9 * dp, 9 * dp, paint)
+            val ink = if (expanded && !down) Color.WHITE else foreground
+            drawLabel(canvas, key.label, bounds, 14f, ink, bold = true, shrink = true)
             return
         }
         if (key.control == "candidate_grid_background") return
-        val bounds = keyBounds.apply { set(key.bounds) }
         // Keep full 0..50dp touch bounds for Chinese header candidates & expand button, while shifting
         // their visual box below the 14dp compact pinyin strip (`14dp..50dp` = `36dp` clean visual box)
         if (Panels.isChinese(panel) && state.composition.active && state.voiceStatus.isEmpty() &&
             bounds.top == 0f && bounds.bottom == layout.headerHeight &&
-            (key.gesture == Gesture.StripScroll || key.control == "expand" || key.action == KeyboardAction.Clear)
+            (key.gesture == Gesture.StripScroll || key.control == "expand" || key.control == "mode_icon" || key.action == KeyboardAction.Clear)
         ) {
             bounds.top = layout.preeditHeight
         }
-        val down = press?.let { !it.leftBounds && it.key.bounds == key.bounds && it.key.action == key.action && it.key.control == key.control } == true
-
         if (key.control == "one_handed_expand") {
             canvas.save()
             val cx = bounds.centerX()
@@ -719,8 +725,8 @@ internal class KeyboardView(
         canvas.save()
         key.clip?.let { canvas.clipRect(it) }
         if (!key.plain) {
-            val insetX = if (key.control == "phrase_item") 2 * dp else 2.6f * dp
-            val insetY = if (key.control == "phrase_item") 2 * dp else 3.2f * dp
+            val insetX = if (key.control == "phrase_item") 2 * dp else keyInsetX
+            val insetY = if (key.control == "phrase_item") 2 * dp else keyInsetY
             bounds.inset(insetX, insetY)
             val radius = theme.keyRadiusDp * dp
             paint.color = shadow
@@ -1212,6 +1218,37 @@ internal class KeyboardView(
     private fun isHoldableVoiceKey(key: Key?): Boolean =
         key?.action == KeyboardAction.Voice && key.control != "voice_panel_back"
 
+    private fun keyAt(x: Float, y: Float): Key? {
+        val cell = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
+        if (panel != Panels.English && (panel != Panels.FullPinyin || state.settings.chineseMode.isFourteen)) return cell
+        if (cell != null) {
+            if (!isPopupLetter(cell)) return cell
+            val bounds = cell.bounds
+            if (abs(x - bounds.centerX()) <= bounds.width() / 2 - keyInsetX &&
+                abs(y - bounds.centerY()) <= bounds.height() / 2 - keyInsetY) return cell
+        } else {
+            // The staggered middle row has empty half keys. Exclude function
+            // slots on the bottom letter row and the one-handed gutter.
+            if (!activeArea().contains(x, y) || y < layout.headerHeight) return null
+            val z = keys.firstOrNull { it.label.equals("z", true) && isPopupLetter(it) } ?: return null
+            if (y >= z.bounds.top && (y >= z.bounds.bottom || x < z.bounds.left ||
+                    x >= z.bounds.left + 7 * z.bounds.width())) return null
+        }
+        var nearest = cell
+        var best = Float.POSITIVE_INFINITY
+        for (key in keys) {
+            if (!isPopupLetter(key)) continue
+            val dx = x - key.bounds.centerX()
+            val dy = y - key.bounds.centerY()
+            val distance = dx * dx + dy * dy
+            if (distance < best) {
+                best = distance
+                nearest = key
+            }
+        }
+        return nearest
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val index = event.actionIndex
         when (event.actionMasked) {
@@ -1234,7 +1271,7 @@ internal class KeyboardView(
                     invalidate()
                     return true
                 }
-                val key = keys.firstOrNull { it.bounds.contains(x, y) && it.clip?.contains(x, y) != false }
+                val key = keyAt(x, y)
                 if (press?.key?.control == "tool_edit" || (key?.control == "tool_edit" && event.pointerCount > 1)) {
                     cancelPress()
                     return true
@@ -1256,7 +1293,7 @@ internal class KeyboardView(
                         active.moveCaret = beginCursorDrag()
                     }
                     if (supportsChoices(key)) press?.mixedPosition = captureMixedPosition()
-                    if (key.action is KeyboardAction.Select && Panels.isChinese(panel)) {
+                    if (key.action is KeyboardAction.Select && (Panels.isChinese(panel) || panel == Panels.English)) {
                         press?.candidatePosition = captureCandidatePosition?.invoke()
                     }
                     repeatCount = 0
@@ -1593,7 +1630,6 @@ internal class KeyboardView(
             }
             key.control == "expand" || key.control == "readings" -> {
                 expanded = !expanded
-                gridOffset = 0f
                 rebuild()
             }
             key.control == "shift" -> {
@@ -1612,9 +1648,13 @@ internal class KeyboardView(
                 rebuild()
             }
             key.action != null -> {
+                if (key.action is KeyboardAction.Select) {
+                    val consumed = key.action.candidate.consumedUnits
+                    val code = state.composition.preedit.replace("'", "")
+                    selectedSuffix = if (consumed != null && consumed in 1 until code.length) code.drop(consumed) else null
+                }
                 if ((key.action is KeyboardAction.Select || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen)) && expanded) {
                     expanded = false
-                    gridOffset = 0f
                     rebuild()
                 }
                 onAction(key.action)
@@ -1742,6 +1782,7 @@ internal class KeyboardView(
     }
 
     private fun clearInteraction() {
+        selectedSuffix = null
         removeCallbacks(clearNotice)
         notice = ""
         modeMenu = emptyList()

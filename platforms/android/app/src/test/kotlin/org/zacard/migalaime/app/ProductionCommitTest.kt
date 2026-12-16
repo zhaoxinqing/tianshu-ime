@@ -40,6 +40,74 @@ class ProductionLegacyCommitTest : ProductionCommitTest()
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 open class ProductionCommitTest {
+    @Test fun keyboardBodyHitMapPreservesCapsAndChoosesNearestLetterInGaps() = Harness().use { h ->
+        val prefs = ImePreferences(RuntimeEnvironment.getApplication())
+        val dp = h.view.resources.displayMetrics.density
+        for (mode in listOf(ChineseInputMode.T9Shuangpin, ChineseInputMode.FourteenXiaohe,
+            ChineseInputMode.Xiaohe, ChineseInputMode.QwertyQuanpin)) {
+            prefs.setChineseMode(mode)
+            for (width in listOf(320, 360, 400)) for (hand in OneHandedMode.entries) {
+                prefs.setOneHanded(hand)
+                h.open(widthDp = width)
+                when (mode) {
+                    ChineseInputMode.T9Shuangpin -> h.typePhrase()
+                    ChineseInputMode.FourteenXiaohe -> h.code("vsgo")
+                    else -> h.tap("s")
+                }
+                val view = h.view.getChildAt(0)
+                val hit = view.javaClass.getDeclaredMethod("keyAt", Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType).apply { isAccessible = true }
+                val body = h.keys().filter { h.bounds(it).top >= 50 * dp }.associateWith(h::bounds)
+                val letters = body.filterKeys { key ->
+                    val action = ReflectionHelpers.getField<KeyboardAction?>(key, "action")
+                    !mode.isFourteen && action is KeyboardAction.Pinyin && action.letter.isLetter()
+                }
+                val caps = letters.mapValues { RectF(it.value).apply { inset(2.6f * dp, 3.2f * dp) } }
+                fun sample(x: Float, y: Float) {
+                    val cell = body.entries.firstOrNull { it.value.contains(x, y) }?.key
+                    val actual = hit.invoke(view, x, y)
+                    val point = "$mode $hand ${width}dp ($x,$y)"
+                    assertTrue(point, actual != null)
+                    if (cell != null && (cell !in letters || caps.getValue(cell).contains(x, y))) {
+                        assertTrue(point, actual === cell)
+                    } else {
+                        fun distance(rect: RectF): Float {
+                            val dx = rect.centerX() - x
+                            val dy = rect.centerY() - y
+                            return dx * dx + dy * dy
+                        }
+                        val nearest = letters.values.minOf(::distance)
+                        assertEquals(point, nearest, distance(letters.getValue(checkNotNull(actual))), .01f)
+                    }
+                }
+                for (y in 50 until 266 step 4) {
+                    for (x in 0 until width step 4) sample(x * dp, y * dp)
+                    sample(width * dp - .5f, y * dp)
+                }
+            }
+        }
+    }
+
+    @Test fun readingToggleHasItsOwnFullHeightTarget() = Harness().use { h ->
+        val prefs = ImePreferences(RuntimeEnvironment.getApplication())
+        prefs.setChineseMode(ChineseInputMode.FourteenXiaohe)
+        val dp = h.view.resources.displayMetrics.density
+        for (width in listOf(320, 360, 400)) for (hand in OneHandedMode.entries) {
+            prefs.setOneHanded(hand)
+            h.open(widthDp = width)
+            h.code("vsgo")
+            for (label in listOf("选音 ▾", "收起 ▴")) {
+                val toggle = h.bounds(h.keys().single { h.label(it) == label })
+                assertTrue(toggle.width() >= 44 * dp && toggle.height() >= 40 * dp)
+                val first = h.keys().first { ReflectionHelpers.getField<Any>(it, "gesture").toString() == "StripScroll" }
+                assertTrue(h.bounds(first).left >= toggle.right)
+                h.tap(label)
+            }
+            assertEquals(266 * dp, h.view.height.toFloat(), 1f)
+            assertEquals(0, h.input.dispatched)
+        }
+    }
+
     @Test fun symbolsFollowSourceOnlyOnEntry() = Harness().use { h ->
         h.start14()
         val observed = mutableListOf<String>()
@@ -407,6 +475,36 @@ open class ProductionCommitTest {
             }
             assertEquals("abcdA1f", h.edit.text.toString())
         }
+    }
+
+    @Test fun collapsedEditTextBackspaceKeepsBothQueuedChoices() = Harness().use { h ->
+        h.start14()
+        h.open(widthDp = 320)
+        h.input.targetEditor = h.edit
+        assertNull(h.input.getSelectedText(0))
+        h.delayed {
+            h.tap("⌫", awaitUpdate = false)
+            h.hold("AS", "A", wait = false)
+            h.hold("QW", "1", wait = false)
+        }
+        assertEquals("abcdA1f", h.edit.text.toString())
+        assertEquals(2, h.input.dispatched)
+    }
+
+    @Test fun queuedChoicesWithUnreadableCursorContextKeepBothLetters() = Harness().use { h ->
+        h.start14()
+        h.open(widthDp = 320)
+        h.input.targetEditor = h.edit
+        h.input.unreadableCursorContext = true
+        assertNull(h.input.getTextBeforeCursor(2, 0))
+        assertNull(h.input.getTextAfterCursor(1, 0))
+        h.delayed {
+            h.tap("⌫", awaitUpdate = false)
+            h.hold("AS", "A", wait = false)
+            h.hold("QW", "1", wait = false)
+        }
+        assertEquals("abcdA1f", h.edit.text.toString())
+        assertEquals(2, h.input.dispatched)
     }
 
     @Test fun externalSelectionRetiresHeldAndQueuedChoices() = Harness().use { h ->
@@ -1164,6 +1262,7 @@ open class ProductionCommitTest {
         var contextReads = 0
         var missingContext = false
         var throwOnContext = false
+        var unreadableCursorContext = false
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
             val editor = targetEditor ?: return super.sendKeyEvent(event)
@@ -1171,10 +1270,16 @@ open class ProductionCommitTest {
             return true
         }
 
+        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence? =
+            if (unreadableCursorContext) null else super.getTextAfterCursor(length, flags)
+
+        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): android.view.inputmethod.SurroundingText? =
+            if (unreadableCursorContext) null else super.getSurroundingText(beforeLength, afterLength, flags)
+
         override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence? {
             contextReads++
             check(!throwOnContext)
-            return if (missingContext) null else super.getTextBeforeCursor(length, flags)
+            return if (missingContext || unreadableCursorContext) null else super.getTextBeforeCursor(length, flags)
         }
 
         override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {

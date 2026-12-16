@@ -234,29 +234,29 @@ internal class TextRerankerOperations private constructor(
     fun removeModelChangeObserver(listener: () -> Unit) { modelChangeListeners.remove(listener) }
 
     fun recover() {
-        submit(null, "文字重排模型恢复稍后可重试", changed = false) { }
+        submit(null, "文字重排模型恢复稍后可重试") { }
     }
 
-    fun removeActive(): Boolean = submit("已移除文字重排模型并释放空间", "移除模型失败", changed = true) {
+    fun removeActive(): Boolean = submit("已移除文字重排模型并释放空间", "移除模型失败") {
         it.removeActive()
     }
 
     fun importFrom(context: Context, uri: Uri): Boolean = submit(
         context.getString(R.string.text_reranker_import_success),
         context.getString(R.string.text_reranker_import_failed),
-        changed = true,
     ) { store ->
         checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
             store.importArchive(input)
         }
     }
 
-    private fun submit(success: String?, error: String, changed: Boolean, operation: (TextRerankerModels) -> Unit): Boolean {
+    private fun submit(success: String?, error: String, operation: (TextRerankerModels) -> Unit): Boolean {
         if (busy) return false
         busy = true
         outcome = null
         notifyObservers()
         worker.execute {
+            val previous = models.active()?.id
             val completed = try {
                 models.recover()
                 operation(models)
@@ -266,10 +266,11 @@ internal class TextRerankerOperations private constructor(
             } catch (_: LinkageError) {
                 false
             }
+            val changed = previous != models.active()?.id
             post {
                 busy = false
                 outcome = Outcome(if (completed) success else error)
-                if (completed && changed) modelChangeListeners.toList().forEach { it() }
+                if (changed) modelChangeListeners.toList().forEach { it() }
                 notifyObservers()
             }
         }

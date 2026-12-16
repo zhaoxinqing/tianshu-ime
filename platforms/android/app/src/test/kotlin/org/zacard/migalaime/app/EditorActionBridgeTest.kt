@@ -86,6 +86,116 @@ class EditorActionBridgeTest {
         assertEquals("\n", input.value)
     }
 
+    @Test @Config(sdk = [30, 34])
+    fun refusedOrUnconfirmedEnglishCompletionRetainsPrefix() {
+        for (word in listOf("hello", "heal")) for (failure in listOf("reject", "ignore", "throw", "unreadable")) {
+            val input = RecordingInput("x hel!", 5).apply {
+                acceptCommit = failure != "reject"
+                ignoreCommit = failure == "ignore"
+                throwOnCommit = failure == "throw"
+                rejectReads = failure == "unreadable"
+            }
+            val result = bridge(input).replaceEnglishPrefix("hel", word)
+            assertEquals("$word $failure", "x hel!", input.value)
+            assertFalse(result == EditorActionBridge.CommitResult.Confirmed)
+            assertTrue(input.unitDeletes.isEmpty())
+        }
+    }
+
+    @Test fun editorFailureLogIsBoundedAndExcludesInputAndExceptionMessages() {
+        val input = RecordingInput("敏感内容", 4)
+        val wrapper = object : InputConnectionWrapper(input, false) {
+            override fun getSelectedText(flags: Int): CharSequence = error("敏感内容和异常详情")
+            override fun sendKeyEvent(event: KeyEvent) = true
+        }
+        val bridge = EditorActionBridge({ wrapper }, route(InputType.TYPE_CLASS_TEXT), 4, 4)
+        repeat(150) { bridge.backspace() }
+        val records = LocalEventLog.snapshot()
+        assertEquals(128, records.size)
+        assertTrue(records.all { it == "Backspace:State" })
+        assertEquals("敏感内容", input.value)
+    }
+
+    @Test @Config(sdk = [30, 34])
+    fun englishCorrectionLeavesCaretAfterRejectedPrefixAndSupportsRetry() {
+        val input = RecordingInput("Say teh!", 7)
+        val bridge = bridge(input)
+        input.acceptCommit = false
+        assertEquals(EditorActionBridge.CommitResult.Blocked, bridge.replaceEnglishPrefix("teh", "the"))
+        assertEquals("Say teh!", input.value)
+        assertEquals(7, input.start)
+        assertEquals(7, input.end)
+        input.acceptCommit = true
+        assertEquals(EditorActionBridge.CommitResult.Confirmed, bridge.replaceEnglishPrefix("teh", "the"))
+        assertEquals("Say the!", input.value)
+    }
+
+    @Test fun backspaceReadFailureDelegatesOneDeleteKey() {
+        for (read in listOf("selection", "before", "after")) assertDelegatedBackspace(read, throws = true)
+    }
+
+    @Test fun nullBeforeCursorDelegatesEachRepeatedBackspace() = assertDelegatedBackspace("before", repeats = 12)
+    @Test fun nullAfterCursorDelegatesBackspace() = assertDelegatedBackspace("after")
+    @Test fun nullSelectedTextAtCollapsedCaretDeletesOneCodePoint() {
+        val input = RecordingInput("a😀b", 3)
+        val wrapper = object : InputConnectionWrapper(input, false) {
+            override fun getSelectedText(flags: Int): CharSequence? = null
+            override fun sendKeyEvent(event: KeyEvent): Boolean = error("unexpected key event")
+        }
+        EditorActionBridge({ wrapper }, route(InputType.TYPE_CLASS_TEXT), 3, 3).backspace()
+        assertEquals(1, input.codePointDeletes)
+        assertTrue(input.unitDeletes.isEmpty())
+        assertEquals("ab", input.value)
+    }
+
+    @Test fun nullSelectedTextWithKnownRangeDelegatesBackspace() =
+        assertDelegatedBackspace("selection", start = 1)
+
+    private fun assertDelegatedBackspace(failure: String, throws: Boolean = false, repeats: Int = 1, start: Int = 3) {
+        val input = RecordingInput("a😀b", start, 3)
+        val events = mutableListOf<Pair<Int, Int>>()
+        val wrapper = object : InputConnectionWrapper(input, false) {
+            fun read(name: String, value: CharSequence): CharSequence? {
+                if (name != failure) return value
+                check(!throws)
+                return null
+            }
+            override fun getSelectedText(flags: Int) = read("selection", input.getSelectedText(flags))
+            override fun getTextBeforeCursor(n: Int, flags: Int) = read("before", input.getTextBeforeCursor(n, flags))
+            override fun getTextAfterCursor(n: Int, flags: Int) = read("after", input.getTextAfterCursor(n, flags))
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                events += event.action to event.keyCode
+                return input.sendKeyEvent(event)
+            }
+        }
+        val bridge = EditorActionBridge({ wrapper }, route(InputType.TYPE_CLASS_TEXT), start, 3)
+        repeat(repeats) {
+            events.clear()
+            bridge.backspace()
+            assertTrue(input.unitDeletes.isEmpty())
+            assertEquals(0, input.codePointDeletes)
+            assertEquals(listOf(KeyEvent.ACTION_DOWN to KeyEvent.KEYCODE_DEL, KeyEvent.ACTION_UP to KeyEvent.KEYCODE_DEL), events)
+            if (it == 0) assertEquals("ab", input.value)
+        }
+    }
+
+    @Test fun backspaceFailureCannotFollowChangedSelectionOrEditor() {
+        for (detach in listOf(false, true)) {
+            val input = RecordingInput("ab", 2)
+            lateinit var bridge: EditorActionBridge
+            val wrapper = object : InputConnectionWrapper(input, false) {
+                override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                    if (detach) bridge.detach() else bridge.updateSelection(1, 1)
+                    return null
+                }
+                override fun sendKeyEvent(event: KeyEvent): Boolean = error("stale deletion")
+            }
+            bridge = EditorActionBridge({ wrapper }, route(InputType.TYPE_CLASS_TEXT), 2, 2)
+            bridge.backspace()
+            assertEquals("ab", input.value)
+        }
+    }
+
     @Test fun backspaceDeletesOneEmojiViaCodePoints() {
         val input = RecordingInput("a😀b", 3)
         bridge(input).backspace()

@@ -211,6 +211,36 @@ class InputSessionCoordinatorTest {
         assertEquals(listOf("快乐"), fixture.state.predictions)
     }
 
+    @Test fun firstVisibleCandidateWinsEvenWhenAnotherMatchesSyllableCount() {
+        for (action in listOf(KeyboardAction.Enter, KeyboardAction.Text(" "), KeyboardAction.Text("，"))) {
+            val f = Fixture()
+            f.start()
+            f.engine.firstIsShorter = true
+            f.coordinator.accept(KeyboardAction.Digit(8))
+            f.flush()
+            assertEquals("周", f.state.composition.candidates.first().text)
+            f.coordinator.accept(action)
+            repeat(3) { f.flush() }
+            assertEquals(listOf(0), f.engine.selections)
+            assertEquals(if (action == KeyboardAction.Text("，")) "周，" else "周", f.input.value)
+        }
+    }
+
+    @Test fun composingPeriodUsesDecimalDigitAndLearnsOnlySelection() {
+        for ((word, suffix) in listOf("第3" to ".", "第３" to ".", "第𝟛" to ".", "第三" to "。")) {
+            val f = Fixture()
+            f.start()
+            f.engine.top = whole.copy(text = word, pinyin = "di san")
+            f.coordinator.accept(KeyboardAction.Digit(8))
+            f.flush()
+            f.coordinator.accept(KeyboardAction.Text("。"))
+            repeat(3) { f.flush() }
+            assertEquals(word + suffix, f.input.value)
+            assertEquals(listOf(0), f.engine.selections)
+            assertEquals(listOf(ConfirmedPhrase(word, "di san")), f.engine.learned)
+        }
+    }
+
     private class Fixture {
         val engine = FakeEngine()
         val worker = ManualExecutor()
@@ -238,6 +268,9 @@ class InputSessionCoordinatorTest {
 
     private class FakeEngine : SessionEngine {
         var current = EngineSnapshot()
+        var firstIsShorter = false
+        var top = whole
+        val learned = mutableListOf<ConfirmedPhrase>()
         var keyCalls = 0
         var closes = 0
         var predictionCalls = 0
@@ -254,15 +287,18 @@ class InputSessionCoordinatorTest {
         }
         override fun key(digit: Int) {
             keyCalls++
-            current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = listOf(whole, prefix)))
+            val choices = if (firstIsShorter) listOf(prefix, top) else listOf(top, prefix)
+            current = EngineSnapshot(Composition("8166", listOf(8, 1, 6, 6), candidates = choices))
         }
         override fun select(index: Int) {
             selections += index
             current = if (index == 1) EngineSnapshot(Composition("66", listOf(6, 6), candidates = listOf(tail)), "周")
-            else EngineSnapshot(committed = current.composition.candidates[index].text)
+            else current.composition.candidates[index].let {
+                EngineSnapshot(committed = it.text, learning = ConfirmedPhrase(it.text, it.pinyin))
+            }
         }
         override fun snapshot() = current
-        override fun learn(phrase: ConfirmedPhrase) = Unit
+        override fun learn(phrase: ConfirmedPhrase) { learned += phrase }
         override fun backspace() = clear()
         override fun clear() { current = EngineSnapshot() }
         override fun lock(choice: PinyinChoice) = Unit

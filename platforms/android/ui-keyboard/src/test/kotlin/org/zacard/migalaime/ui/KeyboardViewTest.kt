@@ -47,6 +47,180 @@ class KeyboardViewTest {
     private val context = RuntimeEnvironment.getApplication()
     private val actions = mutableListOf<KeyboardAction>()
 
+    private fun KeyboardView.scrollCandidates() {
+        val dp = resources.displayMetrics.density
+        fun swipe(start: Finger, end: Finger) {
+            touch(MotionEvent.ACTION_DOWN, start)
+            touch(MotionEvent.ACTION_MOVE, end)
+            touch(MotionEvent.ACTION_UP, end)
+        }
+        swipe(Finger(0, 180 * dp, 28 * dp), Finger(0, 60 * dp, 28 * dp))
+        tapControl("expand")
+        swipe(Finger(0, 180 * dp, 225 * dp), Finger(0, 180 * dp, 75 * dp))
+    }
+
+    private fun KeyboardView.firstVisible(gesture: Gesture): Pair<Int, RectF> {
+        val key = keys.first { it.gesture == gesture && it.action is KeyboardAction.Select }
+        return (key.action as KeyboardAction.Select).index to RectF(key.bounds)
+    }
+
+    private fun scrollState() = KeyboardUiState(
+        composition = Composition("shijie", candidates = (1..120).map {
+            Candidate("字$it", "shi", CandidateKind.Prefix, 1, consumedUnits = 3)
+        }),
+        settings = KeyboardSettings(chineseMode = ChineseInputMode.QwertyQuanpin, haptics = false),
+    )
+
+    @Test fun gridAndStripRememberScrollAcrossCollapseRerankAndSegmentChoice() {
+        val view = keyboard(Panels.FullPinyin)
+        val state = scrollState()
+        view.render(state)
+        view.scrollCandidates()
+        val grid = view.firstVisible(Gesture.GridScroll)
+        val strip = view.firstVisible(Gesture.StripScroll)
+        assertTrue(grid.first > 0 && strip.first > 0)
+        view.tapControl("expand")
+        view.tapControl("expand")
+        assertEquals(grid, view.firstVisible(Gesture.GridScroll))
+        val reranked = state.composition.copy(candidates = state.composition.candidates.reversed())
+        view.render(state.copy(composition = reranked))
+        assertEquals(grid, view.firstVisible(Gesture.GridScroll))
+        assertEquals(strip, view.firstVisible(Gesture.StripScroll))
+        view.tap(view.keys.first { it.gesture == Gesture.GridScroll && it.bounds.top > 60 }.bounds)
+        assertTrue(actions.single() is KeyboardAction.Select)
+        view.render(state.copy(composition = reranked.copy(preedit = "jie")))
+        view.tapControl("expand")
+        assertEquals(grid, view.firstVisible(Gesture.GridScroll))
+        assertEquals(0, view.firstVisible(Gesture.StripScroll).first)
+    }
+
+    @Test fun changedCodeSessionOrPanelResetsBothCandidateOffsetsEvenWithIdenticalLists() {
+        val state = scrollState()
+        val code = state.composition
+        for (change in listOf("append", "backspace", "commit", "session", "panel", "digits")) {
+            val view = keyboard(if (change == "digits") Panels.Chinese else Panels.FullPinyin)
+            val initial = if (change == "digits") state.copy(composition = code.copy(preedit = "81", digits = listOf(8, 1)),
+                settings = KeyboardSettings(chineseMode = ChineseInputMode.T9Shuangpin)) else state
+            view.render(initial)
+            view.scrollCandidates()
+            view.tapControl("expand")
+            when (change) {
+                "append" -> view.render(state.copy(composition = code.copy(preedit = "shijien")))
+                "backspace" -> view.render(state.copy(composition = code.copy(preedit = "shiji")))
+                "session" -> view.render(state.copy(sessionId = 2))
+                "panel" -> {
+                    view.finishInputView()
+                    view.render(state.copy(inputVersion = 2))
+                }
+                "digits" -> view.render(initial.copy(composition = code.copy(preedit = "814", digits = listOf(8, 1, 4))))
+                else -> {
+                    view.render(state.copy(composition = Composition()))
+                    view.render(state)
+                }
+            }
+            view.tapControl("expand")
+            assertEquals(change, 0, view.firstVisible(Gesture.StripScroll).first)
+            assertEquals(change, 0, view.firstVisible(Gesture.GridScroll).first)
+        }
+    }
+
+    @Test fun narrowChineseBodyTargetsLeaveFortyFourDpForSymbols() {
+        val dp = context.resources.displayMetrics.density
+        for (mode in listOf(ChineseInputMode.T9Shuangpin, ChineseInputMode.FourteenQuanpin)) {
+            val view = keyboard(mode.panelId)
+            for (width in listOf(320, 360, 400)) {
+                view.layout(0, 0, (width * dp).toInt(), (266 * dp).toInt())
+                view.render(KeyboardUiState(settings = KeyboardSettings(chineseMode = mode)))
+                for (key in view.keys.filter { it.bounds.top >= 50 * dp }) {
+                    assertTrue("$mode $width ${key.label}", key.bounds.width() >= 44 * dp && key.bounds.height() >= 40 * dp)
+                }
+            }
+        }
+    }
+
+    @Test fun compositionModeAndExpandTargetsCoverEntireHeaderBesideCandidates() {
+        val dp = context.resources.displayMetrics.density
+        for (mode in listOf(ChineseInputMode.T9Shuangpin, ChineseInputMode.FourteenQuanpin, ChineseInputMode.QwertyQuanpin)) {
+            val view = keyboard(mode.panelId)
+            for (width in listOf(320, 360, 400)) {
+                view.layout(0, 0, (width * dp).toInt(), (266 * dp).toInt())
+                val state = scrollState()
+                view.render(state.copy(settings = KeyboardSettings(chineseMode = mode),
+                    composition = state.composition.copy(pinyinChoices = listOf(PinyinChoice(0, "shi")))))
+                for (y in 0 until 50 step 4) for (x in 0 until width step 4) {
+                    val hits = view.keys.filter { it.bounds.contains(x * dp, y * dp) && it.clip?.contains(x * dp, y * dp) != false }
+                    assertEquals("$width $mode ($x,$y)", 1, hits.size)
+                    assertTrue(hits.single().bounds.width() >= 44 * dp && hits.single().bounds.height() >= 40 * dp)
+                }
+            }
+        }
+    }
+
+    @Test fun middleRowEdgeTapsReachNearestLetterWithoutMovingKeycaps() {
+        for (panel in listOf(Panels.FullPinyin, Panels.English)) {
+            val view = keyboard(panel)
+            val dp = context.resources.displayMetrics.density
+            for (width in listOf(320, 400)) for (side in OneHandedMode.entries) {
+                view.layout(0, 0, (width * dp).toInt(), (266 * dp).toInt())
+                view.render(KeyboardUiState(settings = KeyboardSettings(chineseMode = ChineseInputMode.QwertyQuanpin,
+                    haptics = false, oneHanded = side)))
+                val left = if (side == OneHandedMode.Right) view.width * .18f else 0f
+                val right = if (side == OneHandedMode.Left) view.width * .82f else view.width.toFloat()
+                for ((letter, x) in listOf("a" to left + 1, "l" to right - 1)) {
+                    val key = view.keys.single { it.label == letter }
+                    assertEquals((right - left) / 10f, key.bounds.width(), .1f)
+                    val point = Finger(0, x, key.bounds.centerY())
+                    actions.clear()
+                    view.touch(MotionEvent.ACTION_DOWN, point)
+                    view.touch(MotionEvent.ACTION_UP, point)
+                    assertEquals(listOf(key.action), actions)
+                }
+            }
+        }
+    }
+
+    @Test fun middleRowGapChoosesCloserLetterEvenWhenItComesSecond() {
+        for (panel in listOf(Panels.FullPinyin, Panels.English)) {
+            val view = keyboard(panel)
+            val a = view.bounds("a")
+            val s = view.bounds("s")
+            // Simulate a gap between two keycaps with overlapping touch margins.
+            val gap = s.width() / 8
+            a.right -= gap
+            s.left += gap
+            val point = Finger(0, s.left - gap / 2, s.centerY())
+            actions.clear()
+            view.touch(MotionEvent.ACTION_DOWN, point)
+            view.touch(MotionEvent.ACTION_UP, point)
+            assertEquals(listOf(view.keys.single { it.label == "s" }.action), actions)
+        }
+    }
+
+    @Test fun thirdRowFunctionKeyGapsDoNotTriggerLetters() {
+        for (panel in listOf(Panels.FullPinyin, Panels.English)) {
+            val view = keyboard(panel)
+            val shift = view.bounds("⇧")
+            val delete = view.keys.single { it.action == KeyboardAction.Backspace }.bounds
+            val gap = view.bounds("z").width() / 4
+            shift.right -= gap
+            delete.left += gap
+            for (x in listOf(shift.right + gap / 2, delete.left - gap / 2)) {
+                val point = Finger(0, x, shift.centerY())
+                actions.clear()
+                view.touch(MotionEvent.ACTION_DOWN, point)
+                view.touch(MotionEvent.ACTION_UP, point)
+                assertTrue(actions.isEmpty())
+            }
+        }
+    }
+
+    @Test fun fullPinyinEnterShowsRawLetterAction() {
+        val view = keyboard(Panels.FullPinyin)
+        view.render(KeyboardUiState(settings = KeyboardSettings(chineseMode = ChineseInputMode.QwertyQuanpin),
+            composition = Composition(preedit = "nihao")))
+        assertEquals("字母", view.keys.single { it.action == KeyboardAction.Enter }.label)
+    }
+
     @Test fun rolloverCommitsFirstOnSecondDownAndRetainsSecondAfterFirstUp() {
         val view = keyboard()
         val first = view.bounds("2 abc")

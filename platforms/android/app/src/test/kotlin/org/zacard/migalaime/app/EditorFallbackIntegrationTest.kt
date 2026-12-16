@@ -252,6 +252,107 @@ class RelativeEditorFallbackIntegrationTest : EditorFallbackIntegrationTest() {
         }
     }
 
+    @Test fun asynchronousPunctuationStaysAfterChoiceAndLearnsOnce() {
+        val edit = editor()
+        val transport = QueuedConnection(edit.connection(), Readback.Absolute).apply { drainOnRead = false }
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            f.coordinator.accept(KeyboardAction.Text("，"))
+            f.flush()
+            assertTrue(f.rows().isEmpty())
+            transport.drainApp()
+            assertEquals("abcde中国，f", edit.text.toString())
+            repeat(2) { f.coordinator.updateSelection(transport, 5, 5, 8, 8) }
+            f.flush()
+            assertEquals(listOf("中国\tzhong guo\t1"), f.rows())
+        }
+    }
+
+    @Test fun delayedEnglishCompletionRequiresExactReadback() {
+        val input = RecordingInput()
+        val transport = QueuedConnection(input, Readback.Absolute)
+        Fixture(transport, 0).use { f ->
+            f.coordinator.accept(KeyboardAction.Switch(Panels.English))
+            "hel".forEach { f.coordinator.accept(KeyboardAction.Text(it.toString())) }
+            f.flush()
+            transport.drainApp()
+            transport.drainOnRead = false
+            f.select("hello")
+            f.flush()
+            assertEquals("hel", input.value)
+            assertTrue(f.rows().isEmpty())
+            transport.drainApp()
+            repeat(2) { f.coordinator.updateSelection(transport, 3, 3, 5, 5) }
+            f.flush()
+            assertEquals("hello", input.value)
+            assertEquals(listOf("hello\t@en\t1"), f.rows())
+        }
+    }
+
+    @Test fun delegatedBackspaceCancelsPendingLearning() {
+        val edit = editor()
+        val input = object : InputConnectionWrapper(edit.connection(), false) {
+            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = null
+        }
+        val transport = QueuedConnection(input, Readback.Absolute).apply { drainOnRead = false }
+        Fixture(transport, 5).use { f ->
+            f.typePhrase()
+            f.select("中国")
+            f.flush()
+            transport.drainApp()
+            assertEquals("abcde中国f", edit.text.toString())
+            f.coordinator.accept(KeyboardAction.Backspace)
+            f.flush()
+            assertEquals(listOf("key", "key"), transport.dispatched.takeLast(2))
+            f.coordinator.updateSelection(transport, 5, 5, 7, 7)
+            f.flush()
+            assertTrue(f.rows().isEmpty())
+        }
+    }
+
+    @Test fun asynchronousInsertLearnsOnceOnlyAfterExactReadback() {
+        for (mode in listOf(Readback.Absolute, Readback.Relative, Readback.None)) {
+            val edit = editor()
+            val transport = QueuedConnection(edit.connection(), mode).apply { drainOnRead = false }
+            Fixture(transport, 5).use { f ->
+                f.typePhrase()
+                val prior = f.rows().singleOrNull()?.substringAfterLast('\t')?.toInt() ?: 0
+                f.select("中国")
+                f.flush()
+                assertEquals(prior, f.rows().singleOrNull()?.substringAfterLast('\t')?.toInt() ?: 0)
+                transport.drainApp()
+                assertEquals("abcde中国f", edit.text.toString())
+                repeat(2) { f.coordinator.updateSelection(transport, 5, 5, 7, 7) }
+                f.flush()
+                val expected = if (mode == Readback.None) prior else prior + 1
+                assertEquals(expected, f.rows().singleOrNull()?.substringAfterLast('\t')?.toInt() ?: 0)
+            }
+        }
+    }
+
+    @Test fun callbackAloneCannotConfirmRejectedOrRewrittenContent() {
+        for (accept in listOf(false, true)) {
+            val edit = editor()
+            val transport = QueuedConnection(edit.connection(), Readback.Absolute).apply {
+                drainOnRead = false
+                appAcceptsReplace = accept
+            }
+            Fixture(transport, 5).use { f ->
+                f.typePhrase()
+                f.select("中国")
+                f.flush()
+                transport.drainApp()
+                if (accept) {
+                    edit.setText("abcde中美f")
+                    edit.setSelection(7)
+                }
+                f.coordinator.updateSelection(transport, 5, 5, 7, 7)
+                f.flush()
+                assertTrue(f.rows().isEmpty())
+            }
+        }
+    }
+
     @Test fun ordinaryApi34DispatchesCleanlyWithoutReadbackAndSkipsLearning() {
         val edit = editor()
         val transport = QueuedConnection(edit.connection(), Readback.None)

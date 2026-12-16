@@ -209,6 +209,7 @@ val bundleImeAssets by tasks.registering(BundleImeAssets::class) {
 
 val buildRustJni by tasks.registering(BuildRustJni::class) {
     sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
+        workspace.file("shared-assets/dict_src/modern_daily.tsv"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"))
@@ -236,6 +237,7 @@ tasks.named("check") { dependsOn(verifyZeroNetworkPermissions, testNetworkPermis
 val hostJni = layout.buildDirectory.dir("host-jni")
 val buildHostJni by tasks.registering(Exec::class) {
     inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
+        workspace.file("shared-assets/dict_src/modern_daily.tsv"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"))

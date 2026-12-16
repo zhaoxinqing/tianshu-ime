@@ -131,6 +131,88 @@ class TextRerankerTest {
         assertTrue(root.listFiles().orEmpty().none { it.name.startsWith("import-") || it.name.startsWith("removed-") })
     }
 
+    @Test fun modelRecoveryRefreshesTheRunningSession() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val ops = TextRerankerOperations.get(context)
+        ops.models.importArchive(validZip().inputStream()) {}
+        context.textRerankerRoot().resolve("active").delete()
+        NeuralRerankerSession(activeModel = ops.models::active).use { session ->
+            assertFalse(session.isModelReady())
+            val listener = session::reloadModel
+            ops.observeModelChanges(listener)
+            try {
+                ops.recover()
+                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while (ops.busy && System.nanoTime() < end) {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    Thread.sleep(5)
+                }
+                assertTrue(ops.models.active() != null)
+                assertTrue(session.isModelReady())
+            } finally {
+                ops.removeModelChangeObserver(listener)
+            }
+        }
+    }
+
+    @Test fun continuousTypingDoesNotReadActiveModelFromDisk() {
+        val reads = AtomicInteger()
+        val model = TextRerankerModels.Model("id", "fake", "fake", "gpt2-causal-int8", 1, temporary.newFolder())
+        var current: TextRerankerModels.Model? = model
+        NeuralRerankerSession(activeModel = { reads.incrementAndGet(); current }, openNative = { 1L },
+            scoreNative = { _, _, _ -> "[-5.0,-3.0]" }, destroyNative = {}).use { session ->
+            assertTrue(session.isModelReady())
+            reads.set(0)
+            val engine = FakeTwoCandidateEngine()
+            repeat(50) {
+                engine.key(4)
+                session.rerankWithSyncWindow("医院", engine.snapshot().composition) { _, _ -> }
+                assertTrue(session.isModelReady())
+            }
+            assertEquals(0, reads.get())
+            current = null
+            session.reloadModel()
+            assertFalse(session.isModelReady())
+            val absentReads = reads.get()
+            repeat(50) { assertFalse(session.isModelReady()) }
+            assertEquals(absentReads, reads.get())
+        }
+    }
+
+    @Test fun busyInferenceDoesNotConsumeNextSyncWindow() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val latest = CountDownLatch(1)
+        val model = TextRerankerModels.Model("id", "fake", "fake", "gpt2-causal-int8", 1, temporary.newFolder())
+        val engine = FakeTwoCandidateEngine().apply { key(4) }
+        val comp = engine.snapshot().composition
+        val caller = Executors.newSingleThreadExecutor()
+        val stale = AtomicInteger()
+        NeuralRerankerSession(activeModel = { model }, openNative = { 1L },
+            scoreNative = { _, context, _ ->
+                if (context == "old") {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+                "[-5.7,-2.6]"
+            }, destroyNative = {}).use { session ->
+            try {
+                session.rerankWithSyncWindow("old", comp, 0) { _, _ -> stale.incrementAndGet() }
+                assertTrue(entered.await(2, TimeUnit.SECONDS))
+                val next = caller.submit<NeuralRerankerSession.RerankOutcome?> {
+                    session.rerankWithSyncWindow("医院", comp, 2000) { _, _ -> latest.countDown() }
+                }
+                assertNull(next.get(500, TimeUnit.MILLISECONDS))
+                release.countDown()
+                assertTrue(latest.await(2, TimeUnit.SECONDS))
+                assertEquals(0, stale.get())
+            } finally {
+                release.countDown()
+                caller.shutdownNow()
+            }
+        }
+    }
+
     @Test fun rankingPreservesPinnedAndPartialCandidates() {
         val pinned = Candidate("置顶", "zhi ding", CandidateKind.Word, 2, pinned = true, score = 50f)
         val cands = listOf(

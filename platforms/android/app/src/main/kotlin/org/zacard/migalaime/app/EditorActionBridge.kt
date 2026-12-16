@@ -10,6 +10,10 @@ import org.zacard.migalaime.spi.MixedPosition
 import org.zacard.migalaime.spi.EditKind
 import org.zacard.migalaime.spi.Panels
 
+// A Unicode decimal digit (Nd) can span two UTF-16 code units.
+internal fun CharSequence.endsWithDecimalDigit(): Boolean =
+    isNotEmpty() && Character.isDigit(Character.codePointBefore(this, length))
+
 internal data class EditorRoute(
     val panel: String,
     val privateInput: Boolean,
@@ -89,14 +93,24 @@ internal class EditorActionBridge(
     // share a chain only while all earlier writes are contiguous in this editor.
     private class WriteChain(var current: EditorContext?)
     private var writes = WriteChain(null)
-    private var insertedSegment = false
+    private var allSegmentsConfirmed = true
+    private data class PendingReadback(
+        val from: Range,
+        val expected: EditorContext,
+        val window: Int,
+        val onConfirmed: () -> Unit,
+    )
+    private var pendingReadback: PendingReadback? = null
     private val expectedSelections = ArrayDeque<Range>()
 
     fun matches(input: InputConnection?): Boolean = input != null && input === connectionIdentity
     fun isCurrent(): Boolean = activeConnection() != null
     private fun activeConnection(): InputConnection? = if (detached) null else connection()?.takeIf(::matches)
 
-    fun detach() { detached = true }
+    fun detach() {
+        detached = true
+        pendingReadback = null
+    }
 
     private data class Range(val start: Int, val end: Int) {
         val known get() = start >= 0 && end >= 0
@@ -154,6 +168,7 @@ internal class EditorActionBridge(
 
     // The unconfirmed composition is owned entirely by the keyboard.
     fun startComposition() {
+        pendingReadback = null
         if (!route.privateInput) {
             composingOnKeyboard = true
             val token = revision
@@ -169,13 +184,14 @@ internal class EditorActionBridge(
         revision++
         composingOnKeyboard = false
         compositionAnchor = null
-        insertedSegment = false
+        allSegmentsConfirmed = true
     }
 
-    fun commitCandidate(value: String): CommitResult = insertUnicode(value, checkAnchor = true)
+    fun commitCandidate(value: String, onConfirmed: (() -> Unit)? = null): CommitResult =
+        insertUnicode(value, checkAnchor = true, onConfirmed = onConfirmed)
 
-    fun commitMixed(value: String, position: MixedPosition?) =
-        insertUnicode(value, checkAnchor = true, detectTruncation = true, position = position)
+    fun commitMixed(value: String, position: MixedPosition?, onConfirmed: (() -> Unit)? = null) =
+        insertUnicode(value, checkAnchor = true, detectTruncation = true, position = position, onConfirmed = onConfirmed)
 
     private fun insertUnicode(
         value: String,
@@ -183,7 +199,9 @@ internal class EditorActionBridge(
         cursorInsidePair: Boolean = false,
         detectTruncation: Boolean = false,
         position: MixedPosition? = null,
+        onConfirmed: (() -> Unit)? = null,
     ): CommitResult {
+        pendingReadback = null
         if (route.privateInput) return CommitResult.Blocked
         val input = activeConnection() ?: return CommitResult.Blocked
         val token = revision
@@ -218,7 +236,8 @@ internal class EditorActionBridge(
             } else {
                 input.commitText(value, 1)
             }
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            LocalEventLog.record(LocalEventLog.Event.Write, error)
             return CommitResult.Unconfirmed
         }
         if (!sent) return CommitResult.Blocked
@@ -250,14 +269,21 @@ internal class EditorActionBridge(
         } else if (expected.known && isCurrent() && token == revision) {
             predict(expected)
         }
+        // With no context on either side, queued gestures are relative to the
+        // same connection. Preserve their identity without confirming a write.
+        // A selection callback or newly readable context invalidates them.
+        val relativeOnly = before == null && after == null && writes.current == null
         if (confirmed && writes.current == before?.anchor()) {
             writes.current = after?.anchor()
-        } else {
+        } else if (!relativeOnly) {
             writes = WriteChain(after?.anchor())
         }
         if (checkAnchor) {
             compositionAnchor = after?.anchor()
-            insertedSegment = true
+            if (allSegmentsConfirmed && before != null && onConfirmed != null) {
+                confirmLearning(before, after, expected, (before.before + value).takeLast(window), window, confirmed, onConfirmed)
+            }
+            allSegmentsConfirmed = allSegmentsConfirmed && confirmed
         }
         if (cursorInsidePair) moveCursorBy(-1)
 
@@ -267,9 +293,36 @@ internal class EditorActionBridge(
         return if (confirmed) CommitResult.Confirmed else CommitResult.Dispatched
     }
 
+    private fun confirmLearning(
+        before: EditorContext,
+        after: EditorContext?,
+        expected: Range,
+        left: String,
+        window: Int,
+        confirmed: Boolean,
+        onConfirmed: () -> Unit,
+    ) {
+        if (!route.allowLearning) return
+        if (confirmed) {
+            onConfirmed()
+            return
+        }
+        // Only an unchanged or unreadable immediate snapshot can be pending.
+        // Any filter, partial write or intervening edit invalidates the receipt.
+        if (!before.selection.known || before.selected || before.selection == expected) return
+        if (after != null && (after.before != before.before || after.after != before.after || after.selected ||
+                (after.absolute && after.selection != before.selection))) return
+        pendingReadback = PendingReadback(before.selection, before.copy(before = left, selection = expected), window, onConfirmed)
+    }
+
     private fun tryReadContext(input: InputConnection, beforeLength: Int, fallback: Range): EditorContext? {
         if (route.privateInput) return null
-        return try { readContext(input, beforeLength, fallback) } catch (_: RuntimeException) { null }
+        return try {
+            readContext(input, beforeLength, fallback)
+        } catch (error: RuntimeException) {
+            LocalEventLog.record(LocalEventLog.Event.Read, error)
+            null
+        }
     }
 
     private fun readContext(input: InputConnection, beforeLength: Int, fallback: Range): EditorContext? {
@@ -301,6 +354,7 @@ internal class EditorActionBridge(
     fun updateSelection(start: Int, end: Int) { selection = Range(start, end) }
 
     fun commit(value: String, cursorInsidePair: Boolean = false, dictated: Boolean = false): CommitResult {
+        pendingReadback = null
         if (value.isEmpty()) return CommitResult.Confirmed
         if (!dictated && value.all { it in ' '..'~' || it == '\n' }) {
             return typeKeys(value, cursorInsidePair)
@@ -342,22 +396,38 @@ internal class EditorActionBridge(
     }
 
     fun backspace() {
+        pendingReadback = null
         val input = activeConnection() ?: return
         if (route.privateInput) {
             sendKey(input, KeyEvent.KEYCODE_DEL)
             return
         }
-        // A delete ahead of an already released choice can advance that choice
-        // only when both the deleted range and the resulting context agree.
+        val caret = selection
+        fun delegateDelete() {
+            if (!isCurrent() || selection != caret) return
+            sendKey(input, KeyEvent.KEYCODE_DEL)
+        }
+        fun read(block: () -> CharSequence?): CharSequence? = try {
+            block()
+        } catch (error: RuntimeException) {
+            LocalEventLog.record(LocalEventLog.Event.Backspace, error)
+            null
+        }
+        // EditText normally returns null at a collapsed caret. A known range
+        // with unreadable contents must be left to the host's own DEL handling.
+        val selected = read {
+            input.getSelectedText(0) ?: if (caret.known && caret.start != caret.end) null else ""
+        } ?: return delegateDelete()
+        val before = read { input.getTextBeforeCursor(2, 0) } ?: return delegateDelete()
+        val after = read { input.getTextAfterCursor(1, 0) } ?: return delegateDelete()
+        // Only a verified contiguous deletion may advance a pending choice.
         val chain = writes
-        val origin = chain.current?.let { tryReadContext(input, CONTEXT + 2, selection) }
-        val selected = input.getSelectedText(0)
-        val before = input.getTextBeforeCursor(2, 0)
-        val after = input.getTextAfterCursor(1, 0)
-        val bisectsPair = before?.lastOrNull()?.isHighSurrogate() == true && after?.firstOrNull()?.isLowSurrogate() == true
-        if (!selected.isNullOrEmpty()) {
-            val left = before?.lastOrNull()?.isHighSurrogate() == true && selected.first().isLowSurrogate()
-            val right = selected.last().isHighSurrogate() && after?.firstOrNull()?.isLowSurrogate() == true
+        val origin = chain.current?.let { tryReadContext(input, CONTEXT + 2, caret) }
+        if (!isCurrent() || selection != caret) return
+        val bisectsPair = before.lastOrNull()?.isHighSurrogate() == true && after.firstOrNull()?.isLowSurrogate() == true
+        if (selected.isNotEmpty()) {
+            val left = before.lastOrNull()?.isHighSurrogate() == true && selected.first().isLowSurrogate()
+            val right = selected.last().isHighSurrogate() && after.firstOrNull()?.isLowSurrogate() == true
             if ((left || right) && !expandSelection(input, if (left) 1 else 0, if (right) 1 else 0)) return
             sendKey(input, KeyEvent.KEYCODE_DEL)
             if (selection.known) predict(selection.first)
@@ -367,7 +437,7 @@ internal class EditorActionBridge(
             if (input.deleteSurroundingText(1, 1)) predictDeletion(1)
             return
         }
-        val last = before?.lastOrNull()
+        val last = before.lastOrNull()
         val units = when {
             last?.isLowSurrogate() == true && before.getOrNull(before.length - 2)?.isHighSurrogate() == true -> 2
             last != null && !last.isSurrogate() -> 1
@@ -375,7 +445,6 @@ internal class EditorActionBridge(
         }
         val deleted = input.deleteSurroundingTextInCodePoints(1, 0) ||
             (units != null && input.deleteSurroundingText(units, 0))
-        if (!deleted && before == null) sendKey(input, KeyEvent.KEYCODE_DEL)
         if (!deleted || units == null) return
         predictDeletion(units)
         if (origin != null && !origin.selected && origin.anchor() == chain.current && writes === chain) {
@@ -416,6 +485,7 @@ internal class EditorActionBridge(
     }
 
     fun beginCursorDrag(): ((Int) -> Boolean)? {
+        pendingReadback = null
         if (route.privateInput || composingOnKeyboard || reportedComposing) return null
         val input = activeConnection() ?: return null
         var expected = try { dragContext(input) } catch (_: RuntimeException) { null } ?: return null
@@ -457,6 +527,7 @@ internal class EditorActionBridge(
     }
 
     fun moveCursorBy(delta: Int) {
+        pendingReadback = null
         if (delta == 0) return
         val input = activeConnection() ?: return
         if (route.privateInput) {
@@ -502,6 +573,15 @@ internal class EditorActionBridge(
         }
         val hasComposing = composingStart >= 0 && composingEnd >= 0 && composingStart != composingEnd
         val old = Range(oldStart, oldEnd)
+        val pending = pendingReadback
+        pendingReadback = null
+        if (pending != null && !hasComposing && old == pending.from && next == pending.expected.selection) {
+            val actual = activeConnection()?.let { tryReadContext(it, pending.window, next) }
+            if (actual == pending.expected && isCurrent()) {
+                predict(next)
+                pending.onConfirmed()
+            }
+        }
         val expected = expectedSelections.indexOf(next)
         if (next == selection) {
             if (old == next || expected >= 0) {
@@ -559,58 +639,93 @@ internal class EditorActionBridge(
         return if (word.length <= maxLen && word.any { it in 'a'..'z' || it in 'A'..'Z' }) word else ""
     }
 
-    fun replaceEnglishPrefix(expectedPrefix: String, replacement: String): CommitResult {
+    fun replaceEnglishPrefix(expectedPrefix: String, replacement: String, onConfirmed: (() -> Unit)? = null): CommitResult {
+        pendingReadback = null
         if (route.privateInput || expectedPrefix.isEmpty() || replacement.isEmpty()) return CommitResult.Blocked
         val input = activeConnection() ?: return CommitResult.Blocked
         val token = revision
         val cached = selection
         val window = CONTEXT + maxOf(expectedPrefix.length, replacement.length)
-        val before = tryReadContext(input, window, cached)
+        val before = tryReadContext(input, window, cached) ?: return CommitResult.ContextChanged
         if (!isCurrent() || token != revision) return CommitResult.Blocked
-        val range = before?.selection ?: cached
-        val hasSelection = before?.selected == true || (cached.known && cached.start != cached.end)
-        if (hasSelection) return CommitResult.SelectionRequired
-        if (before != null && !before.before.endsWith(expectedPrefix)) {
+        val range = before.selection
+        if (before.selected || (cached.known && cached.start != cached.end)) return CommitResult.SelectionRequired
+        if (reportedComposing) return CommitResult.EditorComposing
+        if (!before.before.endsWith(expectedPrefix) || (range.known && range.first < expectedPrefix.length)) {
             return CommitResult.ContextChanged
         }
         if (expectedPrefix == replacement) {
-            return if (before != null) CommitResult.Confirmed else CommitResult.Dispatched
+            if (route.allowLearning) onConfirmed?.invoke()
+            return CommitResult.Confirmed
         }
 
+        // Exact completions only append. A correction needs a verified range:
+        // commitText replaces a selection in one edit, including on pre-34 hosts.
+        val append = replacement.startsWith(expectedPrefix)
+        val start = range.first - expectedPrefix.length
         val sent = try {
-            input.beginBatchEdit()
-            try {
-                input.finishComposingText()
-                input.deleteSurroundingText(expectedPrefix.length, 0) &&
-                    input.commitText(replacement, 1)
-            } finally {
-                input.endBatchEdit()
+            if (append) {
+                val suffix = replacement.drop(expectedPrefix.length)
+                if (Build.VERSION.SDK_INT >= 34 && before.absolute) {
+                    input.replaceText(range.first, range.first, suffix, 1, null)
+                } else {
+                    if (!input.finishComposingText() || !isCurrent() || token != revision ||
+                        tryReadContext(input, window, cached) != before) return CommitResult.ContextChanged
+                    input.commitText(suffix, 1)
+                }
+            } else {
+                val live = dragContext(input) ?: return CommitResult.ContextChanged
+                if (!range.known || live.selection != range || !live.before.endsWith(expectedPrefix) ||
+                    !isCurrent() || token != revision) return CommitResult.ContextChanged
+                input.beginBatchEdit()
+                try {
+                    if (!input.finishComposingText() || !isCurrent() || token != revision ||
+                        dragContext(input) != live || !input.setSelection(start, range.first)) return CommitResult.Blocked
+                    val selected = dragContext(input)
+                    if (selected?.selection != Range(start, range.first) ||
+                        input.getSelectedText(0)?.toString() != expectedPrefix || !isCurrent() || token != revision) {
+                        return CommitResult.ContextChanged
+                    }
+                    val accepted = input.commitText(replacement, 1)
+                    // A framework InputFilter may replace a selection with an empty
+                    // string even when commitText returns true. Restore only after
+                    // reading back the exact deletion at the original absolute range.
+                    val actual = dragContext(input)
+                    if (actual != null && actual.selection == Range(start, start) &&
+                        actual.before.takeLast(live.before.length - expectedPrefix.length) == live.before.dropLast(expectedPrefix.length) &&
+                        actual.after == live.after && isCurrent() && token == revision) {
+                        input.commitText(expectedPrefix, 1)
+                        return CommitResult.Unconfirmed
+                    }
+                    accepted
+                } finally {
+                    // A rejecting host can leave the prefix selected. Collapse only that exact selection.
+                    try {
+                        if (isCurrent() && token == revision && dragContext(input)?.selection == Range(start, range.first) &&
+                            input.getSelectedText(0)?.toString() == expectedPrefix) {
+                            input.setSelection(range.first, range.first)
+                        }
+                    } finally {
+                        input.endBatchEdit()
+                    }
+                }
             }
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            LocalEventLog.record(LocalEventLog.Event.Completion, error)
             return CommitResult.Unconfirmed
         }
         if (!sent) return CommitResult.Blocked
         if (!isCurrent() || token != revision) return CommitResult.Dispatched
-
-        val baseStart = if (range.known) (range.first - expectedPrefix.length).coerceAtLeast(0) else -1
-        val expectedEnd = if (baseStart >= 0) baseStart + replacement.length else -1
+        val expectedEnd = if (range.known) start + replacement.length else -1
         val expected = Range(expectedEnd, expectedEnd)
         val after = tryReadContext(input, window, expected)
-        val expectedBeforePrefix = before?.before?.dropLast(expectedPrefix.length)
-        val confirmed = before != null && after != null && !after.selected &&
-            (!range.known || after.selection == expected) &&
-            expectedBeforePrefix != null &&
-            after.before == (expectedBeforePrefix + replacement).takeLast(window) &&
-            after.after == before.after &&
-            isCurrent() && token == revision
-
-        if (baseStart >= 0 && isCurrent() && token == revision) {
-            predict(baseStart)
-        }
-        if (after?.absolute == true && isCurrent() && token == revision) {
-            predict(after.selection)
-        } else if (expected.known && isCurrent() && token == revision) {
-            predict(expected)
+        val left = (before.before.dropLast(expectedPrefix.length) + replacement).takeLast(window)
+        val confirmed = after != null && !after.selected && (!range.known || after.selection == expected) &&
+            after.before == left &&
+            after.after == before.after && isCurrent() && token == revision
+        if (isCurrent() && token == revision) {
+            if (after?.absolute == true) predict(after.selection) else if (expected.known) predict(expected)
+            if (onConfirmed != null) confirmLearning(before, after, expected, left, window, confirmed, onConfirmed)
         }
         return if (confirmed) CommitResult.Confirmed else CommitResult.Dispatched
     }
@@ -623,6 +738,7 @@ internal class EditorActionBridge(
     }
 
     fun enter() {
+        pendingReadback = null
         val input = activeConnection() ?: return
         if (route.customActionLabel != null && route.customActionId != 0 && input.performEditorAction(route.customActionId)) {
             return
@@ -635,15 +751,14 @@ internal class EditorActionBridge(
     fun endsWithDecimalDigit(): Boolean {
         if (route.privateInput) return false
         return try {
-            // One Unicode decimal digit (Nd) can occupy two UTF-16 code units.
-            val before = activeConnection()?.getTextBeforeCursor(2, 0) ?: return false
-            before.isNotEmpty() && Character.isDigit(Character.codePointBefore(before, before.length))
+            activeConnection()?.getTextBeforeCursor(2, 0)?.endsWithDecimalDigit() == true
         } catch (_: RuntimeException) {
             false
         }
     }
 
     fun performEdit(kind: EditKind) {
+        pendingReadback = null
         val input = activeConnection() ?: return
         when (kind) {
             EditKind.Left -> moveCursorBy(-1)
