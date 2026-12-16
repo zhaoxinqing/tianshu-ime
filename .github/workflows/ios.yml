@@ -51,7 +51,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run Rust workspace & C-ABI parity tests
-        run: cargo test --workspace --release --locked
+        # Keep the wall-clock latency test from competing with other decoder tests.
+        run: cargo test --workspace --release --locked -- --test-threads=1 --show-output
 
       - name: Apply custom Bundle ID if requested
         if: ${{ inputs.bundle_id != '' }}
