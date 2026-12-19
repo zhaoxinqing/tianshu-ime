@@ -315,6 +315,16 @@ pub unsafe extern "C" fn migala_engine_lock_syllable(
 }
 
 #[no_mangle]
+pub extern "C" fn migala_engine_mobile_snapshot_json(id: u64) -> *mut c_char {
+    guarded(|| {
+        Ok(owned_string(with_engine(id, |engine| {
+            engine.mobile_snapshot_json()
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+#[no_mangle]
 pub extern "C" fn migala_engine_snapshot_json(id: u64) -> *mut c_char {
     guarded(|| Ok(owned_string(with_engine(id, snapshot)))).unwrap_or(ptr::null_mut())
 }
@@ -381,7 +391,9 @@ pub unsafe extern "C" fn migala_scheme_validate(scheme_json: *const c_char) -> i
 pub unsafe extern "C" fn migala_userdict_backup(user_path: *const c_char) -> *mut c_char {
     guarded(|| {
         let path = unsafe { text(user_path)? };
-        Ok(owned_string(UserDict::open(path).and_then(|u| u.export_tsv())))
+        Ok(owned_string(
+            UserDict::open(path).and_then(|u| u.export_tsv()),
+        ))
     })
     .unwrap_or(ptr::null_mut())
 }
@@ -451,6 +463,22 @@ fn predict_reranker(
         "promoted": promoted,
     })
     .to_string())
+}
+
+/// # Safety
+/// The context must be valid NUL-terminated UTF-8 for this call.
+#[no_mangle]
+pub unsafe extern "C" fn migala_engine_prediction_exclusions_json(
+    id: u64,
+    context: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let context = unsafe { text(context)? };
+        Ok(owned_string(with_engine(id, |engine| {
+            engine.prediction_exclusions_json(context)
+        })))
+    })
+    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety

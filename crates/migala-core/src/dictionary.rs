@@ -231,6 +231,7 @@ fn validate(bytes: &[u8]) -> Result<Sections> {
     if bytes.len() < HEADER_LEN || &bytes[..8] != MAGIC || u32_at(bytes, 8) != VERSION {
         return Err(invalid("invalid dictionary header or version"));
     }
+    let legacy = u32_at(bytes, 56) == crc32fast::hash(INVENTORY.as_bytes());
     let mut cursor = HEADER_LEN;
     let mut section = |i| -> Result<Range<usize>> {
         let start = u32_at(bytes, i) as usize;
@@ -254,7 +255,7 @@ fn validate(bytes: &[u8]) -> Result<Sections> {
         || count == 0
         || count.checked_mul(ENTRY_LEN) != Some(sections.entries.len())
         || (u32_at(bytes, 16) as usize).checked_mul(BIGRAM_LEN) != Some(sections.bigrams.len())
-        || u32_at(bytes, 56) != crc32fast::hash(INVENTORY.as_bytes())
+        || (!legacy && u32_at(bytes, 56) != crate::scheme::inventory_hash())
         || u32_at(bytes, 60) != 0
         || checksum(bytes) != u32_at(bytes, 52)
     {
@@ -277,10 +278,10 @@ fn validate(bytes: &[u8]) -> Result<Sections> {
             || entry.sequence.is_empty()
             || entry.sequence.len() > MAX_SYLLABLES * 2
             || entry.word.is_empty()
-            || entry
-                .sequence
-                .chunks_exact(2)
-                .any(|s| SyllableId::from_raw(u16_at(s, 0)).is_none())
+            || entry.sequence.chunks_exact(2).any(|s| {
+                SyllableId::from_raw(u16_at(s, 0)).is_none()
+                    || (legacy && usize::from(u16_at(s, 0)) >= crate::syllables().len())
+            })
         {
             return Err(invalid("invalid dictionary entry metadata or syllable"));
         }
@@ -383,7 +384,19 @@ pub fn write_dict(
         set(&mut bytes, 24 + index * 8, as_u32(section.len())?);
         bytes.extend_from_slice(&section);
     }
-    set(&mut bytes, 56, crc32fast::hash(INVENTORY.as_bytes()));
+    let extended = entries
+        .iter()
+        .flat_map(|e| &e.syllables)
+        .any(|id| usize::from(id.raw()) >= crate::syllables().len());
+    set(
+        &mut bytes,
+        56,
+        if extended {
+            crate::scheme::inventory_hash()
+        } else {
+            crc32fast::hash(INVENTORY.as_bytes())
+        },
+    );
     let crc = checksum(&bytes);
     set(&mut bytes, 52, crc);
     validate(&bytes)?;

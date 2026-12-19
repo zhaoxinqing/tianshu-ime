@@ -199,6 +199,7 @@ public final class NeuralRerankerSession: @unchecked Sendable {
     public func predictWithSyncWindow(
         committedContext: String,
         seeds: [String],
+        excluded: Set<String> = [],
         limit: Int = 10,
         syncBudgetMs: Int = 10,
         onAsyncLate: @escaping @Sendable (Int64, PredictionOutcome) -> Void
@@ -251,12 +252,13 @@ public final class NeuralRerankerSession: @unchecked Sendable {
             guard let raw,
                   let data = raw.data(using: .utf8),
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  let preds = obj["predictions"] as? [String],
+                  let generated = obj["predictions"] as? [String],
                   self.isCurrentRequest(requestId) else {
                 sema.signal()
                 return
             }
-            let promoted = (obj["promoted"] as? Bool) ?? false
+            let preds = generated.filter { !excluded.contains($0) }
+            let promoted = (obj["promoted"] as? Bool) == true && preds.first != seeds.first
             self.recordStats(latencyMs: elapsedMs, topCandidate: preds.first ?? "", promoted: promoted)
 
             if !preds.isEmpty && (preds != seeds || promoted) {

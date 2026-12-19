@@ -33,6 +33,10 @@ pub struct UserWord {
 }
 
 impl UserWord {
+    pub(crate) fn active(&self) -> bool {
+        !self.blocked && (self.frequency > 0 || self.pinned)
+    }
+
     pub fn user_boost(&self, now: i64) -> f32 {
         let days = if self.last_used_at == 0 {
             0.0
@@ -66,6 +70,7 @@ pub(crate) type UserRow = Arc<(UserWord, Vec<SyllableId>)>;
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct GroupedUserWords {
     pub groups: HashMap<SyllableId, Vec<UserRow>>,
+    by_word: HashMap<String, Vec<UserRow>>,
     pub qwerty: HashMap<u64, Vec<UserRow>>,
     pub t9: HashMap<u64, Vec<UserRow>>,
     blocked: HashMap<String, std::collections::HashSet<String>>,
@@ -78,10 +83,48 @@ impl GroupedUserWords {
     pub fn is_empty(&self) -> bool {
         self.groups.is_empty()
     }
+    pub fn has_blocks(&self) -> bool {
+        !self.blocked.is_empty()
+    }
+    pub fn blocked_text(&self, word: &str) -> bool {
+        self.blocked.contains_key(word)
+    }
+
+    // A blocked phrase may straddle the caret at any character boundary.
+    pub fn prediction_exclusions<'a>(&'a self, context: &str) -> Vec<&'a str> {
+        let mut excluded = Vec::new();
+        for word in self.blocked.keys() {
+            for (offset, _) in word.char_indices().take_while(|&(i, _)| i <= context.len()) {
+                if context.ends_with(&word[..offset]) {
+                    excluded.push(&word[offset..]);
+                }
+            }
+        }
+        excluded
+    }
+    pub fn blocked_for_code(&self, word: &str, ids: &[SyllableId]) -> bool {
+        self.blocked
+            .get(word)
+            .is_some_and(|readings| ids.iter().any(|id| readings.contains(id.spelling())))
+    }
+
     pub fn blocked(&self, word: &str, pinyin: &str) -> bool {
         self.blocked
             .get(word)
             .is_some_and(|readings| readings.contains(pinyin))
+    }
+
+    pub(crate) fn readings(&self, word: &str) -> impl Iterator<Item = &[SyllableId]> {
+        self.by_word
+            .get(word)
+            .into_iter()
+            .flatten()
+            .filter(|row| row.0.active())
+            .map(|row| row.1.as_slice())
+    }
+
+    pub(crate) fn blocked_reading(&self, word: &str, ids: &[SyllableId]) -> bool {
+        self.blocked_text(word) && self.blocked(word, &pinyin_text(ids.iter().copied()))
     }
 
     fn update(&mut self, word: &str, pinyin: &str, updated: Option<UserWord>, bulk: bool) {
@@ -110,6 +153,12 @@ impl GroupedUserWords {
             .filter_map(crate::full_pinyin::char_to_t9)
             .collect();
         let row = updated.map(|state| Arc::new((state, ids.clone())));
+        let readings = self.by_word.entry(word.to_owned()).or_default();
+        let pos = readings.binary_search_by(|r| r.0.pinyin.as_str().cmp(pinyin));
+        replace_row(readings, pos, &row);
+        if readings.is_empty() {
+            self.by_word.remove(word);
+        }
         let group = self.groups.entry(first).or_default();
         if bulk {
             group.push(row.as_ref().unwrap().clone());

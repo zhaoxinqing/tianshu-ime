@@ -108,6 +108,17 @@ pub fn rank_in_context(
         .rev()
         .take(12)
         .any(crate::predict::is_cjk_ideograph);
+    // With no linguistic context an isolated-character LM only supplies a
+    // second unigram prior. Preserve the decoder's common-character and reading
+    // diversity slots. Explicit pairwise comparisons still use the scorer.
+    if !contextual && rows.len() >= 6 && rows.iter().all(|row| row.0.chars().count() == 1 && !row.3)
+    {
+        return rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (index, row.2))
+            .collect();
+    }
     let mut readings = Vec::with_capacity(rows.len());
     for &(_, reading, _, _, _) in rows {
         if !reading.is_empty() && !readings.contains(&reading) {
@@ -554,6 +565,20 @@ impl NeuralLm {
                 break;
             }
             out.push(pool[idx].0.clone());
+        }
+        // A short context can leave just a handful of high-confidence words.
+        // Keep independent lexical continuations available in the unused slots.
+        for &seed in seeds.iter().take(10) {
+            if out.len() >= limit {
+                break;
+            }
+            if !seed.is_empty()
+                && !out
+                    .iter()
+                    .any(|word| word == seed || word.starts_with(seed))
+            {
+                out.push(seed.to_owned());
+            }
         }
         for &seed in seeds.iter().skip(10) {
             if out.len() >= limit {

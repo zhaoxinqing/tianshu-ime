@@ -633,6 +633,15 @@ public final class InputSessionCoordinator: @unchecked Sendable {
     }
 
     public func refreshUserDictionary() {
+        // Invalidate replies immediately, even if a commit is waiting for its
+        // editor acknowledgement and the native refresh must remain queued.
+        predictionRevision &+= 1
+        reranker?.cancelPending()
+        if !state.predictions.isEmpty {
+            state.predictions = []
+            state.aiPromotedText = nil
+            publish()
+        }
         enqueueAction { [weak self] in self?.refreshUserDictionaryInOrder() }
     }
 
@@ -1386,18 +1395,16 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 guard !seeds.isEmpty else { return }
                 var finalPreds = seeds
                 var promotedText: String?
-                if allowAi, let syncOut = self.reranker?.predictWithSyncWindow(
+                if allowAi, let excluded = native.predictionExclusions(context: ctxSnapshot),
+                   let syncOut = self.reranker?.predictWithSyncWindow(
                     committedContext: ctxSnapshot,
                     seeds: seeds,
+                    excluded: excluded,
                     limit: 10,
                     syncBudgetMs: 10,
                     onAsyncLate: { [weak self] _, lateOut in
                         self?.postToMain {
-                            guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
-                            guard self.predictionRequest == request, self.state.aiModelActive else { return }
-                            self.state.predictions = lateOut.predictions
-                            self.state.aiPromotedText = lateOut.promoted ? lateOut.predictions.first : nil
-                            self.publish()
+                            self?.applyLatePrediction(lateOut, revision: compRev, request: request, context: ctxSnapshot)
                         }
                     }
                 ) {
@@ -1406,7 +1413,8 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                 }
                 self.postToMain {
                     guard self.compositionRevision == compRev, !self.state.composition.active else { return }
-                    guard self.predictionRequest == request else { return }
+                    guard self.predictionRequest == request, self.rollingContext == ctxSnapshot,
+                          let editor = self.editor, let position = self.position, Position(editor) == position else { return }
                     self.state.predictions = finalPreds
                     self.state.aiPromotedText = promotedText
                     self.publish()
@@ -1415,6 +1423,19 @@ public final class InputSessionCoordinator: @unchecked Sendable {
         }
         publish()
         return confirmed
+    }
+
+    // Late results may only refine the list published by this confirmed edit.
+    // The request can still be current while the editor rejects or truncates a write.
+    private func applyLatePrediction(_ outcome: NeuralRerankerSession.PredictionOutcome,
+                                     revision: Int64, request: Int64, context: String) {
+        guard compositionRevision == revision, predictionRequest == request,
+              state.aiModelActive, !state.composition.active, !state.predictions.isEmpty,
+              rollingContext == context, let editor, editor.isCurrentDocument,
+              editor.route.allowChinese, let position, Position(editor) == position else { return }
+        state.predictions = outcome.predictions
+        state.aiPromotedText = outcome.promoted ? outcome.predictions.first : nil
+        publish()
     }
 
     private func reportEngineFailure(_ revision: Int64) {
@@ -1561,22 +1582,20 @@ public final class InputSessionCoordinator: @unchecked Sendable {
 
         var postCommitPredictions: [String] = []
         if let predictionRequest, !effectiveComp.active, let committed = snap.committedText, !committed.isEmpty, !nextContext.isEmpty {
-            let hasCJK = committed.unicodeScalars.contains { (0x3400...0x9FFF).contains($0.value) }
-            if hasCJK, let native = engine {
+            // The core validates the trailing scalar, including supplementary Han.
+            if let native = engine {
                 let seeds = native.stage1Predictions(context: nextContext, limit: 10)
                 postCommitPredictions = seeds
-                if allowAi && !seeds.isEmpty, let syncPred = reranker?.predictWithSyncWindow(
+                if allowAi && !seeds.isEmpty, let excluded = native.predictionExclusions(context: nextContext),
+                   let syncPred = reranker?.predictWithSyncWindow(
                     committedContext: nextContext,
                     seeds: seeds,
+                    excluded: excluded,
                     limit: 10,
                     syncBudgetMs: 10,
-                    onAsyncLate: { [weak self] _, latePred in
+                    onAsyncLate: { [weak self, nextContext] _, latePred in
                         self?.postToMain {
-                            guard let self, self.compositionRevision == compRev, !self.state.composition.active else { return }
-                            guard self.predictionRequest == predictionRequest, self.state.aiModelActive else { return }
-                            self.state.predictions = latePred.predictions
-                            self.state.aiPromotedText = latePred.promoted ? latePred.predictions.first : nil
-                            self.publish()
+                            self?.applyLatePrediction(latePred, revision: compRev, request: predictionRequest, context: nextContext)
                         }
                     }
                 ) {
@@ -1623,6 +1642,9 @@ public final class InputSessionCoordinator: @unchecked Sendable {
                         }
                     }
                 } else {
+                    if let predictionRequest, self.predictionRequest == predictionRequest {
+                        self.predictionRevision &+= 1
+                    }
                     let previous = self.rollingContext
                     self.worker.async { [weak self] in self?.engine?.setContext(previous) }
                     postCommitPredictions = []

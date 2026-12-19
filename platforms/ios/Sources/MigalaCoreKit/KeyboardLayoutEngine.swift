@@ -630,6 +630,7 @@ public final class KeyboardLayoutEngine {
             let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
+                if cand.kind == .character && cand.text.unicodeScalars.count == 1 { return 46 * pt }
                 return min(max(candidateWidth(cand.text), 46 * pt), max(46 * pt, stripRect.width))
             }
             stripLimit = max(0, widths.reduce(0, +) - stripRect.width)
@@ -677,6 +678,7 @@ public final class KeyboardLayoutEngine {
             let columns = max(1, Int(availableWidth / (76 * pt)))
             let cellWidth = availableWidth / CGFloat(columns)
             var cells: [CGRect] = []
+            cells.reserveCapacity(candidates.count)
             var rowStart = 0
             var occupiedColumns = 0
             var rowHeight = minHeight
@@ -694,7 +696,8 @@ public final class KeyboardLayoutEngine {
                 let candidate = candidates[index]
                 let label = candidate.text
                 let bold = displayIndex == 0 || candidate.pinned
-                let desiredWidth = expandedCandidateWidth?(label, bold) ?? candidateWidth(label)
+                let single = candidate.kind == .character && label.unicodeScalars.count == 1
+                let desiredWidth = single ? cellWidth : (expandedCandidateWidth?(label, bold) ?? candidateWidth(label))
                 let span = label.contains(where: \.isNewline) ? columns :
                     min(columns, max(1, Int(ceil(desiredWidth / cellWidth))))
                 if occupiedColumns + span > columns { finishRow() }
@@ -713,7 +716,8 @@ public final class KeyboardLayoutEngine {
             keys.append(LayoutKey(label: "", bounds: viewport, gesture: .gridScroll, control: "candidate_grid_background"))
             for (displayIndex, (index, cell)) in zip(indices, cells).enumerated() {
                 let bounds = cell.offsetBy(dx: 0, dy: -offset)
-                guard bounds.maxY > viewport.minY, bounds.minY < viewport.maxY else { continue }
+                if bounds.minY >= viewport.maxY { break }
+                guard bounds.maxY > viewport.minY else { continue }
                 let candidate = candidates[index]
                 keys.append(LayoutKey(
                     label: candidate.text,

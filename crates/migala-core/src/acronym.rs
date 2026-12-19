@@ -81,6 +81,9 @@ pub(crate) struct LexiconAux {
     alternate_initials: HashMap<u64, u32>,
     t9_acronyms: RankedIds,
     word_hash_to_id: HashMap<u64, (u32, u16)>,
+    // All readings, including rare ones omitted by the ranking index.
+    by_text: Vec<u32>,
+    suffix_diversity: HashMap<(char, crate::SyllableId), u16>,
     prefix1_phrases: RankedIds,
     prefix2_phrases: RankedIds,
 }
@@ -149,6 +152,33 @@ impl LexiconAux {
         let mut prefix1_phrases: HashMap<u64, TopEntries> = HashMap::with_capacity(4_096);
         let mut prefix2_phrases: HashMap<u64, TopEntries> = HashMap::with_capacity(8_192);
 
+        // Score two-character continuations by association as well as raw counts.
+        // Clamp the discount for rare suffixes so they cannot dominate the list.
+        let mut standalone = HashMap::<char, u16>::new();
+        let mut endings = HashSet::new();
+        for entry in dictionary.entries() {
+            let n = entry.syllables().len();
+            if n >= 3 {
+                let mut chars = entry.word.chars().rev();
+                if let (Some(last), Some(before)) = (chars.next(), chars.next()) {
+                    endings.insert((last, entry.syllables().last().unwrap(), before));
+                }
+            }
+            if n != 1 {
+                continue;
+            }
+            if let Some(c) = entry.word.chars().next() {
+                let freq = standalone.entry(c).or_default();
+                *freq = (*freq).max(entry.frequency);
+            }
+        }
+        let mut suffix_diversity = HashMap::new();
+        for (ch, id, _) in endings {
+            *suffix_diversity.entry((ch, id)).or_insert(0u16) += 1;
+        }
+        suffix_diversity.retain(|_, n| *n >= 30);
+        suffix_diversity.shrink_to_fit();
+        let mut associations = HashMap::<u64, TopEntries>::new();
         let mut q_buf = [0u8; 12];
         let mut q_digraph_buf = [0u8; 12];
         let mut t9_buf = [0u8; 12];
@@ -271,12 +301,41 @@ impl LexiconAux {
                         .entry(pack_prefix1(c0))
                         .or_default()
                         .insert(entry.id, entry.frequency);
-                    if chars.next().is_some() {
+                    if chars.next().is_none() {
+                        let standalone = standalone.get(&c1).copied().unwrap_or_default();
+                        let floor = u16::MAX - 13 * 1024;
+                        let discount = standalone.saturating_sub(floor) / 2;
+                        associations
+                            .entry(pack_prefix1(c0))
+                            .or_default()
+                            .insert(entry.id, entry.frequency.saturating_sub(discount));
+                    } else {
                         prefix2_phrases
                             .entry(pack_prefix2(c0, c1))
                             .or_default()
                             .insert(entry.id, entry.frequency);
                     }
+                }
+            }
+        }
+
+        for (key, associated) in associations {
+            let top = prefix1_phrases.get_mut(&key).expect("indexed phrase");
+            let original = *top;
+            top.len = 0;
+            for &id in original
+                .slice()
+                .iter()
+                .take(2)
+                .chain(associated.slice().iter().take(6))
+                .chain(original.slice())
+            {
+                if top.slice().len() == CAP {
+                    break;
+                }
+                if !top.slice().contains(&id) {
+                    top.ids[usize::from(top.len)] = id;
+                    top.len += 1;
                 }
             }
         }
@@ -291,8 +350,16 @@ impl LexiconAux {
                 (rank > bucket.freqs[3] && !bucket.ids[..4].contains(&id)).then_some((key, id))
             })
             .collect();
+        // Store only entry IDs. The mapped spelling remains the source of
+        // truth for matching text, without a hash collision or frequency cut.
+        let mut by_text = Vec::with_capacity(dictionary.len());
+        by_text.extend(dictionary.entries().map(|entry| (entry.word, entry.id)));
+        by_text.sort_unstable();
+        let by_text = by_text.iter().map(|&(_, id)| id).collect();
         Self {
+            by_text,
             alternate_initials,
+            suffix_diversity,
             qwerty_acronyms: qwerty_acronyms.into(),
             t9_acronyms: t9_acronyms.into(),
             word_hash_to_id,
@@ -315,10 +382,28 @@ impl LexiconAux {
         pack_t9_acronym(digits).map_or(&[], |k| self.t9_acronyms.get(k))
     }
 
+    pub(crate) fn entries_for_text<'a>(
+        &'a self,
+        dictionary: &'a StaticDictionary,
+        text: &'a str,
+    ) -> impl Iterator<Item = crate::dictionary::Entry<'a>> + 'a {
+        let entry = move |id: u32| dictionary.entry(id as usize).unwrap();
+        let start = self.by_text.partition_point(|&id| entry(id).word < text);
+        self.by_text[start..]
+            .iter()
+            .copied()
+            .map(entry)
+            .take_while(move |e| e.word == text)
+    }
+
     pub(crate) fn word_id(&self, dictionary: &StaticDictionary, word: &str) -> Option<u32> {
         let &(id, _) = self.word_hash_to_id.get(&fnv1a(word))?;
         let entry = dictionary.entry(id as usize)?;
         (entry.word == word).then_some(id)
+    }
+
+    pub(crate) fn suffix_diversity(&self, ch: char, id: crate::SyllableId) -> u16 {
+        self.suffix_diversity.get(&(ch, id)).copied().unwrap_or(0)
     }
 
     pub(crate) fn prefix1_ids(&self, c0: char) -> &[u32] {

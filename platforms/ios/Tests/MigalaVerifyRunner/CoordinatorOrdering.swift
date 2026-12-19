@@ -28,12 +28,12 @@ private final class OrderingHarness {
     let directory: URL
     let dictionaryPath: String
 
-    init(mode: MigalaInputMode, allowLearning: Bool = true) {
+    init(mode: MigalaInputMode, allowLearning: Bool = true, reranker: NeuralRerankerSession? = nil) {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         dictionaryPath = directory.appendingPathComponent("user.tsv").path
         editor = VerifyMockEditor(route: EditorRoute(allowLearning: allowLearning))
-        editor.before = "已有"
+        editor.before = reranker == nil ? "已有" : "咱们今天下午和同事一起去"
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dictionary = root.appendingPathComponent("shared-assets/dicts/sys_dict.bin").path
@@ -41,9 +41,9 @@ private final class OrderingHarness {
         let mainQueue = main
         coordinator = InputSessionCoordinator(
             engineFactory: { MigalaCoreBridge(dictPath: dictionary, userDictPath: path) },
-            worker: worker, postToMain: { mainQueue.append($0) }, onRender: { _, _ in })
-        coordinator.applySettings(KeyboardSettings(chineseMode: mode, neuralRerankEnabled: false,
-                                                   nextWordPredictionEnabled: false))
+            reranker: reranker, worker: worker, postToMain: { mainQueue.append($0) }, onRender: { _, _ in })
+        coordinator.applySettings(KeyboardSettings(chineseMode: mode, neuralRerankEnabled: reranker != nil,
+                                                   nextWordPredictionEnabled: reranker != nil))
         coordinator.start(editor: editor)
         pump()
     }
@@ -423,12 +423,17 @@ private func verifyCandidateVersions() {
     }
     verify(stale.editor.inserted.isEmpty && stale.coordinator.state.composition.preedit == "nibv", "Reject obsolete selection")
     verify(stale.coordinator.state.notice.contains("重新选词"), "Stale selection feedback")
-    for (index, remaining) in [(215, "ibv"), (2, "bv")] {
+    for (units, remaining) in [(1, "ibv"), (2, "bv")] {
         let h = OrderingHarness(mode: .fourteenQuanpin, allowLearning: false)
         h.input("nibv")
         h.pump()
         let list = h.coordinator.state.composition.candidates
+        guard let index = list.firstIndex(where: { $0.text == "你" && $0.consumedUnits == units }), index > 0 else {
+            verify(false, "Missing alternative consumption span for 你")
+            return
+        }
         let ranked = NeuralRerankerSession.applyScores(candidates: list, slots: [0, index], neuralScores: [-100, 100])
+        verify(ranked[0].text == "你" && ranked[0].consumedUnits == units, "Promoted exact consumption span")
         h.coordinator.accept(.select(index: 0, candidate: ranked[0]))
         h.pump()
         verify(h.editor.inserted == ["你"] && h.coordinator.state.composition.preedit == remaining, "Exact consumption after ranking")
@@ -715,6 +720,91 @@ private func frequency(_ h: OrderingHarness, _ word: String) -> Int {
         if fields.count >= 3 && fields[0] == word { return Int(fields[2]) ?? -1 }
     }
     return 0
+}
+
+// Run with a local Q4 fixture. Hold both publications until we can prove that
+// the prediction missed the synchronous window and follows the editor write.
+private func verifyLatePredictionAfterWrite() {
+    guard let path = ProcessInfo.processInfo.environment["MIGALA_RERANKER_DIR"] else { return }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = TextRerankerModelStore(root: root)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let id = UUID().uuidString
+    try! FileManager.default.copyItem(at: URL(fileURLWithPath: path).resolvingSymlinksInPath(),
+                                      to: root.appendingPathComponent(id))
+    try! id.write(to: root.appendingPathComponent("active"), atomically: true, encoding: .utf8)
+    let model = store.active()
+    verify(model != nil, "Expected local Q4 model")
+    for reject in [true, false] {
+        let session = NeuralRerankerSession(activeModelProvider: { model })
+        defer { session.close() }
+        let h = OrderingHarness(mode: .xiaohe, reranker: session)
+        if reject { h.editor.acceptedCharacters = 0 }
+        h.input("gs")
+        h.pump()
+        Thread.sleep(forTimeInterval: 0.2)
+        h.pump()
+        session.trimMemory()
+        verify(h.choose("公") == "公", "Expected 公")
+        h.worker.sync {}
+        let deadline = Date().addingTimeInterval(3)
+        while h.main.count < 2 && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        verify(h.main.count == 2, "Expected separate write and delayed Q4 prediction callbacks")
+        verify(h.main.runNext(), "Expected editor write callback")
+        let initial = h.coordinator.state.predictions
+        h.pump()
+        let final = h.coordinator.state.predictions
+        verify(reject ? initial.isEmpty && final.isEmpty : !initial.isEmpty && final != initial,
+               "Only confirmed writes accept a late prediction")
+        verify(frequency(h, "公") == (reject ? 0 : 1), "Prediction must follow editor confirmation")
+    }
+}
+
+private func verifyPreciseDoubleReadings() {
+    for (code, text, count) in [("h", "哼", 0), ("lgh", "冷哼", 1)] {
+        let h = OrderingHarness(mode: .xiaohe)
+        h.input(code)
+        h.pump()
+        verify(h.choose(text) == text, "Expected short code candidate")
+        h.pump()
+        verify(h.editor.before.hasSuffix(text) && frequency(h, text) == count, "Learn only unique short codes")
+    }
+    for scenario in ["confirm", "disabled", "reject", "cancel"] {
+        let h = OrderingHarness(mode: .xiaohe, allowLearning: scenario != "disabled")
+        if scenario == "reject" { h.editor.acceptedCharacters = 0 }
+        h.input("lghg")
+        h.pump()
+        verify(h.choose("冷哼") == "冷哼", "Select lexical word with ambiguous final")
+        h.worker.sync {}
+        if scenario == "cancel" { h.coordinator.finish() }
+        h.pump()
+        verify(frequency(h, "冷哼") == (scenario == "confirm" ? 1 : 0), "Word learning gate \(scenario)")
+        if scenario == "confirm" {
+            verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("冷哼\tleng heng\t1") == true, "Learn lexical reading")
+        }
+    }
+    for code in ["eg", "oc"] {
+        let h = OrderingHarness(mode: .xiaohe)
+        h.input(code)
+        h.pump()
+        _ = h.choose("嗯")
+        h.pump()
+        verify(h.editor.inserted == ["嗯"], "Shared and exact codes both commit")
+        verify(frequency(h, "嗯") == (code == "eg" ? 0 : 1), "Only learn resolved readings")
+        if code == "oc" {
+            verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("嗯\tng\t1") == true, "Learn exact ng")
+        }
+    }
+    let h = OrderingHarness(mode: .xiaohe)
+    h.input("blmm")
+    h.pump()
+    _ = h.choose("𰻝")
+    h.pump()
+    verify(h.coordinator.state.composition.preedit == "mm", "Keep unconsumed keys")
+    _ = h.choose("面")
+    h.pump()
+    verify(h.editor.inserted == ["𰻝", "面"], "Commit each segment once")
+    verify(MigalaCoreBridge.backupUserDict(path: h.dictionaryPath)?.contains("𰻝面\tbiang mian\t1") == true, "Learn confirmed segments")
 }
 
 private func verifyCommitRecovery() {
@@ -1416,6 +1506,8 @@ func verifyCoordinatorOrdering() {
     verifyInsertionAcknowledgements()
     verifyMixedDelivery()
     verifyCandidateVersions()
+    verifyPreciseDoubleReadings()
+    verifyLatePredictionAfterWrite()
     verifySessionBoundaries()
     for held in [true, false] {
         let h = OrderingHarness(mode: .fourteenXiaohe, allowLearning: false)

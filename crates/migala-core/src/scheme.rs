@@ -7,6 +7,33 @@ use crate::{invalid, Result};
 const BUILTIN: &str = include_str!("../../../shared-assets/schemes/migala3.json");
 pub(crate) const INVENTORY: &str =
     include_str!("../../../shared-assets/schemes/mandarin-syllables.txt");
+// Append-only supplement. Old dictionary IDs and the 413-key scheme contract stay stable.
+// Syllabic nasals have no independent final in the existing double-pinyin layouts.
+pub(crate) const EXTRA: [&str; 10] = [
+    "biang", "cei", "fiao", "hm", "hng", "len", "m", "n", "ng", "wong",
+];
+
+pub(crate) fn double_spelling(spelling: &str) -> &str {
+    match spelling {
+        "hm" => "hen",
+        "hng" => "heng",
+        "m" => "mu",
+        "n" => "en",
+        "ng" => "eng",
+        other => other,
+    }
+}
+
+pub(crate) fn inventory_hash() -> u32 {
+    let mut hash = crc32fast::Hasher::new();
+    hash.update(INVENTORY.as_bytes());
+    for s in EXTRA {
+        hash.update(s.as_bytes());
+        hash.update(b"\n");
+    }
+    hash.finalize()
+}
+
 const INITIALS: [&str; 23] = [
     "b", "c", "ch", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "q", "r", "s", "sh", "t",
     "w", "x", "y", "z", "zh",
@@ -73,11 +100,21 @@ impl SyllableId {
         syllables()
             .binary_search(&spelling)
             .ok()
+            .or_else(|| {
+                EXTRA
+                    .binary_search(&spelling)
+                    .ok()
+                    .map(|i| i + syllables().len())
+            })
             .map(|id| Self(id as u16))
     }
 
     pub fn from_raw(id: u16) -> Option<Self> {
-        (usize::from(id) < syllables().len()).then_some(Self(id))
+        (usize::from(id) < syllables().len() + EXTRA.len()).then_some(Self(id))
+    }
+
+    pub(crate) fn is_supplement(self) -> bool {
+        usize::from(self.0) >= syllables().len()
     }
 
     pub const fn raw(self) -> u16 {
@@ -85,7 +122,11 @@ impl SyllableId {
     }
 
     pub fn spelling(self) -> &'static str {
-        syllables()[usize::from(self.0)]
+        let i = usize::from(self.0);
+        syllables()
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| EXTRA[i - syllables().len()])
     }
 }
 
@@ -220,8 +261,8 @@ impl ShuangpinSchemeLoader {
             pair_to_syllables: std::array::from_fn(|_| Vec::new()),
             initial_to_syllables: std::array::from_fn(|_| Vec::new()),
         };
-        for (index, &spelling) in syllables().iter().enumerate() {
-            let (initial, final_) = split_syllable(spelling)?;
+        for (index, &spelling) in syllables().iter().chain(EXTRA.iter()).enumerate() {
+            let (initial, final_) = split_syllable(double_spelling(spelling))?;
             let first = if initial.is_empty() {
                 Some(zero_initial_key)
             } else {

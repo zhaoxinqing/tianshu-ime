@@ -1,4 +1,5 @@
 mod acronym;
+mod characters;
 mod decoder;
 pub mod dictionary;
 mod english;

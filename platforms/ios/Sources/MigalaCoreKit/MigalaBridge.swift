@@ -61,6 +61,14 @@ private struct RawLockTupleDTO: Decodable {
     }
 }
 
+private struct CharacterColumns: Decodable {
+    let indices: [Int]
+    let text: String
+    let pinyin: [String]
+    let scores: [Float]
+    let units: [Int]
+}
+
 private struct RawSnapshotDTO: Decodable {
     let preedit: String
     let digits: [Int]
@@ -69,6 +77,7 @@ private struct RawSnapshotDTO: Decodable {
     let locks: [RawLockTupleDTO]
     let focus_slot: Int?
     let candidates: [RawCandidateDTO]
+    let characters: CharacterColumns?
     let ranking_slots: [Int]?
     let pinyin_candidates: [RawPinyinCandidateDTO]
     let action: String
@@ -260,7 +269,7 @@ public final class MigalaCoreBridge {
     }
 
     public func snapshot() -> MigalaEngineSnapshot? {
-        guard let raw = snapshotJson(),
+        guard let raw = Self.takeOwnedString(migala_engine_mobile_snapshot_json(engineHandle)),
               let data = raw.data(using: .utf8),
               let dto = try? JSONDecoder().decode(RawSnapshotDTO.self, from: data) else {
             return nil
@@ -269,7 +278,7 @@ public final class MigalaCoreBridge {
         for item in dto.locks {
             locks[item.slot] = item.spelling
         }
-        let candidates = dto.candidates.map { c in
+        var candidates = dto.candidates.map { c in
             Candidate(
                 text: c.text,
                 pinyin: c.pinyin,
@@ -281,6 +290,26 @@ public final class MigalaCoreBridge {
                 userBoosted: c.user_boosted,
                 consumedUnits: c.consumed_units
             )
+        }
+        if let batch = dto.characters {
+            let count = batch.indices.count
+            guard batch.scores.count == count, batch.pinyin.count == count, batch.units.count == count else { return nil }
+            let other = candidates
+            candidates = []
+            candidates.reserveCapacity(other.count + count)
+            var offset = 0
+            // Supplementary-plane characters occupy one Unicode scalar and two UTF-16 units.
+            for (row, scalar) in batch.text.unicodeScalars.enumerated() {
+                guard row < count else { return nil }
+                let next = batch.indices[row] - row
+                guard next >= offset, next <= other.count else { return nil }
+                candidates.append(contentsOf: other[offset..<next])
+                offset = next
+                candidates.append(Candidate(text: String(scalar), pinyin: batch.pinyin[row], kind: .character,
+                                            consumedSyllables: 1, score: batch.scores[row], consumedUnits: batch.units[row]))
+            }
+            candidates.append(contentsOf: other[offset...])
+            guard candidates.count == other.count + count else { return nil }
         }
         let choices = dto.pinyin_candidates.map { PinyinChoice(slot: $0.slot, spelling: $0.spelling) }
         let comp = Composition(
@@ -301,6 +330,12 @@ public final class MigalaCoreBridge {
             completedPhrase: dto.completed_phrase,
             deferredReading: dto.deferred_reading
         )
+    }
+
+    func predictionExclusions(context: String) -> Set<String>? {
+        guard let json = context.withCString({ Self.takeOwnedString(migala_engine_prediction_exclusions_json(engineHandle, $0)) }),
+              let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(Set<String>.self, from: data)
     }
 
     public func stage1Predictions(context: String?, limit: Int = 10) -> [String] {
@@ -350,12 +385,12 @@ public final class MigalaCoreBridge {
         guard !seeds.isEmpty else {
             return MigalaPredictionResult(predictions: [], aiPromoted: false)
         }
-        guard rerankerHandle != 0,
+        guard rerankerHandle != 0, let excluded = predictionExclusions(context: context),
               let seedsData = try? JSONEncoder().encode(seeds),
               let seedsJson = String(data: seedsData, encoding: .utf8) else {
             return MigalaPredictionResult(predictions: seeds, aiPromoted: false)
         }
-        return Self.predictWithReranker(handle: rerankerHandle, context: context, seedsJson: seedsJson, fallback: seeds, limit: clamped)
+        return Self.predictWithReranker(handle: rerankerHandle, context: context, seedsJson: seedsJson, fallback: seeds, excluded: excluded, limit: clamped)
     }
 
     // MARK: - Static Standalone Utilities (Scheme Validation, UserDict Backup/Restore, Reranker Raw Handles)
@@ -423,6 +458,7 @@ public final class MigalaCoreBridge {
         context: String,
         seedsJson: String,
         fallback: [String],
+        excluded: Set<String>,
         limit: UInt32
     ) -> MigalaPredictionResult {
         guard let aiJson = predictRerankerRaw(handle: handle, context: context, seedsJson: seedsJson, limit: Int(limit)),
@@ -432,7 +468,9 @@ public final class MigalaCoreBridge {
             return MigalaPredictionResult(predictions: fallback, aiPromoted: false)
         }
         let promoted = (obj["promoted"] as? Bool) ?? false
-        return MigalaPredictionResult(predictions: preds, aiPromoted: promoted)
+        let allowed = preds.filter { !excluded.contains($0) }
+        if allowed.isEmpty { return MigalaPredictionResult(predictions: fallback) }
+        return MigalaPredictionResult(predictions: allowed, aiPromoted: promoted && allowed.first != fallback.first)
     }
 
     private static func takeOwnedString(_ raw: UnsafeMutablePointer<CChar>?) -> String? {
