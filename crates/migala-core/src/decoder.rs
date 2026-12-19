@@ -41,10 +41,30 @@ struct Edge<'a> {
     end: usize,
     static_id: Option<u32>,
     score: f32,
+    personal_bonus: f32,
     pinned: bool,
     corrected: bool,
     user_boosted: bool,
     mixed_suffix: bool,
+}
+
+impl Edge<'_> {
+    fn apply_history(&mut self, state: &UserWord, current_time: i64) {
+        self.personal_bonus = state.user_boost(current_time) * 2.0;
+        self.score += self.personal_bonus;
+        self.pinned = state.pinned;
+        self.user_boosted = state.frequency > 0 || state.pinned;
+    }
+
+    fn path_score(&self, start: usize, total: usize) -> f32 {
+        // Only a direct match earns the full bonus. In a split path each
+        // learned part can offset at most its own word penalty.
+        if (start == 0 && self.end == total) || self.personal_bonus <= WORD_PENALTY {
+            self.score
+        } else {
+            self.score - self.personal_bonus + WORD_PENALTY
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -316,7 +336,7 @@ fn decode_shuangpin(
         sort_edges(&mut edges);
         lattice.push(edges);
     }
-    let beams = viterbi(&lattice, dictionary, previous, None);
+    let beams = viterbi(&lattice, dictionary, previous, Search::All(None));
     let pinyin_candidates = filter_slot.map_or_else(Vec::new, |slot| {
         let locked_id = session
             .locks
@@ -376,7 +396,7 @@ fn decode_shuangpin(
         });
         ranked
     });
-    let mut results = collect_candidates(&lattice, &beams, size, user_cache, |node_end| {
+    let mut results = collect_candidates(&lattice, &beams, dictionary, user_cache, |node_end| {
         (node_end * 2).min(session.total_units())
     });
     promote_shuangpin_per_char_selection(session, dictionary, user_cache, size, &mut results);
@@ -657,20 +677,19 @@ fn decode_dag(
                         else {
                             return true;
                         };
-                        let boost = state.user_boost(current_time);
-                        edge.score += boost * 2.0;
-                        edge.pinned = state.pinned;
-                        edge.user_boosted = state.frequency > 0 || state.pinned;
+                        edge.apply_history(state, current_time);
                         !state.blocked
                     });
                     for ((word, end_pos, ids), (state, penalty, corr)) in states {
                         if state.active() {
+                            let personal_bonus = state.user_boost(current_time) * 2.0;
                             edges.push(Edge {
                                 word,
                                 ids,
                                 end: end_pos,
                                 static_id: None,
-                                score: -13.0 + state.user_boost(current_time) * 2.0 - penalty,
+                                score: -13.0 + personal_bonus - penalty,
+                                personal_bonus,
                                 pinned: state.pinned,
                                 corrected: corr,
                                 user_boosted: true,
@@ -716,6 +735,7 @@ fn decode_dag(
                             end: n,
                             static_id: None,
                             score,
+                            personal_bonus: 0.0,
                             pinned: false,
                             corrected: false,
                             user_boosted: false,
@@ -734,6 +754,7 @@ fn decode_dag(
                             end,
                             static_id: None,
                             score: entry.score,
+                            personal_bonus: 0.0,
                             pinned: false,
                             corrected: false,
                             user_boosted: false,
@@ -753,14 +774,16 @@ fn decode_dag(
         &lattice,
         dictionary,
         previous,
-        qwerty_mixed.map(|(letters, _, _)| letters),
+        Search::All(qwerty_mixed.map(|(letters, _, _)| letters)),
     );
     let pinyin_candidates = filter_pos
         .filter(|&pos| pos < n)
         .map_or_else(Vec::new, |pos| {
             rank_dag_pinyin(dag, &lattice, &beams, pos, n)
         });
-    let mut results = collect_candidates(&lattice, &beams, n, user_cache, |node_end| node_end);
+    let mut results = collect_candidates(&lattice, &beams, dictionary, user_cache, |node_end| {
+        node_end
+    });
     promote_dag_per_char_selection(&mut results, n);
     Ok((results, pinyin_candidates))
 }
@@ -1392,6 +1415,7 @@ fn static_dag_edges<'a>(
                     end: edge.end,
                     static_id: Some(entry.id),
                     score: calibrated_static_score(entry.frequency, syl_len) - next_penalty,
+                    personal_bonus: 0.0,
                     pinned: false,
                     corrected: next_corr,
                     user_boosted: false,
@@ -1442,6 +1466,7 @@ fn static_shuangpin_edges<'a>(
                 end: start_slot + syl_len,
                 static_id: Some(entry.id),
                 score: calibrated_static_score(entry.frequency, syl_len) - next_pen,
+                personal_bonus: 0.0,
                 pinned: false,
                 corrected: false,
                 user_boosted: false,
@@ -1476,20 +1501,20 @@ fn apply_user_states<'a>(
         let Some(state): Option<&UserWord> = states.remove(&(edge.word, edge.ids.clone())) else {
             return true;
         };
-        edge.score += state.user_boost(current_time) * 2.0;
-        edge.pinned = state.pinned;
-        edge.user_boosted = state.frequency > 0 || state.pinned;
+        edge.apply_history(state, current_time);
         !state.blocked
     });
     for ((word, ids), state) in states {
         if state.active() {
             let end = end_of(&ids);
+            let personal_bonus = state.user_boost(current_time) * 2.0;
             edges.push(Edge {
                 word,
                 ids,
                 end,
                 static_id: None,
-                score: -13.0 + state.user_boost(current_time) * 2.0,
+                score: -13.0 + personal_bonus,
+                personal_bonus,
                 pinned: state.pinned,
                 corrected: false,
                 user_boosted: true,
@@ -1609,10 +1634,11 @@ fn rank_dag_pinyin(
 fn collect_candidates(
     lattice: &[Vec<Edge<'_>>],
     beams: &[Vec<Path>],
-    target_node: usize,
+    dictionary: &StaticDictionary,
     user_cache: &UserCache,
     consumed_units_of: impl Fn(usize) -> usize,
 ) -> Vec<Candidate> {
+    let target_node = lattice.len();
     let mut results = Vec::new();
     let mut seen = HashSet::new();
     let mut emit = |candidate: Candidate| -> bool {
@@ -1841,6 +1867,27 @@ fn collect_candidates(
         }
     }
 
+    // Keep combinations of learned parts selectable even if a common word
+    // pushes them out of the main beam. Use the same context and score cap.
+    if target_node > 1
+        && !user_cache.is_empty()
+        && first
+            .iter()
+            .any(|edge| edge.end < target_node && edge.user_boosted)
+    {
+        let paths = viterbi(
+            lattice,
+            dictionary,
+            beams[0][0].previous,
+            Search::LearnedParts,
+        );
+        for &path in &paths[target_node] {
+            let item = whole_sentence(lattice, &paths, path, consumed_units_of(target_node));
+            if !user_cache.blocked(&item.text, &item.pinyin) {
+                emit(item);
+            }
+        }
+    }
     results
 }
 
@@ -1888,11 +1935,16 @@ fn fully_spelled_prefix(
     }
 }
 
+enum Search<'a> {
+    All(Option<&'a str>),
+    LearnedParts,
+}
+
 fn viterbi(
     lattice: &[Vec<Edge<'_>>],
     dict: &StaticDictionary,
     context: PreviousWord,
-    letters: Option<&str>,
+    search: Search<'_>,
 ) -> Vec<Vec<Path>> {
     let mut beams = vec![Vec::new(); lattice.len() + 1];
     beams[0].push(Path {
@@ -1908,13 +1960,20 @@ fn viterbi(
             if edge.end <= node || edge.end > lattice.len() {
                 continue;
             }
+            if matches!(search, Search::LearnedParts)
+                && (!edge.user_boosted || (node == 0 && edge.end == lattice.len()))
+            {
+                continue;
+            }
             let beam = &mut later[edge.end - node - 1];
+            let edge_score = edge.path_score(node, lattice.len());
             for (path_index, path) in earlier[node].iter().enumerate() {
-                let mut unigram_score = path.score + edge.score - WORD_PENALTY;
+                let mut unigram_score = path.score + edge_score - WORD_PENALTY;
                 if edge.mixed_suffix {
-                    if !letters
-                        .is_some_and(|text| fully_spelled_prefix(lattice, earlier, *path, text))
-                    {
+                    let Search::All(Some(text)) = search else {
+                        continue;
+                    };
+                    if !fully_spelled_prefix(lattice, earlier, *path, text) {
                         continue;
                     }
                     let head = &lattice[path.previous_node][path.edge];
@@ -2022,7 +2081,6 @@ fn whole_sentence(
         .map(|edge| edge.ids.len().max(1))
         .sum::<usize>();
     let corrected = parts.iter().any(|edge| edge.corrected);
-    let user_boosted = parts.iter().all(|edge| edge.user_boosted);
     Candidate {
         text,
         pinyin,
@@ -2031,7 +2089,8 @@ fn whole_sentence(
         consumed_syllables,
         pinned: false,
         corrected,
-        user_boosted,
+        // Only a direct dictionary entry proves the entire phrase was learned.
+        user_boosted: false,
         segment: CommittedSegment {
             text: String::new(),
             syllables: ids,

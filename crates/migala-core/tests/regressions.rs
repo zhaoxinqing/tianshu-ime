@@ -859,6 +859,49 @@ fn production_ime() -> MigalaEngine {
 }
 
 #[test]
+fn learned_parts_do_not_outvote_a_common_phrase() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::T9Shuangpin);
+    for (word, reading) in [("和", "he"), ("好", "hao"), ("有", "you"), ("用", "yong")] {
+        ime.user_dict().learn(word, reading, 9).unwrap();
+    }
+    input(&mut ime, "434791");
+    let candidates = ime.snapshot().candidates;
+    assert_eq!(candidates[0].text, "很好用");
+    let index = candidates.iter().position(|c| c.text == "和好有").unwrap();
+    assert!(!candidates[index].user_boosted);
+    ime.select_candidate(index).unwrap();
+    assert_eq!(ime.snapshot().committed_text, Some("和好有"));
+
+    ime.clear_context();
+    input(&mut ime, "434791");
+    assert_eq!(ime.snapshot().candidates[0].text, "和好有");
+    assert!(ime.snapshot().candidates[0].user_boosted);
+    ime.block("和好有", "he hao you", true).unwrap();
+    assert!(!ime.snapshot().candidates.iter().any(|c| c.text == "和好有"));
+    ime.pin("很高兴", "hen gao xing", true).unwrap();
+    assert_eq!(ime.snapshot().candidates[0].text, "很高兴");
+}
+
+#[test]
+fn learned_parts_stay_selectable_across_keyboards() {
+    let mut ime = production_ime();
+    ime.user_dict().learn("其", "qi", 35).unwrap();
+    ime.user_dict().learn("它", "ta", 35).unwrap();
+    for (mode, keys) in [
+        (InputMode::T9Shuangpin, "7482"),
+        (InputMode::QwertyQuanpin, "qita"),
+    ] {
+        ime.clear();
+        ime.set_mode(mode);
+        input(&mut ime, keys);
+        let candidates = ime.snapshot().candidates;
+        assert_eq!(candidates[0].text, "其他");
+        assert_eq!(candidates.iter().filter(|c| c.text == "其它").count(), 1);
+    }
+}
+
+#[test]
 fn t9_preserves_standalone_english_identifiers() {
     let mut ime = production_ime();
     for mode in [InputMode::T9Quanpin, InputMode::T9Shuangpin] {
