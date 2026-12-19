@@ -163,6 +163,7 @@ internal class NeuralRerankerSession(
         seeds: List<String>,
         limit: Int = 10,
         syncBudgetMs: Long = 10L,
+        excluded: Set<String> = emptySet(),
         onAsyncLate: (Long, PredictionOutcome) -> Unit,
     ): PredictionOutcome? {
         if (closed || committedContext.isEmpty() || seeds.isEmpty()) return null
@@ -174,8 +175,8 @@ internal class NeuralRerankerSession(
             val elapsedMs = (System.nanoTime() - start) / 1_000_000f
             val parsed = JSONObject(raw)
             val arr = parsed.getJSONArray("predictions")
-            val preds = List(arr.length()) { arr.getString(it) }
-            val promoted = parsed.optBoolean("promoted", false)
+            val preds = List(arr.length()) { arr.getString(it) }.filterNot { it in excluded }
+            val promoted = parsed.optBoolean("promoted", false) && preds.firstOrNull() != seeds.first()
             recordStats(elapsedMs, preds.firstOrNull().orEmpty(), promoted)
             if (preds.isNotEmpty() && (preds != seeds || promoted)) PredictionOutcome(preds, promoted) else null
         }

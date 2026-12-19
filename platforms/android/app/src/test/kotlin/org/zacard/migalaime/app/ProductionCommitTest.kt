@@ -604,11 +604,13 @@ open class ProductionCommitTest {
             h.unchanged("nibv")
             assertTrue(h.state().notice.contains("重新选词"))
         }
-        for ((index, tail) in listOf(215 to "ibv", 2 to "bv")) {
+        for ((units, tail) in listOf(1 to "ibv", 2 to "bv")) {
             h.start14(ChineseInputMode.FourteenQuanpin)
             h.open(learn = false)
             h.code("nibv")
             val candidates = h.state().composition.candidates
+            val index = candidates.indexOfFirst { it.text == "你" && it.consumedUnits == units }
+            assertTrue(index > 0)
             val ranked = NeuralRerankerSession.applyScores(candidates, listOf(0, index), floatArrayOf(-100f, 100f))
             assertEquals("你", ranked.first().text)
             h.coordinator.accept(KeyboardAction.Select(0, ranked.first()))
@@ -1068,6 +1070,49 @@ open class ProductionCommitTest {
         harness.tap("M")
         harness.tap("L;", swipe = 1)
         assertEquals("M;", harness.state().composition.preedit)
+    }
+
+    @Test fun confirmedWordCanResolveAnAmbiguousSyllable() = Harness().use { h ->
+        ImePreferences(RuntimeEnvironment.getApplication()).setChineseMode(ChineseInputMode.Xiaohe)
+        fun typeWord() {
+            "lghg".forEach { h.tap(it.toString()) }
+            h.tap("冷哼")
+        }
+        h.open(limit = 6)
+        typeWord()
+        assertEquals("abcdef", h.edit.text.toString())
+        assertTrue(h.rows().isEmpty())
+        h.open(learn = false)
+        typeWord()
+        assertEquals("abcde冷哼f", h.edit.text.toString())
+        assertTrue(h.rows().isEmpty())
+        h.open()
+        typeWord()
+        assertEquals("abcde冷哼f", h.edit.text.toString())
+        assertEquals(listOf("冷哼\tleng heng\t1"), h.rows())
+        h.coordinator.userDictionaryChanged()
+        h.drain()
+        assertTrue(h.state().predictions.isEmpty())
+    }
+
+    @Test fun explicitDoubleCodesConfirmOnlyResolvedReadings() = Harness().use { h ->
+        ImePreferences(RuntimeEnvironment.getApplication()).setChineseMode(ChineseInputMode.Xiaohe)
+        for (code in listOf("eg", "oc")) {
+            h.open(widthDp = 320)
+            code.forEach { h.tap(it.toString()) }
+            h.tap("嗯")
+            assertEquals("abcde嗯f", h.edit.text.toString())
+            assertEquals(if (code == "eg") emptyList() else listOf("嗯\tng\t1"), h.rows())
+        }
+        h.open(widthDp = 320)
+        "blmm".forEach { h.tap(it.toString()) }
+        h.tap("∨")
+        h.tap("𰻝")
+        assertEquals("mm", h.state().composition.preedit)
+        assertEquals("abcde𰻝f", h.edit.text.toString())
+        h.tap("面")
+        assertEquals("abcde𰻝面f", h.edit.text.toString())
+        assertTrue(h.rows().contains("𰻝面\tbiang mian\t1"))
     }
 
     @Test fun qwertyShuangpinThroughServiceTouchEditorAndPrivateLearningGate() = Harness().use { harness ->

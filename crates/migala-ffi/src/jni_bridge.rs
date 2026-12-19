@@ -326,6 +326,32 @@ pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_snapshotNative
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_mobileSnapshotNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+) -> jstring {
+    java_string(&mut env, || {
+        with_engine(id as u64, |engine| engine.mobile_snapshot_json())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_predictionExclusionsNative(
+    mut env: JNIEnv,
+    _: JObject,
+    id: jlong,
+    context: JString,
+) -> jstring {
+    let context = java_text(&mut env, &context);
+    java_string(&mut env, || {
+        with_engine(id as u64, |engine| {
+            engine.prediction_exclusions_json(&context?)
+        })
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_zacard_migalaime_spi_MigalaNative_predictNative(
     mut env: JNIEnv,
     _: JObject,

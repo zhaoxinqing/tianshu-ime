@@ -7,7 +7,7 @@ use crate::{
     acronym::LexiconAux,
     dictionary::{log_probability, StaticDictionary},
     english,
-    full_pinyin::{build_qwerty_dag, build_t9_quanpin_dag, SyllableEdge},
+    full_pinyin::SyllableEdge,
     fuzzy::FuzzyConfig,
     session::{CommittedSegment, InputMode},
     user_dict::{now, pinyin_text, UserRow},
@@ -79,6 +79,7 @@ pub(crate) fn decode(
     aux: &LexiconAux,
     user_cache: &UserCache,
     last_committed_static_id: Option<u32>,
+    context: &str,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let previous = session
         .committed_segments
@@ -87,13 +88,22 @@ pub(crate) fn decode(
         .unwrap_or_else(|| {
             last_committed_static_id.map_or(PreviousWord::Start, |id| PreviousWord::Word(Some(id)))
         });
-    match session.mode {
+    let total = session.total_units();
+    let mut spans = Vec::new();
+    let (mut results, readings) = match session.mode {
         InputMode::T9Shuangpin | InputMode::QwertyShuangpin(_) => {
+            if session.total_units() >= 2 {
+                let first = match session.locks.first() {
+                    Some((0, id)) => std::slice::from_ref(id),
+                    _ => session.shuangpin_options(scheme, 0),
+                };
+                spans.push((2, first.to_vec()));
+            }
             decode_shuangpin(session, scheme, dictionary, user_cache, previous)
         }
         InputMode::T9Quanpin => {
-            let dag =
-                build_t9_quanpin_dag(&session.digits, &session.boundaries, &session.span_locks);
+            let dag = session.quanpin_dag();
+            spans = first_readings(&dag);
             let default_pos = session
                 .span_locks
                 .iter()
@@ -122,12 +132,8 @@ pub(crate) fn decode(
         }
         InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
             let fourteen = session.mode == InputMode::FourteenQuanpin;
-            let dag = build_qwerty_dag(
-                &session.letters,
-                &session.boundaries,
-                &session.span_locks,
-                fourteen,
-            );
+            let dag = session.quanpin_dag();
+            spans = first_readings(&dag);
             let default_pos = session
                 .span_locks
                 .iter()
@@ -148,35 +154,69 @@ pub(crate) fn decode(
                 filter_pos,
                 (!fourteen).then_some((&session.letters, &session.boundaries, &session.span_locks)),
             )?;
-            if fourteen {
-                return Ok((results, pinyin));
-            }
-            let unrestricted = session.span_locks.is_empty() && session.boundaries.is_empty();
-            if unrestricted {
-                inject_qwerty_super_jianpin(
-                    &session.letters,
-                    dictionary,
-                    aux,
-                    user_cache,
-                    &mut results,
-                );
-            }
-            inject_qwerty_english(&session.letters, &session.raw_letters, &mut results);
-            if unrestricted && session.letters.len() >= 3 {
-                promote_alternate_initial(
-                    &session.letters,
-                    dictionary,
-                    aux,
-                    user_cache,
-                    &mut results,
-                );
+            if !fourteen {
+                let unrestricted = session.span_locks.is_empty() && session.boundaries.is_empty();
+                if unrestricted {
+                    inject_qwerty_super_jianpin(
+                        &session.letters,
+                        dictionary,
+                        aux,
+                        user_cache,
+                        &mut results,
+                    );
+                }
+                inject_qwerty_english(&session.letters, &session.raw_letters, &mut results);
+                if unrestricted && session.letters.len() >= 3 {
+                    promote_alternate_initial(
+                        &session.letters,
+                        dictionary,
+                        aux,
+                        user_cache,
+                        &mut results,
+                    );
+                }
             }
             Ok((results, pinyin))
         }
+    }?;
+    // Match the leading syllable independently of how much input follows.
+    // Complete the full span first, then append missing shorter prefix choices.
+    for (units, ids) in spans.into_iter().rev() {
+        crate::characters::complete_characters(
+            &mut results,
+            &ids,
+            units,
+            total,
+            dictionary,
+            aux,
+            user_cache,
+            context,
+        );
     }
+    Ok((results, readings))
 }
 
-fn expand_slot_syllables(base: &[SyllableId], fuzzy: FuzzyConfig) -> Vec<(SyllableId, f32)> {
+fn first_readings(dag: &[Vec<SyllableEdge>]) -> Vec<(usize, Vec<SyllableId>)> {
+    let mut spans: Vec<(usize, Vec<SyllableId>)> = Vec::new();
+    for edge in dag
+        .first()
+        .into_iter()
+        .flatten()
+        .filter(|e| e.exact && !e.corrected)
+    {
+        if let Some((_, ids)) = spans.iter_mut().find(|(end, _)| *end == edge.end) {
+            ids.push(edge.id);
+        } else {
+            spans.push((edge.end, vec![edge.id]));
+        }
+    }
+    spans
+}
+
+pub(crate) fn expand_slot_syllables(
+    base: &[SyllableId],
+    fuzzy: FuzzyConfig,
+) -> Vec<(SyllableId, f32)> {
     if fuzzy.is_empty() {
         return base.iter().map(|&id| (id, 0.0)).collect();
     }
@@ -213,8 +253,7 @@ fn decode_shuangpin(
             if let Some(&(_, id)) = session.locks.iter().find(|(index, _)| *index == slot) {
                 return vec![(id, 0.0)];
             }
-            let base = session.shuangpin_options(scheme, slot);
-            expand_slot_syllables(base, session.fuzzy)
+            session.shuangpin_readings(scheme, slot)
         })
         .collect();
 
@@ -267,6 +306,12 @@ fn decode_shuangpin(
                 |ids| start + ids.len(),
                 current_time,
             );
+            if allowed[0].len() > 1 {
+                let ids = session.shuangpin_options(scheme, start);
+                edges.retain(|edge| {
+                    edge.ids.len() > 1 || !user_cache.blocked_for_code(edge.word, ids)
+                });
+            }
         }
         sort_edges(&mut edges);
         lattice.push(edges);
@@ -279,26 +324,31 @@ fn decode_shuangpin(
             .find(|(idx, _)| *idx == slot)
             .map(|&(_, id)| id);
         // Always enumerate ALL valid syllables for `slot` (even if locked) so user can re-pick!
-        let all_for_slot =
-            expand_slot_syllables(session.shuangpin_options(scheme, slot), session.fuzzy);
+        let all_for_slot = session.shuangpin_readings(scheme, slot);
+        // Reduce each edge once. Iterating the lattice once per reading is
+        // quadratic for a custom key that groups most of the inventory.
+        let mut best = HashMap::<SyllableId, f32>::new();
+        for edge in &lattice[slot] {
+            let Some(&id) = edge.ids.first() else {
+                continue;
+            };
+            let context = beams[slot]
+                .iter()
+                .map(|path| {
+                    path.score - beams[slot][0].score
+                        + transition(dictionary, path.previous, edge.static_id)
+                })
+                .max_by(f32::total_cmp)
+                .unwrap_or(0.0);
+            let score = edge.score + context;
+            best.entry(id)
+                .and_modify(|value| *value = value.max(score))
+                .or_insert(score);
+        }
         let mut ranked: Vec<_> = all_for_slot
             .iter()
             .map(|&(id, fuz_pen)| {
-                let mut score = lattice[slot]
-                    .iter()
-                    .filter(|edge| edge.ids.first() == Some(&id))
-                    .map(|edge| {
-                        let context = beams[slot]
-                            .iter()
-                            .map(|path| {
-                                path.score - beams[slot][0].score
-                                    + transition(dictionary, path.previous, edge.static_id)
-                            })
-                            .max_by(f32::total_cmp)
-                            .unwrap_or(0.0);
-                        edge.score + context
-                    })
-                    .max_by(f32::total_cmp);
+                let mut score = best.get(&id).copied();
                 if score.is_none() {
                     // Fallback character unigram check when `slot` was locked to a different syllable
                     let r = dictionary.advance(0..dictionary.len(), 0, id);
@@ -407,6 +457,9 @@ fn promote_shuangpin_per_char_selection(
                 let mut new_syls = base.segment.syllables.clone();
                 new_syls[target_k] = target_syl;
                 let new_py = pinyin_text(new_syls.iter().copied());
+                if user_cache.blocked(&new_text, &new_py) {
+                    continue;
+                }
                 variants.push(Candidate {
                     text: new_text,
                     pinyin: new_py,
@@ -557,7 +610,7 @@ fn decode_dag(
                     HashMap::new();
                 let mut first_costs = HashMap::new();
                 for edge in &dag[start] {
-                    for (fid, fuz_pen) in fuzzy.expand(edge.id) {
+                    for (fid, fuz_pen) in edge.readings(fuzzy) {
                         let Some(rows) = user_cache.groups.get(&fid) else {
                             continue;
                         };
@@ -594,6 +647,11 @@ fn decode_dag(
                 }
                 if !states.is_empty() {
                     edges.retain_mut(|edge| {
+                        // Multiple splits can produce the same word/reading/span.
+                        // Consuming the first matching state must not revive a blocked duplicate.
+                        if user_cache.blocked_reading(edge.word, &edge.ids) {
+                            return false;
+                        }
                         let Some((state, _, _)) =
                             states.remove(&(edge.word, edge.end, edge.ids.clone()))
                         else {
@@ -606,7 +664,7 @@ fn decode_dag(
                         !state.blocked
                     });
                     for ((word, end_pos, ids), (state, penalty, corr)) in states {
-                        if !state.blocked && (state.frequency > 0 || state.pinned) {
+                        if state.active() {
                             edges.push(Edge {
                                 word,
                                 ids,
@@ -620,6 +678,23 @@ fn decode_dag(
                             });
                         }
                     }
+                }
+                // Short, mixed readings have no complete-character pass. Do
+                // not revive a blocked character under another completion.
+                if start == 0 && user_cache.has_blocks() && !edges.is_empty() {
+                    let mut blocked = HashSet::new();
+                    for edge in &dag[start] {
+                        for (id, _) in edge.readings(fuzzy) {
+                            if let Some(rows) = user_cache.groups.get(&id) {
+                                for row in rows.iter().take_while(|r| r.1.len() == 1) {
+                                    if row.0.blocked {
+                                        blocked.insert((row.0.word.as_str(), edge.end));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    edges.retain(|e| e.ids.len() != 1 || !blocked.contains(&(e.word, e.end)));
                 }
             }
         }
@@ -875,7 +950,7 @@ fn inject_qwerty_super_jianpin(
     {
         for row in rows {
             let (uw, ids) = row.as_ref();
-            if uw.blocked || (uw.frequency == 0 && !uw.pinned) {
+            if !uw.active() {
                 continue;
             }
             extras.push(Candidate {
@@ -980,7 +1055,7 @@ fn inject_t9_super_jianpin(
     {
         for row in rows {
             let (uw, ids) = row.as_ref();
-            if uw.blocked || (uw.frequency == 0 && !uw.pinned) {
+            if !uw.active() {
                 continue;
             }
             extras.push(Candidate {
@@ -1158,12 +1233,16 @@ fn inject_qwerty_english(letters: &str, raw_letters: &str, results: &mut Vec<Can
     // 3. Always offer raw ASCII pass-through (if >= 2 letters and not already present) so any English word
     //    can be committed in 1 tap without switching keyboards!
     if raw_letters.len() >= 2 && !results.iter().any(|c| c.text == raw_letters) {
+        // A literal competes with initial abbreviations and Chinese phrases.
+        // Preserve the usual pass-through position, allowing strong, full-span
+        // character readings to stay ahead up to the decoder's head budget.
         let pos = results
             .iter()
             .take_while(|c| c.segment.consumed_units == total)
-            .count()
-            .min(5)
-            .min(results.len());
+            .take(8)
+            .enumerate()
+            .take_while(|(i, c)| *i < 5 || c.kind == CandidateKind::Character && c.score > -16.0)
+            .count();
         results.insert(
             pos,
             Candidate {
@@ -1241,7 +1320,7 @@ fn visit_dag<'a>(
         return;
     }
     for candidate in &dag[edge.end] {
-        for (fid, cost) in fuzzy.expand(candidate.id) {
+        for (fid, cost) in candidate.readings(fuzzy) {
             let next = narrow(&rows[count..], depth, fid);
             if !next.is_empty() {
                 visit_dag(
@@ -1278,7 +1357,7 @@ fn static_dag_edges<'a>(
     let has_exact_full_span = pos == 0
         && dag[0]
             .iter()
-            .any(|e| e.end == dag.len() && e.exact && !e.corrected);
+            .any(|e| e.end == dag.len() && e.exact && !e.corrected && !e.id.is_supplement());
     for edge in &dag[pos] {
         let base_edge_pen = if edge.corrected {
             TYPO_EDGE_PENALTY
@@ -1290,7 +1369,7 @@ fn static_dag_edges<'a>(
             PREFIX_EDGE_PENALTY
         };
         let next_corr = corrected || edge.corrected;
-        for (fid, fuz_pen) in fuzzy.expand(edge.id) {
+        for (fid, fuz_pen) in edge.readings(fuzzy) {
             let next = dictionary.advance(range.clone(), depth, fid);
             if next.is_empty() {
                 continue;
@@ -1403,7 +1482,7 @@ fn apply_user_states<'a>(
         !state.blocked
     });
     for ((word, ids), state) in states {
-        if !state.blocked && (state.frequency > 0 || state.pinned) {
+        if state.active() {
             let end = end_of(&ids);
             edges.push(Edge {
                 word,
@@ -1464,7 +1543,9 @@ fn rank_dag_pinyin(
     n: usize,
 ) -> Vec<PinyinCandidate> {
     // Prefer exact non-typo syllables at filter_pos; fall back to any outgoing syllable.
-    let has_exact = dag[pos].iter().any(|e| e.exact && !e.corrected);
+    let has_exact = dag[pos]
+        .iter()
+        .any(|e| e.exact && !e.corrected && !e.id.is_supplement());
     let mut best_by_id: HashMap<SyllableId, Option<f32>> = HashMap::new();
     for edge in &dag[pos] {
         if has_exact && (!edge.exact || edge.corrected) {
@@ -1572,8 +1653,22 @@ fn collect_candidates(
             edge.end == target_node && edge.ids.len() == 1 && !edge.corrected && !edge.pinned
         })
         .collect();
+    // Low-frequency fallback readings should not crowd a much more likely
+    // exact phrase out of the head. They remain available below the phrases.
+    let best_phrase = first
+        .iter()
+        .find(|edge| edge.end == target_node && edge.ids.len() >= 2 && !edge.corrected)
+        .map_or(f32::NEG_INFINITY, |edge| edge.score);
+    let leading_chars = full_span_chars
+        .iter()
+        .take(8)
+        .take_while(|edge| {
+            edge.user_boosted || edge.score >= best_phrase - COMPETING_SINGLE_PREFIX_PENALTY
+        })
+        .count();
+    let leading_chars = leading_chars.max(1);
     if !full_span_chars.is_empty() {
-        for edge in full_span_chars.iter().take(8) {
+        for edge in full_span_chars.iter().take(leading_chars) {
             if !is_blocked(edge.word, edge.ids[0].spelling(), Some(edge.ids[0])) {
                 emit(candidate(
                     edge,
@@ -1680,7 +1775,11 @@ fn collect_candidates(
 
     // If single-syllable input, emit remaining exact full-span characters BEFORE 48 tail jianpin words!
     if !full_span_chars.is_empty() {
-        for edge in full_span_chars.iter().skip(8).take(MAX_SINGLE_CHAR_EDGES) {
+        for edge in full_span_chars
+            .iter()
+            .skip(leading_chars)
+            .take(MAX_SINGLE_CHAR_EDGES)
+        {
             if !is_blocked(edge.word, edge.ids[0].spelling(), Some(edge.ids[0])) {
                 emit(candidate(
                     edge,
@@ -1955,7 +2054,7 @@ fn unrelated_rows_do_not_reach_dag_matcher() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../shared-assets/dicts/sys_dict.bin");
     let dictionary = unsafe { StaticDictionary::open(path).unwrap() };
-    let dag = build_qwerty_dag("nihao", &[], &[], false);
+    let dag = crate::full_pinyin::build_qwerty_dag("nihao", &[], &[], false);
     USER_ROWS.with(|count| count.set(0));
     decode_dag(
         &dag,

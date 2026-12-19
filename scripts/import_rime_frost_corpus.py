@@ -68,7 +68,9 @@ def main() -> None:
         if not line or line.startswith("#"):
             continue
         ch, py, freq = line.split("\t")
-        if py in inventory and len(ch) == 1:
+        # Keep supplemental solo readings through refreshes. The dictionary
+        # builder validates each ID against the engine inventory.
+        if len(ch) == 1:
             fallback_chars[(ch, py)] = int(freq)
 
     # 2. Load bigram endpoints so every bigram predecessor/successor remains valid

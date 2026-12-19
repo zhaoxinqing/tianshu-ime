@@ -67,6 +67,8 @@ private external fun backupUserDictNative(path: String): String?
     fun selectCandidate(index: Int) = checked(selectNative(id(), index))
     fun selectCandidateDeferred(index: Int) = checked(selectDeferredNative(id(), index))
     fun learnCommittedPhrase(word: String, pinyin: String) = checked(learnNative(id(), word, pinyin))
+    fun mobileSnapshotJson(): String = checkNotNull(mobileSnapshotNative(id()))
+    fun predictionExclusionsJson(context: String): String = checkNotNull(predictionExclusionsNative(id(), context))
     fun snapshotJson(): String = checkNotNull(snapshotNative(id()))
     fun predictJson(context: String?, limit: Int = 10): String = checkNotNull(predictNative(id(), context, limit))
     fun suggestEnglishJson(prefix: String, limit: Int = 16): String = checkNotNull(suggestEnglishNative(id(), prefix, limit))
@@ -101,6 +103,8 @@ private external fun backupUserDictNative(path: String): String?
     private external fun selectNative(id: Long, index: Int): Int
     private external fun selectDeferredNative(id: Long, index: Int): Int
     private external fun learnNative(id: Long, word: String, pinyin: String): Int
+    private external fun mobileSnapshotNative(id: Long): String?
+    private external fun predictionExclusionsNative(id: Long, context: String): String?
     private external fun snapshotNative(id: Long): String?
     private external fun predictNative(id: Long, context: String?, limit: Int): String?
     private external fun suggestEnglishNative(id: Long, prefix: String, limit: Int): String?

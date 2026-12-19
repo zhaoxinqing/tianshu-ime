@@ -42,6 +42,7 @@ struct Definition {
 
 #[derive(Default)]
 struct Profile {
+    extended: BTreeMap<String, Vec<SyllableId>>,
     codes: BTreeMap<String, Vec<SyllableId>>,
     hints: BTreeMap<String, BTreeMap<char, String>>,
 }
@@ -88,7 +89,39 @@ impl Profile {
                 }
             }
         }
+        for (code, ids) in &self.extended {
+            // Fourteen-key layouts disambiguate with the existing sidebar.
+            if code.len() != 2 || EXACT_CODES.iter().any(|(exact, _)| exact == code) {
+                continue;
+            }
+            let first = code.as_bytes()[0] as char;
+            let last = code.as_bytes()[1] as char;
+            for initial in [first, group(first)] {
+                for final_key in [last, group(last)] {
+                    for &id in ids.iter().filter(|id| id.is_supplement()) {
+                        grouped.extend_code(format!("{initial}{final_key}"), id);
+                    }
+                }
+            }
+        }
         grouped
+    }
+
+    // Retain the classic keycap/decode contract. For each extended code store
+    // the complete options, so every input slot uses the same lookup.
+    fn extend_code(&mut self, code: String, id: SyllableId) {
+        // A live initial can complete to any regular syllable, including
+        // supplemental readings. Precision aliases require both keys.
+        let precise = EXACT_CODES.iter().any(|(alias, _)| *alias == code);
+        for piece in std::iter::once(code.as_str()).chain((!precise).then_some(&code[..1])) {
+            let ids = self
+                .extended
+                .entry(piece.to_owned())
+                .or_insert_with(|| self.codes.get(piece).cloned().unwrap_or_default());
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
     }
 
     fn insert(&mut self, code: &str, id: SyllableId, hint: &str) {
@@ -160,9 +193,44 @@ impl Profile {
                 profile.insert(&format!("{first}{}", finals["ü"]), id, "ü");
             }
         }
+        for spelling in crate::scheme::EXTRA {
+            let compatible = crate::scheme::double_spelling(spelling);
+            let (initial, rhyme) = split_syllable(compatible).unwrap();
+            let id = SyllableId::parse(spelling).unwrap();
+            if initial.is_empty() {
+                let i = ZERO_INITIALS.iter().position(|s| *s == compatible).unwrap();
+                for row in std::iter::once(&def.zero).chain(def.zero_alias.iter()) {
+                    profile.extend_code(row.split_whitespace().nth(i).unwrap().to_owned(), id);
+                }
+            } else {
+                profile.extend_code(format!("{initial}{}", finals[rhyme]), id);
+            }
+        }
+        for (code, spelling) in EXACT_CODES {
+            assert!(profile.codes.contains_key(&code[..1]));
+            assert!(!profile.codes.contains_key(code) && !profile.extended.contains_key(code));
+            profile.extend_code(code.to_owned(), SyllableId::parse(spelling).unwrap());
+        }
         profile
     }
 }
+
+// Unused pairs common to all six layouts. Unlike the compatible main codes,
+// these always identify exactly one reading and require no new UI surface.
+const EXACT_CODES: [(&str, &str); 12] = [
+    ("om", "m"),
+    ("on", "n"),
+    ("oc", "ng"),
+    ("ov", "hm"),
+    ("ox", "hng"),
+    ("wm", "mu"),
+    ("wn", "en"),
+    ("wc", "eng"),
+    ("wv", "hen"),
+    ("wx", "heng"),
+    ("qo", "lo"),
+    ("xo", "luo"),
+];
 
 impl QwertyScheme {
     pub fn is_fourteen(self) -> bool {
@@ -188,6 +256,17 @@ impl QwertyScheme {
 
     pub fn decode(self, code: &str) -> &'static [SyllableId] {
         self.profile().codes.get(code).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn is_exact_alias(self, code: &str) -> bool {
+        !self.is_fourteen() && EXACT_CODES.iter().any(|&(alias, _)| alias == code)
+    }
+
+    pub(crate) fn input_options(self, code: &str) -> &'static [SyllableId] {
+        self.profile()
+            .extended
+            .get(code)
+            .map_or_else(|| self.decode(code), Vec::as_slice)
     }
 
     pub fn hints(self) -> &'static BTreeMap<String, BTreeMap<char, String>> {

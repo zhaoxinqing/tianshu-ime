@@ -8,6 +8,17 @@ pub(crate) struct SyllableEdge {
     pub(crate) id: SyllableId,
     pub(crate) exact: bool,
     pub(crate) corrected: bool,
+    locked: bool,
+}
+
+impl SyllableEdge {
+    pub(crate) fn readings(&self, fuzzy: crate::FuzzyConfig) -> Vec<(SyllableId, f32)> {
+        if self.locked {
+            vec![(self.id, 0.0)]
+        } else {
+            fuzzy.expand(self.id)
+        }
+    }
 }
 
 pub(crate) fn char_to_t9(ch: char) -> Option<u8> {
@@ -44,14 +55,23 @@ fn tables() -> &'static QuanpinTables {
         let mut qwerty_prefix: HashMap<String, Vec<SyllableId>> = HashMap::new();
         let mut exact_ascii: HashMap<String, SyllableId> = HashMap::new();
 
-        for (index, &spelling) in syllables().iter().enumerate() {
+        for (index, &spelling) in syllables()
+            .iter()
+            .chain(crate::scheme::EXTRA.iter())
+            .enumerate()
+        {
             let id = SyllableId::from_raw(index as u16).expect("valid syllable");
             let code = spelling_to_t9(spelling);
+            t9_codes.push(code.clone());
             t9_exact.entry(code.clone()).or_default().push(id);
+            // Index supplementary syllables as exact spans only. They should
+            // never turn into new initials or typo suggestions.
+            if id.is_supplement() {
+                continue;
+            }
             for len in 1..=code.len() {
                 t9_prefix.entry(code[..len].to_vec()).or_default().push(id);
             }
-            t9_codes.push(code);
 
             // Index ASCII-normalized spellings (both 'ü' and 'v' forms for nü/lü/nüe/lüe).
             let ascii_v = spelling.replace('ü', "v");
@@ -61,6 +81,11 @@ fn tables() -> &'static QuanpinTables {
                 let ascii_u = spelling.replace('ü', "u");
                 exact_ascii.insert(ascii_u.clone(), id);
                 variants.push(ascii_u);
+            }
+            if spelling.starts_with(['j', 'q', 'x', 'y'])
+                && spelling.as_bytes().get(1) == Some(&b'u')
+            {
+                variants.push(spelling.replacen('u', "v", 1));
             }
             for variant in &variants {
                 for len in 1..=variant.len() {
@@ -171,7 +196,7 @@ fn can_reach(dag: &[Vec<SyllableEdge>], from: usize, to: usize) -> bool {
             continue;
         }
         for edge in &dag[pos] {
-            if edge.end <= to {
+            if edge.end <= to && !edge.id.is_supplement() {
                 reachable[edge.end] = true;
             }
         }
@@ -208,6 +233,7 @@ pub(crate) fn build_t9_quanpin_dag(
                 id,
                 exact: true,
                 corrected: false,
+                locked: true,
             });
             for flag in &mut covered_by_lock[start..end] {
                 *flag = true;
@@ -232,6 +258,7 @@ pub(crate) fn build_t9_quanpin_dag(
                         id,
                         exact: true,
                         corrected: false,
+                        locked: false,
                     },
                 );
             }
@@ -246,6 +273,7 @@ pub(crate) fn build_t9_quanpin_dag(
                         id,
                         exact: false,
                         corrected: false,
+                        locked: false,
                     },
                 );
             }
@@ -270,6 +298,7 @@ pub(crate) fn build_t9_quanpin_dag(
                             id,
                             exact: false,
                             corrected: false,
+                            locked: false,
                         },
                     );
                 }
@@ -343,6 +372,23 @@ fn group_index() -> &'static GroupIndex {
                 index.prefixes.entry(code).or_default().extend(ids);
             }
         }
+        for spelling in crate::scheme::EXTRA {
+            let id = SyllableId::parse(spelling).unwrap();
+            for mask in 0..(1 << spelling.len()) {
+                let code = spelling
+                    .chars()
+                    .enumerate()
+                    .map(|(pos, key)| {
+                        if mask & (1 << pos) == 0 {
+                            key
+                        } else {
+                            crate::qwerty::group(key)
+                        }
+                    })
+                    .collect::<String>();
+                index.exact.entry(code).or_default().push(id);
+            }
+        }
         for ids in index.exact.values_mut().chain(index.prefixes.values_mut()) {
             ids.sort_unstable();
             ids.dedup();
@@ -350,6 +396,10 @@ fn group_index() -> &'static GroupIndex {
         index
     });
     &INDEX
+}
+
+pub(crate) fn fourteen_exact(piece: &str) -> &'static [SyllableId] {
+    group_index().exact.get(piece).map_or(&[], Vec::as_slice)
 }
 
 pub(crate) fn build_qwerty_dag(
@@ -383,6 +433,7 @@ pub(crate) fn build_qwerty_dag(
                 id,
                 exact: true,
                 corrected: false,
+                locked: true,
             });
             for flag in &mut covered_by_lock[start..end] {
                 *flag = true;
@@ -410,6 +461,7 @@ pub(crate) fn build_qwerty_dag(
                                 id,
                                 exact: true,
                                 corrected: false,
+                                locked: false,
                             },
                         );
                     }
@@ -422,6 +474,7 @@ pub(crate) fn build_qwerty_dag(
                         id,
                         exact: true,
                         corrected: false,
+                        locked: false,
                     },
                 );
             } else if len >= 3 {
@@ -433,6 +486,7 @@ pub(crate) fn build_qwerty_dag(
                             id: typo_id,
                             exact: true,
                             corrected: true,
+                            locked: false,
                         },
                     );
                 }
@@ -448,6 +502,7 @@ pub(crate) fn build_qwerty_dag(
                         id,
                         exact: false,
                         corrected: false,
+                        locked: false,
                     },
                 );
             }
@@ -461,7 +516,9 @@ pub(crate) fn build_qwerty_dag(
         if covered_by_lock[start] {
             continue;
         }
-        let has_exact = dag[start].iter().any(|e| e.exact && !e.corrected);
+        let has_exact = dag[start]
+            .iter()
+            .any(|e| e.exact && !e.corrected && !e.id.is_supplement());
         if has_exact && !global_fallback {
             continue;
         }
@@ -476,6 +533,7 @@ pub(crate) fn build_qwerty_dag(
                         id,
                         exact: false,
                         corrected: false,
+                        locked: false,
                     },
                 );
             }
@@ -490,6 +548,7 @@ pub(crate) fn build_qwerty_dag(
                         id,
                         exact: false,
                         corrected: false,
+                        locked: false,
                     },
                 );
             }

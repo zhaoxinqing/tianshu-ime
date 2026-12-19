@@ -173,10 +173,14 @@ fn main() -> BuildResult<()> {
         "entries={} unique_characters={} syllables={}/{} bigrams={}",
         entries.len(),
         chars.len(),
-        readings.len(),
+        readings
+            .iter()
+            .filter(|id| usize::from(id.raw()) < syllables().len())
+            .count(),
         syllables().len(),
         bigrams.len()
     );
+    println!("total readings including supplements={}", readings.len());
     let missing: Vec<_> = syllables()
         .iter()
         .filter(|spelling| !readings.contains(&SyllableId::parse(spelling).expect("inventory")))

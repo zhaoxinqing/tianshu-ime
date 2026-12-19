@@ -6,7 +6,7 @@ use crate::{
     dictionary::StaticDictionary,
     digit,
     english::suggest_words,
-    full_pinyin::t9_code_of,
+    full_pinyin::{self, t9_code_of, SyllableEdge},
     fuzzy::FuzzyConfig,
     invalid,
     predict::predict_next_words,
@@ -165,6 +165,7 @@ pub struct InputSession {
     pub(crate) last_edited_slot: Option<usize>,
     pub(crate) fuzzy: FuzzyConfig,
     pub(crate) committed_segments: Vec<CommittedSegment>,
+    uncertain_reading: bool,
 }
 
 impl InputSession {
@@ -340,7 +341,7 @@ impl InputSession {
                     let mut code = self.letters[self.letters.len() / 2 * 2..].to_owned();
                     code.push(self.mode.letter(ch));
                     if self.letters.len() + self.committed_syllables() * 2 >= MAX_SYLLABLES * 2
-                        || profile.decode(&code).is_empty()
+                        || profile.input_options(&code).is_empty()
                     {
                         return KeyAction::NoOp;
                     }
@@ -398,6 +399,7 @@ impl InputSession {
                 self.locks.retain(|(slot, _)| *slot < remaining / 2);
                 if remaining == 0 {
                     self.committed_segments.clear();
+                    self.uncertain_reading = false;
                 }
             }
             InputMode::T9Quanpin => {
@@ -421,6 +423,7 @@ impl InputSession {
                 self.span_locks.retain(|&(_, end, _)| end <= new_len);
                 if self.digits.is_empty() {
                     self.committed_segments.clear();
+                    self.uncertain_reading = false;
                 }
             }
             InputMode::QwertyQuanpin | InputMode::FourteenQuanpin => {
@@ -445,6 +448,7 @@ impl InputSession {
                 self.span_locks.retain(|&(_, end, _)| end <= new_len);
                 if self.letters.is_empty() {
                     self.committed_segments.clear();
+                    self.uncertain_reading = false;
                 }
             }
         }
@@ -462,13 +466,11 @@ impl InputSession {
                 if slot >= completed {
                     return Err(invalid("no complete syllable at this slot"));
                 }
-                let options = self.shuangpin_options(scheme, slot);
-                let base_matches = options.contains(&syllable);
-                let fuzzy_matches = !self.fuzzy.is_empty()
-                    && options
-                        .iter()
-                        .any(|&b| self.fuzzy.expand(b).iter().any(|&(fid, _)| fid == syllable));
-                if !base_matches && !fuzzy_matches {
+                if !self
+                    .shuangpin_readings(scheme, slot)
+                    .iter()
+                    .any(|&(id, _)| id == syllable)
+                {
                     return Err(invalid("syllable does not match slot code"));
                 }
                 match self.locks.binary_search_by_key(&slot, |(index, _)| *index) {
@@ -557,7 +559,7 @@ impl InputSession {
         let start = slot * 2;
         let end = (start + 2).min(self.total_units());
         if let InputMode::QwertyShuangpin(profile) = self.mode {
-            return profile.decode(&self.letters[start..end]);
+            return profile.input_options(&self.letters[start..end]);
         }
         match self.digits[start..end] {
             [initial, rhyme] => {
@@ -565,6 +567,228 @@ impl InputSession {
             }
             [initial] => scheme.prefix(initial),
             _ => &[],
+        }
+    }
+
+    pub(crate) fn shuangpin_readings(
+        &self,
+        scheme: &ShuangpinScheme,
+        slot: usize,
+    ) -> Vec<(SyllableId, f32)> {
+        let base = self.shuangpin_options(scheme, slot);
+        if let InputMode::QwertyShuangpin(profile) = self.mode {
+            let start = slot * 2;
+            if profile.is_exact_alias(&self.letters[start..(start + 2).min(self.letters.len())]) {
+                return vec![(base[0], 0.0)];
+            }
+        }
+        crate::decoder::expand_slot_syllables(base, self.fuzzy)
+    }
+
+    pub(crate) fn quanpin_dag(&self) -> Vec<Vec<SyllableEdge>> {
+        if self.mode == InputMode::T9Quanpin {
+            full_pinyin::build_t9_quanpin_dag(&self.digits, &self.boundaries, &self.span_locks)
+        } else {
+            full_pinyin::build_qwerty_dag(
+                &self.letters,
+                &self.boundaries,
+                &self.span_locks,
+                self.mode == InputMode::FourteenQuanpin,
+            )
+        }
+    }
+
+    // Keep the decoder's actual key spans, including short final syllables.
+    // Never cut the raw input before building the graph: a prefix selected in
+    // longer input is not eligible for a new trailing completion at the cut.
+    fn reading_paths(&self, scheme: &ShuangpinScheme, item: &Candidate) -> ReadingPaths {
+        let units = item.segment.consumed_units;
+        let mut paths = vec![Vec::new(); units];
+        match self.mode {
+            InputMode::QwertyShuangpin(_) | InputMode::T9Shuangpin => {
+                for slot in 0..units.div_ceil(2) {
+                    let start = slot * 2;
+                    let end = (start + 2).min(units);
+                    if let Some(&(_, id)) = self.locks.iter().find(|&&(i, _)| i == slot) {
+                        paths[start].push((id, end));
+                    } else {
+                        for (id, _) in self.shuangpin_readings(scheme, slot) {
+                            paths[start].push((id, end));
+                        }
+                    }
+                }
+            }
+            _ => {
+                for (start, edges) in self.quanpin_dag().iter().take(units).enumerate() {
+                    for edge in edges {
+                        if edge.end <= units && (!edge.corrected || item.corrected) {
+                            for (id, _) in edge.readings(self.fuzzy) {
+                                paths[start].push((id, edge.end));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ReadingPaths(paths)
+    }
+
+    // Fully spelled single characters take precedence over longer prefix
+    // completions. A typed standalone m, for example, explicitly specifies m.
+    fn single_ambiguity(
+        &self,
+        scheme: &ShuangpinScheme,
+        item: &Candidate,
+        lexicon: &ActiveReadings<'_>,
+    ) -> Option<bool> {
+        if item.corrected {
+            return None;
+        }
+        let units = item.segment.consumed_units;
+        let selected = *item.segment.syllables.first()?;
+        let typed;
+        let exact = match self.mode {
+            InputMode::QwertyShuangpin(_) | InputMode::T9Shuangpin => {
+                if self.locks.first().is_some_and(|&(slot, _)| slot == 0) {
+                    return Some(false);
+                }
+                self.shuangpin_options(scheme, 0)
+            }
+            _ if self
+                .span_locks
+                .first()
+                .is_some_and(|&(start, _, _)| start == 0) =>
+            {
+                return Some(false)
+            }
+            InputMode::T9Quanpin => full_pinyin::t9_exact(&self.digits[..units]),
+            InputMode::FourteenQuanpin => full_pinyin::fourteen_exact(&self.letters[..units]),
+            InputMode::QwertyQuanpin => {
+                typed = SyllableId::parse(&self.letters[..units])?;
+                std::slice::from_ref(&typed)
+            }
+        };
+        // A fuzzy rule applies to the complete spellings of this span, not
+        // their trailing completions. A selected completion falls through to
+        // the normal path check, which also handles abbreviations and typos.
+        let expanded;
+        let options = if self.fuzzy.is_empty() {
+            exact
+        } else {
+            let readings = match self.mode {
+                InputMode::QwertyShuangpin(_) | InputMode::T9Shuangpin => {
+                    self.shuangpin_readings(scheme, 0)
+                }
+                _ => crate::decoder::expand_slot_syllables(exact, self.fuzzy),
+            };
+            expanded = readings.into_iter().map(|(py, _)| py).collect::<Vec<_>>();
+            &expanded
+        };
+        if !options.contains(&selected) {
+            return None;
+        }
+        Some(
+            options.len() > 1
+                && lexicon
+                    .for_word(&item.text)
+                    .any(|alt| alt.len() == 1 && alt[0] != selected && options.contains(&alt[0])),
+        )
+    }
+
+    fn ambiguous_selection(
+        &self,
+        item: &Candidate,
+        scheme: &ShuangpinScheme,
+        dict: &StaticDictionary,
+        aux: &LexiconAux,
+        users: &UserCache,
+    ) -> bool {
+        let ids = &item.segment.syllables;
+        if ids.is_empty() {
+            return false;
+        }
+        let lexicon = ActiveReadings { dict, aux, users };
+        if ids.len() == 1 {
+            if let Some(ambiguous) = self.single_ambiguity(scheme, item, &lexicon) {
+                return ambiguous;
+            }
+        }
+        if matches!(item.kind, CandidateKind::Word | CandidateKind::Prefix) {
+            let mut paths = None;
+            // A lexical edge confirms the word as a unit. Only other active
+            // readings of this same word can make that selection ambiguous.
+            return lexicon.for_word(&item.text).any(|alt| {
+                alt.as_slice() != ids
+                    && (paths
+                        .get_or_insert_with(|| self.reading_paths(scheme, item))
+                        .accepts(&alt)
+                        || self.matches_initials(&alt, item.segment.consumed_units))
+            });
+        }
+        // For generated text, carry ambiguity through all possible splits.
+        // A different prefix only matters if the rest also reaches the cut.
+        let paths = self.reading_paths(scheme, item);
+        let mut states = vec![(0, false)];
+        for (ch, &chosen) in item.text.chars().zip(ids) {
+            let mut buffer = [0; 4];
+            let word = ch.encode_utf8(&mut buffer);
+            let mut alternatives = vec![chosen];
+            for alt in lexicon.for_word(word) {
+                if alt.len() == 1 && alt[0] != chosen {
+                    alternatives.push(alt[0]);
+                }
+            }
+            let mut next = Vec::new();
+            for (start, changed) in states {
+                for &(id, end) in paths.0.get(start).into_iter().flatten() {
+                    let state = (end, changed || id != chosen);
+                    if alternatives.contains(&id) && !next.contains(&state) {
+                        next.push(state);
+                    }
+                }
+            }
+            states = next;
+        }
+        states.contains(&(item.segment.consumed_units, true))
+    }
+
+    fn matches_initials(&self, ids: &[SyllableId], units: usize) -> bool {
+        if units != self.total_units()
+            || !(2..=12).contains(&units)
+            || !self.span_locks.is_empty()
+            || !self.boundaries.is_empty()
+        {
+            return false;
+        }
+        match self.mode {
+            InputMode::T9Quanpin => ids
+                .iter()
+                .map(|&id| t9_code_of(id)[0])
+                .eq(self.digits.iter().copied()),
+            InputMode::QwertyQuanpin => {
+                if ids
+                    .iter()
+                    .map(|id| id.spelling().as_bytes()[0])
+                    .eq(self.letters.bytes())
+                {
+                    return true;
+                }
+                ids.len() <= 4
+                    && ids
+                        .iter()
+                        .flat_map(|id| {
+                            let py = id.spelling();
+                            let length =
+                                if matches!(py.as_bytes().get(..2), Some(b"zh" | b"ch" | b"sh")) {
+                                    2
+                                } else {
+                                    1
+                                };
+                            py[..length].bytes()
+                        })
+                        .eq(self.letters.bytes())
+            }
+            _ => false,
         }
     }
 
@@ -705,6 +929,46 @@ impl InputSession {
                 text
             }
         }
+    }
+}
+
+struct ReadingPaths(Vec<Vec<(SyllableId, usize)>>);
+
+impl ReadingPaths {
+    fn accepts(&self, ids: &[SyllableId]) -> bool {
+        let mut positions = vec![0];
+        for &id in ids {
+            let mut next = Vec::new();
+            for start in positions {
+                for &(candidate, end) in self.0.get(start).into_iter().flatten() {
+                    if id == candidate && !next.contains(&end) {
+                        next.push(end);
+                    }
+                }
+            }
+            if next.is_empty() {
+                return false;
+            }
+            positions = next;
+        }
+        positions.contains(&self.0.len())
+    }
+}
+
+struct ActiveReadings<'a> {
+    dict: &'a StaticDictionary,
+    aux: &'a LexiconAux,
+    users: &'a UserCache,
+}
+
+impl ActiveReadings<'_> {
+    fn for_word<'a>(&'a self, word: &'a str) -> impl Iterator<Item = Vec<SyllableId>> + 'a {
+        let system = self
+            .aux
+            .entries_for_text(self.dict, word)
+            .map(|entry| entry.syllables().collect::<Vec<_>>())
+            .filter(move |ids| !self.users.blocked_reading(word, ids));
+        system.chain(self.users.readings(word).map(<[SyllableId]>::to_vec))
     }
 }
 
@@ -864,6 +1128,51 @@ impl MigalaEngine {
                 self.recent_context.drain(..byte_idx);
             }
         }
+    }
+
+    /// Internal mobile transport. Keep public snapshots and the C JSON contract
+    /// intact. Batch simple single scalars into columns so large homophone sets
+    /// need neither a JSON object nor repeated field names per character.
+    pub fn mobile_snapshot_json(&self) -> Result<String> {
+        #[derive(Serialize, Default)]
+        struct Characters<'a> {
+            indices: Vec<usize>,
+            text: String,
+            pinyin: Vec<&'a str>,
+            scores: Vec<f32>,
+            units: Vec<usize>,
+        }
+        #[derive(Serialize)]
+        struct Mobile<'a> {
+            #[serde(flatten)]
+            state: SessionSnapshot<'a>,
+            characters: Characters<'a>,
+        }
+        let mut state = self.snapshot();
+        if state.candidates.len() < 64 {
+            return Ok(serde_json::to_string(&state)?);
+        }
+        let mut characters = Characters::default();
+        let mut other = Vec::new();
+        for (i, c) in self.candidates.iter().enumerate() {
+            if c.kind == CandidateKind::Character
+                && c.consumed_syllables == 1
+                && !c.corrected
+                && !c.pinned
+                && !c.user_boosted
+                && c.text.chars().count() == 1
+            {
+                characters.indices.push(i);
+                characters.text.push_str(&c.text);
+                characters.pinyin.push(&c.pinyin);
+                characters.scores.push(c.score);
+                characters.units.push(c.segment.consumed_units);
+            } else {
+                other.push(c.clone());
+            }
+        }
+        state.candidates = &other;
+        Ok(serde_json::to_string(&Mobile { state, characters })?)
     }
 
     pub fn snapshot(&self) -> SessionSnapshot<'_> {
@@ -1179,6 +1488,7 @@ impl MigalaEngine {
     }
 
     fn select(&mut self, index: usize, learn: bool) -> Result<()> {
+        self.ensure_user_cache()?;
         let candidate = self
             .candidates
             .get(index)
@@ -1196,6 +1506,14 @@ impl MigalaEngine {
         if consumed_units == 0 || consumed_units > total {
             return Err(invalid("candidate has an invalid span"));
         }
+        let uncertain = self.session.uncertain_reading
+            || self.session.ambiguous_selection(
+                candidate,
+                &self.scheme,
+                &self.dictionary,
+                &self.aux,
+                &self.user_cache,
+            );
         let segment = CommittedSegment {
             text: candidate.text.clone(),
             ..candidate.segment.clone()
@@ -1210,13 +1528,13 @@ impl MigalaEngine {
             let full: String = segments.iter().map(|part| part.text.as_str()).collect();
             let pure_mandarin = segments.iter().all(|part| !part.syllables.is_empty())
                 && full.chars().all(|c| !c.is_ascii_alphabetic());
-            if pure_mandarin {
+            if pure_mandarin && !uncertain {
                 let reading = pinyin_text(
                     segments
                         .iter()
                         .flat_map(|part| part.syllables.iter().copied()),
                 );
-                if !reading.is_empty() {
+                if !reading.is_empty() && !self.user_cache.blocked(&full, &reading) {
                     if learn {
                         self.user.learn(&full, &reading, 1)?;
                     } else {
@@ -1229,6 +1547,7 @@ impl MigalaEngine {
             self.completed = Some(full);
             self.session.clear();
         } else {
+            self.session.uncertain_reading = uncertain;
             self.session.consume_units(consumed_units, syllable_count);
             self.session.committed_segments.push(segment.clone());
         }
@@ -1260,6 +1579,13 @@ impl MigalaEngine {
         self.reset_event();
         self.user.bump_version();
         self.refresh()
+    }
+
+    /// Snapshot the exclusions before dispatching an asynchronous model request.
+    pub fn prediction_exclusions_json(&mut self, context: &str) -> Result<String> {
+        self.ensure_user_cache()?;
+        let excluded = self.user_cache.prediction_exclusions(context);
+        Ok(serde_json::to_string(&excluded)?)
     }
 
     /// Generate Stage-1 post-commit next-word predictions (UserDict + Bigrams + Collocations + Phrase Suffixes).
@@ -1307,6 +1633,7 @@ impl MigalaEngine {
             &self.aux,
             &self.user_cache,
             self.last_committed_static_id,
+            &self.committed_context(),
         )?;
         self.filter_and_rerank();
         Ok(())
@@ -1347,3 +1674,7 @@ impl MigalaEngine {
         self.deferred_reading = None;
     }
 }
+
+#[cfg(test)]
+#[path = "character_audit.rs"]
+mod character_audit;

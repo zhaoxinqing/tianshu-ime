@@ -44,6 +44,7 @@ internal interface SessionEngine : Closeable {
     fun pin(candidate: Candidate)
     fun block(candidate: Candidate)
     fun snapshot(): EngineSnapshot
+    fun predictionExclusions(context: String): Set<String> = emptySet()
     fun predictNext(context: String?, limit: Int = 10): List<String> = emptyList()
     fun suggestEnglish(prefix: String, limit: Int = 16): List<Candidate> = emptyList()
 }
@@ -68,7 +69,11 @@ internal class NativeSessionEngine(
     override fun learn(phrase: ConfirmedPhrase) = native.learnCommittedPhrase(phrase.text, phrase.reading)
     override fun pin(candidate: Candidate) = native.pin(candidate.text, candidate.pinyin, !candidate.pinned)
     override fun block(candidate: Candidate) = native.block(candidate.text, candidate.pinyin, true)
-    override fun snapshot() = parseSnapshot(native.snapshotJson())
+    override fun snapshot() = parseSnapshot(native.mobileSnapshotJson())
+    override fun predictionExclusions(context: String): Set<String> {
+        val items = JSONArray(native.predictionExclusionsJson(context))
+        return buildSet { for (i in 0 until items.length()) add(items.getString(i)) }
+    }
     override fun predictNext(context: String?, limit: Int): List<String> = runCatching {
         val arr = JSONArray(native.predictJson(context, limit))
         List(arr.length()) { arr.getString(it) }
@@ -135,7 +140,7 @@ internal class NativeSessionEngine(
                             put(lock.getInt(0), lock.getString(1))
                         }
                     },
-                    candidates = parseCandidates(candidates),
+                    candidates = unpackCandidates(candidates, snapshot.optJSONObject("characters")),
                     rankingSlots = snapshot.optJSONArray("ranking_slots")?.let { slots ->
                         List(slots.length()) { slots.getInt(it) }
                     },
@@ -153,6 +158,29 @@ internal class NativeSessionEngine(
                 learning = if (snapshot.isNull("deferred_reading")) null
                 else ConfirmedPhrase(snapshot.getString("completed_phrase"), snapshot.getString("deferred_reading")),
             )
+        }
+
+        private fun unpackCandidates(candidates: JSONArray, columns: JSONObject?): List<Candidate> {
+            val other = parseCandidates(candidates)
+            if (columns == null) return other
+            val indices = columns.getJSONArray("indices")
+            val text = columns.getString("text")
+            val pinyin = columns.getJSONArray("pinyin")
+            val scores = columns.getJSONArray("scores")
+            val units = columns.getJSONArray("units")
+            var offset = 0
+            var row = 0
+            return List(other.size + indices.length()) { index ->
+                if (row < indices.length() && indices.getInt(row) == index) {
+                    val end = offset + Character.charCount(text.codePointAt(offset))
+                    val value = Candidate(text.substring(offset, end), pinyin.getString(row),
+                        CandidateKind.Character, 1, score = scores.getDouble(row).toFloat(),
+                        consumedUnits = units.getInt(row))
+                    offset = end
+                    row++
+                    value
+                } else other[index - row]
+            }
         }
 
         internal fun parseCandidates(candidates: JSONArray): List<Candidate> = List(candidates.length()) {

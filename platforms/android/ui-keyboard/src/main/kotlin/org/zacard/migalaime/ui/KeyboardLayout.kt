@@ -338,6 +338,9 @@ internal class KeyboardLayout(
         }
     }
 
+    private fun Candidate.isSingleCharacter() =
+        kind == CandidateKind.Character && text.codePointCount(0, text.length) == 1
+
     private fun buildChineseHeader(
         width: Float,
         height: Float,
@@ -414,9 +417,9 @@ internal class KeyboardLayout(
         if (candidates.isNotEmpty()) {
             val edge = (width - expandWidth - menuWidth).coerceAtLeast(0f)
             val strip = RectF(0f, 0f, edge, headerHeight)
-            val widths = indices.map { index ->
+            val widths = FloatArray(candidates.size) { index ->
                 val cand = candidates[index]
-                candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, strip.width()))
+                if (cand.isSingleCharacter()) 46 * dp else candidateWidth(cand.text).coerceIn(46 * dp, maxOf(46 * dp, strip.width()))
             }
             stripLimit = (widths.sum() - strip.width()).coerceAtLeast(0f)
             var left = -stripOffset.coerceIn(0f, stripLimit)
@@ -460,16 +463,18 @@ internal class KeyboardLayout(
             val minHeight = 42 * dp
             val columns = (availableWidth / (76 * dp)).toInt().coerceAtLeast(1)
             val cellWidth = availableWidth / columns
-            val grid = mutableListOf<Key>()
+            // Store geometry only. Offscreen candidates never need a Key or a Select action.
+            val grid = FloatArray(candidates.size * 4)
+            var cell = 0
             var rowStart = 0
             var occupiedColumns = 0
             var rowHeight = minHeight
             var rowTop = gridTop
 
             fun finishRow() {
-                for (index in rowStart until grid.size) grid[index].bounds.bottom = rowTop + rowHeight
+                for (index in rowStart until cell step 4) grid[index + 3] = rowTop + rowHeight
                 rowTop += rowHeight
-                rowStart = grid.size
+                rowStart = cell
                 occupiedColumns = 0
                 rowHeight = minHeight
             }
@@ -478,7 +483,7 @@ internal class KeyboardLayout(
                 val candidate = candidates[index]
                 val label = candidate.text
                 val bold = displayIndex == 0 || candidate.pinned
-                val desiredWidth = expandedCandidateWidth(label, bold)
+                val desiredWidth = if (candidate.isSingleCharacter()) cellWidth else expandedCandidateWidth(label, bold)
                 val span = if ('\n' in label) columns else
                     kotlin.math.ceil(desiredWidth / cellWidth).toInt().coerceIn(1, columns)
                 if (occupiedColumns + span > columns) finishRow()
@@ -487,24 +492,26 @@ internal class KeyboardLayout(
                 if (span == columns) {
                     rowHeight = maxOf(rowHeight, expandedCandidateHeight(label, bold, right - left))
                 }
-                grid += Key(
-                    candidate.text,
-                    RectF(left, rowTop, right, rowTop + rowHeight),
-                    KeyboardAction.Select(index, candidate, state.inputVersion.takeIf { it != 0L }),
-                    gesture = Gesture.GridScroll,
-                    accent = displayIndex == 0 || candidate.pinned,
-                    plain = true,
-                    typoHighlight = candidate.corrected,
-                    clip = viewport,
-                )
+                grid[cell++] = left
+                grid[cell++] = rowTop
+                grid[cell++] = right
+                cell++ // bottom is set by finishRow
                 occupiedColumns += span
             }
             finishRow()
             gridLimit = (rowTop - height).coerceAtLeast(0f)
             val offset = gridOffset.coerceIn(0f, gridLimit)
-            for (key in grid) {
-                key.bounds.offset(0f, -offset)
-                if (key.bounds.bottom > viewport.top && key.bounds.top < viewport.bottom) keys += key
+            for (index in indices) {
+                val pos = index * 4
+                val top = grid[pos + 1] - offset
+                val bottom = grid[pos + 3] - offset
+                if (top >= viewport.bottom) break
+                if (bottom <= viewport.top) continue
+                val candidate = candidates[index]
+                keys += Key(candidate.text, RectF(grid[pos], top, grid[pos + 2], bottom),
+                    KeyboardAction.Select(index, candidate, state.inputVersion.takeIf { it != 0L }),
+                    gesture = Gesture.GridScroll, accent = index == 0 || candidate.pinned,
+                    plain = true, typoHighlight = candidate.corrected, clip = viewport)
             }
             keys += Key("", viewport, gesture = Gesture.GridScroll, control = "candidate_grid_background")
             return true

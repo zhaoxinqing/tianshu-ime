@@ -5,7 +5,8 @@ use crate::{acronym::LexiconAux, decoder::UserCache, dictionary::StaticDictionar
 pub(crate) fn is_cjk_ideograph(ch: char) -> bool {
     matches!(
         u32::from(ch),
-        0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x20000..=0x2A6DF
+        0x3007 | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF
+            | 0x20000..=0x2A6DF | 0x2A700..=0x2EE5F | 0x2F800..=0x2FA1F | 0x30000..=0x3347F
     )
 }
 
@@ -52,10 +53,18 @@ pub(crate) fn predict_next_words(
     let last_3: Option<String> =
         (tail_len >= 3).then(|| tail_chars[tail_len - 3..].iter().collect());
 
+    let exclusions: HashSet<_> = user_cache
+        .prediction_exclusions(context)
+        .into_iter()
+        .collect();
     let mut out = Vec::with_capacity(limit);
     let mut seen = HashSet::with_capacity(limit * 2);
     let mut push = |word: &str| -> usize {
-        if out.len() >= limit || word.is_empty() {
+        if out.len() >= limit
+            || word.is_empty()
+            || user_cache.blocked_text(word)
+            || exclusions.contains(&word)
+        {
             return out.len();
         }
         // Avoid echoing the exact trailing word just committed (e.g. "中国" -> "中国").
@@ -152,6 +161,9 @@ pub(crate) fn predict_next_words(
         let p2 = last_2.as_deref().unwrap_or("");
         for &id in aux.prefix2_ids(c0, c1) {
             if let Some(entry) = dictionary.entry(id as usize) {
+                if user_cache.blocked_text(entry.word) {
+                    continue;
+                }
                 if let Some(rest) = entry.word.strip_prefix(p2) {
                     if !rest.is_empty() {
                         push(rest);
@@ -163,6 +175,9 @@ pub(crate) fn predict_next_words(
     let c_last = tail_chars[tail_len - 1];
     for &id in aux.prefix1_ids(c_last) {
         if let Some(entry) = dictionary.entry(id as usize) {
+            if user_cache.blocked_text(entry.word) {
+                continue;
+            }
             if let Some(rest) = entry.word.strip_prefix(last_1.as_str()) {
                 if !rest.is_empty() {
                     push(rest);

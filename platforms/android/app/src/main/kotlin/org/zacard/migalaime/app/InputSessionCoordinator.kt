@@ -238,6 +238,15 @@ internal class InputSessionCoordinator(
     fun userDictionaryChanged() {
         val route = editor?.route ?: return
         if (!route.allowChinese && !route.allowEnglishSuggestions) return
+        // A queued model reply was filtered against the previous dictionary.
+        // Invalidate it before the worker refresh, including a held UI callback.
+        predictionId++
+        predictionToken = if (state.settings.nextWordPredictionEnabled) Any() else null
+        reranker?.cancelPending()
+        if (state.predictions.isNotEmpty()) {
+            state = state.copy(predictions = emptyList(), aiPromotedText = null, predictionId = predictionId)
+            publish()
+        }
         submit {
             val active = engine ?: return@submit Effect()
             active.refreshDictionary()
@@ -341,7 +350,7 @@ internal class InputSessionCoordinator(
         if (action is KeyboardAction.SelectPrediction && (action.id != predictionId || state.composition.active ||
                 action.text.isEmpty() || action.text !in state.predictions)) return
         // Keep the old strip inert until the next frame so its coordinates cannot activate toolbar buttons.
-        if (action is KeyboardAction.Pinyin || action is KeyboardAction.Digit || action is KeyboardAction.Mixed ||
+        if (action is KeyboardAction.Pinyin || action is KeyboardAction.Digit || action is KeyboardAction.Mixed || action is KeyboardAction.Block ||
             action is KeyboardAction.Select || action is KeyboardAction.Text || action is KeyboardAction.Utility || action is KeyboardAction.SelectPrediction ||
             action == KeyboardAction.Backspace || action == KeyboardAction.Clear || action == KeyboardAction.Enter) {
             predictionId++
@@ -630,7 +639,8 @@ internal class InputSessionCoordinator(
                     ?: (rollingContextVolatile + effect.commit.orEmpty()).takeLast(MAX_ROLLING_CONTEXT)
                 val seeds = engine?.predictNext(nextCtx, 10).orEmpty()
                 if (seeds.isNotEmpty() && allowAiVolatile && reranker != null) {
-                    val syncPred = reranker.predictWithSyncWindow(nextCtx, seeds, limit = 10, syncBudgetMs = 10L) { _, latePred ->
+                    val excluded = engine?.predictionExclusions(nextCtx).orEmpty()
+                    val syncPred = reranker.predictWithSyncWindow(nextCtx, seeds, excluded = excluded) { _, latePred ->
                         postToUi {
                             if (predictionRequest === predictionToken) {
                                 applyLateAsyncPrediction(token, compRev, nextCtx, latePred)
@@ -724,7 +734,9 @@ internal class InputSessionCoordinator(
         val bridge = editor ?: return
         if (closed || generation != token || activeUiCompRev != expectedRev || compositionRevision.get() != expectedRev) return
         if (state.composition.active || state.predictions.isEmpty() || rollingContext != expectedContext) return
-        if (!state.settings.nextWordPredictionEnabled || !state.settings.neuralRerankEnabled) return
+        if (!state.settings.nextWordPredictionEnabled || !isAiActiveFor(bridge) || !bridge.isCurrent()) return
+        val current = bridge.readLeftContext() ?: return
+        if (!current.endsWith(expectedContext)) return
         state = state.copy(
             predictions = outcome.predictions,
             aiPromotedText = outcome.predictions.firstOrNull()?.takeIf { outcome.promoted },
