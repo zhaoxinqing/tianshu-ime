@@ -24,6 +24,12 @@ To regenerate TSVs, pass the four original data files to `scripts/prepare_starte
 | [Unicode Unihan](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip) | 17.0.0 | `Unihan.zip`, `kTGH` property |
 | [Peter Norvig `count_1w.txt`](https://norvig.com/ngrams/) + [`dwyl/english-words`](https://github.com/dwyl/english-words) | MIT / Unlicense | `shared-assets/dicts/en_dict.bin` (40k offline English lexicon, see `LICENSE-english-lexicon`) |
 
+## Offline typing model
+
+The bundled `typing.bin` table adjusts transitions across word boundaries using character pairs and triples. It stores signed Q10 log-lifts with full keys in a read-only hash table. The source is the [LCCC-base training split](https://huggingface.co/datasets/silver/lccc/resolve/5bd582fa28cd7143f2f9c852e08e23089d677c44/lccc_base_train.jsonl.gz) under the [MIT license](LICENSE-lccc). Only runs of Han characters within one message count. The generator periodically discards singleton triples and keeps counts of at least 100. The validation and test splits are reserved for evaluation.
+
+To regenerate from the repository root, run `python3 -B scripts/build_typing_lm.py lccc_base_train.jsonl.gz` with Python 3.11 or newer. The generator verifies the compressed file digest before reading it.
+
 ## Single-character coverage
 
 Use the pinned [Unihan 17.0 archive](https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip) and [pinyin-data 0.16.2](https://github.com/mozillazg/pinyin-data/blob/5294a278fbb187bd8fe966b7e83151e0416f22b3/pinyin.txt) for this step. The script verifies their SHA-256 digests. The Unicode and MIT notices are distributed with the dictionary. Run after a Rime refresh and before building the binary. Use `--write` in place of `--check` to add missing pairs at weight 1 and rebuild `standard_readings.tsv`. Keep prior weights and unmatched historical readings for review. Audit columns give the character, normalized syllable, TGH ordinal (0 outside the list), prior count (0 if absent), and matching sources. Erhua suffix -r is excluded from solo input.

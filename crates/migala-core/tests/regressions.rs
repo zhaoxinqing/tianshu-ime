@@ -859,6 +859,53 @@ fn production_ime() -> MigalaEngine {
 }
 
 #[test]
+fn typing_context_crosses_word_boundaries_and_stops_at_sentence_end() {
+    let mut ime = production_ime();
+    ime.set_mode(InputMode::T9Shuangpin);
+    input(&mut ime, "4197");
+    let isolated = ime.snapshot().candidates[0].text.clone();
+    ime.clear();
+    ime.set_context("我们去。");
+    input(&mut ime, "4197");
+    assert_eq!(ime.snapshot().candidates[0].text, isolated);
+
+    ime.clear();
+    ime.set_context("我们去");
+    input(&mut ime, "4197");
+    assert_eq!(ime.snapshot().candidates[0].text, "公园");
+    ime.pin("公元", "gong yuan", true).unwrap();
+    assert_eq!(ime.snapshot().candidates[0].text, "公元");
+    ime.block("公园", "gong yuan", true).unwrap();
+    assert!(!ime.snapshot().candidates.iter().any(|c| c.text == "公园"));
+}
+
+#[test]
+fn whole_sentences_and_partial_commits_share_the_same_history() {
+    for (keys, first, rest) in [
+        ("9663784197", "我们", "去公园"),
+        ("4654894654", "过几天", "回家"),
+    ] {
+        let mut ime = production_ime();
+        ime.set_mode(InputMode::T9Shuangpin);
+        input(&mut ime, keys);
+        let expected = format!("{first}{rest}");
+        assert_eq!(ime.snapshot().candidates[0].text, expected);
+        let index = ime
+            .snapshot()
+            .candidates
+            .iter()
+            .position(|c| c.text == first)
+            .unwrap();
+        ime.select_candidate(index).unwrap();
+        assert_eq!(ime.snapshot().committed_text, Some(first));
+        assert_eq!(ime.snapshot().candidates[0].text, rest);
+        ime.select_candidate(0).unwrap();
+        assert_eq!(ime.snapshot().committed_text, Some(rest));
+        assert_eq!(ime.snapshot().completed_phrase, Some(expected.as_str()));
+    }
+}
+
+#[test]
 fn learned_parts_do_not_outvote_a_common_phrase() {
     let mut ime = production_ime();
     ime.set_mode(InputMode::T9Shuangpin);
