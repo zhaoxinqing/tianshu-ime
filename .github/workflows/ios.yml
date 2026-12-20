@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 env:
-  IPA_BASENAME: TianshuIME-iOS-v1.2.13-build147
+  IPA_BASENAME: TianshuIME-iOS-v1.2.14-build148
 
 jobs:
   build-ios:
@@ -217,10 +217,10 @@ jobs:
               ))
               if info["CFBundleIdentifier"] != bundle_id + suffix:
                   sys.exit(f"{bundle.name}: unexpected bundle ID {info['CFBundleIdentifier']}")
-              if info.get("CFBundleShortVersionString") != "1.2.13":
-                  sys.exit(f"{bundle.name}: expected version 1.2.13, got {info.get('CFBundleShortVersionString')}")
-              if info.get("CFBundleVersion") != "147":
-                  sys.exit(f"{bundle.name}: expected build 147, got {info.get('CFBundleVersion')}")
+              if info.get("CFBundleShortVersionString") != "1.2.14":
+                  sys.exit(f"{bundle.name}: expected version 1.2.14, got {info.get('CFBundleShortVersionString')}")
+              if info.get("CFBundleVersion") != "148":
+                  sys.exit(f"{bundle.name}: expected build 148, got {info.get('CFBundleVersion')}")
               if (info.get("MigalaAppGroupIdentifier") != group_id
                       or signed.get("com.apple.security.application-groups") != [group_id]):
                   sys.exit(f"{bundle.name}: expected App Group {group_id} in Info.plist and signature")

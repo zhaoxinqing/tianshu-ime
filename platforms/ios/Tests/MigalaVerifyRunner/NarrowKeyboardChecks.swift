@@ -195,9 +195,13 @@ func verifyViewport() {
         partial.partialSelectionId += 1
         viewport = initial
         viewport.willSend(.select(index: 0, candidate: base.composition.candidates[0]), mode: mode)
+        verify(viewport.expanded, "keep grid while resolving selection")
+        var collapsed = viewport
+        collapsed.toggle()
+        collapsed.update(from: base, panel: panel, to: partial, panel: panel)
+        verify(!collapsed.expanded, "partial selection respects manual collapse")
         viewport.update(from: base, panel: panel, to: partial, panel: panel)
-        verify(!viewport.expanded, "select closes grid")
-        viewport.toggle()
+        verify(viewport.expanded, "partial selection keeps grid open")
         if viewport.gridOffset != 129 || viewport.stripOffset != 67 { failures.append("segment \(mode)") }
         var shorter = partial
         shorter.composition = Composition(preedit: "hc", candidates: Array(base.composition.candidates.prefix(18)))

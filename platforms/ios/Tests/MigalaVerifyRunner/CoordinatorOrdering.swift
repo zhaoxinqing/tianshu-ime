@@ -1461,6 +1461,31 @@ private func verifyReadingTouches() {
 }
 
 private func verifyPartialSelectionViewport() {
+    let t9 = OrderingHarness(mode: .t9Shuangpin)
+    t9.input(String(repeating: "8146", count: 4))
+    t9.pump()
+    var grid = CandidateViewport()
+    grid.toggle()
+    let t9Panel = t9.coordinator.panel
+    for remaining in (0...3).reversed() {
+        let state = t9.coordinator.state
+        let candidates = state.composition.candidates
+        guard let index = candidates.firstIndex(where: { $0.text == "中国" }) else {
+            verify(false, "missing 中国 segment")
+            return
+        }
+        let action = KeyboardAction.select(index: index, candidate: candidates[index])
+        grid.willSend(action, mode: .t9Shuangpin)
+        verify(grid.expanded, "stay in grid while selecting 中国")
+        t9.coordinator.accept(action)
+        t9.pump()
+        let next = t9.coordinator.state
+        grid.update(from: state, panel: t9Panel, to: next, panel: t9Panel)
+        verify(next.composition.preedit == String(repeating: "8146", count: remaining), "consume one 中国")
+        verify(grid.expanded == (remaining > 0), "close grid only after last segment")
+    }
+    verify(t9.editor.inserted == Array(repeating: "中国", count: 4), "one insert per segment")
+
     let h = OrderingHarness(mode: .xiaohe)
     h.input("vsgo")
     h.pump()
@@ -1479,7 +1504,7 @@ private func verifyPartialSelectionViewport() {
     verify(after.composition.preedit == "go" && after.partialSelectionId != before.partialSelectionId,
            "engine partial selection distinguished from deletion")
     viewport.update(from: before, panel: panel, to: after, panel: panel)
-    verify(viewport.gridOffset == 95 && viewport.stripOffset == 38, "engine preserves partial viewport")
+    verify(viewport.expanded && viewport.gridOffset == 95 && viewport.stripOffset == 38, "engine preserves partial viewport")
     h.coordinator.accept(.backspace)
     h.pump()
     viewport.update(from: after, panel: panel, to: h.coordinator.state, panel: panel)
