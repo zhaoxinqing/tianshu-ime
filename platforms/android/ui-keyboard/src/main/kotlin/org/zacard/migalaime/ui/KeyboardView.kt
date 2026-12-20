@@ -344,22 +344,23 @@ internal class KeyboardView(
         }
         val old = previous.composition
         val composition = state.composition
-        val contextChanged = old.locks != composition.locks || previous.settings.chineseMode != state.settings.chineseMode ||
-            previous.voiceStatus != state.voiceStatus || (old.candidates.isNotEmpty() && composition.candidates.isEmpty())
+        val modeChanged = previous.settings.chineseMode != state.settings.chineseMode || previous.voiceStatus != state.voiceStatus
+        val contextChanged = modeChanged || old.locks != composition.locks ||
+            (old.candidates.isNotEmpty() && composition.candidates.isEmpty())
         // A digit queued before expanding may finish decoding after the grid opens. Existing slots stay valid.
         val appendedDigits = composition.digits.size > old.digits.size &&
             composition.digits.subList(0, old.digits.size) == old.digits
         val inputChanged = old.digits != composition.digits || old.preedit != composition.preedit
-        if (expanded && Panels.isChinese(panel) && (contextChanged || (inputChanged && !appendedDigits))) {
+        // Consuming a prefix can also remove its reading locks. Keep the grid only for the exact remainder.
+        val partial = inputChanged && !modeChanged && selectedSuffix != null && selectedSuffix == composition.preedit.replace("'", "")
+        if (expanded && Panels.isChinese(panel) && !partial && (contextChanged || (inputChanged && !appendedDigits))) {
             expanded = false
             sideOffset = 0f
         }
         if (inputChanged || contextChanged || previous.predictions != state.predictions) {
             stopFling()
             stripOffset = 0f
-            // A partial choice consumes a prefix within the same composition.
-            // Only carry the grid into the exact remainder of that choice.
-            if (selectedSuffix == null || selectedSuffix != composition.preedit.replace("'", "")) gridOffset = 0f
+            if (!partial) gridOffset = 0f
             selectedSuffix = null
         }
         if (old != state.composition || previous.schemeHints != state.schemeHints || previous.settings.chineseMode != state.settings.chineseMode) {
@@ -1645,7 +1646,8 @@ internal class KeyboardView(
                     val code = state.composition.preedit.replace("'", "")
                     selectedSuffix = if (consumed != null && consumed in 1 until code.length) code.drop(consumed) else null
                 }
-                if ((key.action is KeyboardAction.Select || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen)) && expanded) {
+                val finishSelection = key.action is KeyboardAction.Select && selectedSuffix == null
+                if (expanded && (finishSelection || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen))) {
                     expanded = false
                     rebuild()
                 }

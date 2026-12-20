@@ -792,7 +792,10 @@ open class ProductionCommitTest {
         h.unchanged("nih")
         assertTrue(h.state().notice.contains("A 未输入"))
         h.code("c")
+        h.tap("∨")
         h.tap("你")
+        assertEquals("hc", h.state().composition.preedit)
+        h.tap("∧")
         h.hold("AS", "A")
         assertEquals("abcde你好Af", h.edit.text.toString())
         h.open(limit = 8, widthDp = 320)
@@ -886,13 +889,17 @@ open class ProductionCommitTest {
     @Test fun segmentedGridSelectionPreservesUnconsumedDigits() = Harness().use { h ->
         h.open(widthDp = 320)
         "8146".repeat(4).forEach { h.tapDigit(it.digitToInt()) }
-        val segment = h.state().composition.candidates.withIndex().first { it.value.text == "中国" && it.value.consumedSyllables == 2 }
         h.tap("∨")
-        h.tap(segment.value.text) { key ->
-            ReflectionHelpers.getField<KeyboardAction?>(key, "action") == KeyboardAction.Select(segment.index, segment.value, h.state().inputVersion)
+        for (remaining in 3 downTo 0) {
+            assertTrue(h.keys().any { h.label(it) == "∧" })
+            h.tap("中国") { key ->
+                val select = ReflectionHelpers.getField<KeyboardAction?>(key, "action") as? KeyboardAction.Select
+                select?.candidate?.consumedSyllables == 2 && ReflectionHelpers.getField<Any>(key, "gesture").toString() == "GridScroll"
+            }
+            assertEquals("abcde" + "中国".repeat(4 - remaining) + "f", h.edit.text.toString())
+            assertEquals("8146".repeat(remaining), h.state().composition.digits.joinToString(""))
         }
-        assertEquals("abcde中国f", h.edit.text.toString())
-        assertEquals("8146".repeat(3), h.state().composition.digits.joinToString(""))
+        assertTrue(h.keys().none { h.label(it) == "∧" })
     }
 
     @Test fun sixModeSwitchAndSpaceConfirmWorkThroughProductionKeys() = Harness().use { h ->
@@ -1110,8 +1117,10 @@ open class ProductionCommitTest {
         h.tap("𰻝")
         assertEquals("mm", h.state().composition.preedit)
         assertEquals("abcde𰻝f", h.edit.text.toString())
+        assertTrue(h.keys().any { h.label(it) == "∧" })
         h.tap("面")
         assertEquals("abcde𰻝面f", h.edit.text.toString())
+        assertTrue(h.keys().none { h.label(it) == "∧" })
         assertTrue(h.rows().contains("𰻝面\tbiang mian\t1"))
     }
 

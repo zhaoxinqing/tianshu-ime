@@ -88,10 +88,21 @@ class KeyboardViewTest {
         assertEquals(strip, view.firstVisible(Gesture.StripScroll))
         view.tap(view.keys.first { it.gesture == Gesture.GridScroll && it.bounds.top > 60 }.bounds)
         assertTrue(actions.single() is KeyboardAction.Select)
+        assertTrue(view.keys.any { it.gesture == Gesture.GridScroll })
         view.render(state.copy(composition = reranked.copy(preedit = "jie")))
-        view.tapControl("expand")
         assertEquals(grid, view.firstVisible(Gesture.GridScroll))
         assertEquals(0, view.firstVisible(Gesture.StripScroll).first)
+    }
+
+    @Test fun partialChoiceRespectsCollapseWhileWaitingForCandidates() {
+        val view = keyboard(Panels.FullPinyin)
+        val state = scrollState()
+        view.render(state)
+        view.tapControl("expand")
+        view.tap(view.keys.first { it.gesture == Gesture.GridScroll && it.bounds.top > 60 }.bounds)
+        view.tapControl("expand")
+        view.render(state.copy(composition = state.composition.copy(preedit = "jie")))
+        assertTrue(view.keys.none { it.gesture == Gesture.GridScroll })
     }
 
     @Test fun changedCodeSessionOrPanelResetsBothCandidateOffsetsEvenWithIdenticalLists() {
@@ -178,10 +189,9 @@ class KeyboardViewTest {
         view.touch(MotionEvent.ACTION_DOWN, finger)
         view.touch(MotionEvent.ACTION_UP, finger)
         assertEquals(KeyboardAction.Select(index, state.composition.candidates[index]), actions.single())
-        assertTrue(view.keys.none { it.gesture == Gesture.GridScroll })
+        assertTrue(view.keys.any { it.gesture == Gesture.GridScroll })
 
-        view.render(state.copy(composition = base.composition))
-        view.tapControl("expand")
+        view.render(state.copy(composition = base.composition.copy(preedit = "jie")))
         assertEquals(0f, view.firstVisible(Gesture.GridScroll).second.left, .01f)
         assertTrue(view.keys.none { it.gesture == Gesture.SideScroll })
         view.render(state.copy(composition = state.composition.copy(candidates = emptyList())))
