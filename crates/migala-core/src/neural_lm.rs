@@ -97,8 +97,14 @@ pub fn rank_in_context(
     }
     let mut scores = rows.iter().map(|row| row.4).collect::<Vec<_>>();
     scores.sort_by(|left, right| right.total_cmp(left));
-    let gap = scores[0] - scores[1];
-    let confidence = (gap / 2.0).clamp(0.0, 1.0) * ((scores[0] + 10.0) / 5.0).clamp(0.0, 1.0);
+    // Model scores are means per character. A decisive final syllable in a
+    // long composition is diluted by the common prefix.
+    let span = rows
+        .iter()
+        .map(|row| row.0.chars().count())
+        .min()
+        .unwrap()
+        .clamp(1, 8) as f32;
     let recent = context
         .rsplit(['。', '！', '？', '\n', '!', '?'])
         .next()
@@ -108,6 +114,18 @@ pub fn rank_in_context(
         .rev()
         .take(12)
         .any(crate::predict::is_cjk_ideograph);
+    // Short standalone inputs have no reliable context to override frequency.
+    let contextual_span = contextual && span >= 2.0 || span >= 4.0;
+    let gap = (scores[0] - scores[1]) * if contextual_span { span } else { 1.0 };
+    let scale = if contextual_span { 1.5 } else { 2.0 };
+    let confidence = (gap / scale).clamp(0.0, 1.0) * ((scores[0] + 10.0) / 5.0).clamp(0.0, 1.0);
+    let context_weight = if contextual {
+        1.0
+    } else if contextual_span {
+        (0.35 + (span - 2.0) * 0.16).min(1.0)
+    } else {
+        0.35
+    };
     // With no linguistic context an isolated-character LM only supplies a
     // second unigram prior. Preserve the decoder's common-character and reading
     // diversity slots. Explicit pairwise comparisons still use the scorer.
@@ -134,12 +152,13 @@ pub fn rank_in_context(
         .iter()
         .enumerate()
         .map(|(index, &(text, _, base, personal, neural))| {
-            let length = text.chars().count().clamp(1, 6) as f32;
-            let weight = lambda
-                * entropy
-                * length.powf(0.65)
-                * (0.1 + 0.9 * confidence)
-                * if contextual { 1.0 } else { 0.35 };
+            let length = text.chars().count().clamp(1, 8) as f32;
+            let evidence = if contextual_span {
+                length
+            } else {
+                length.powf(0.65)
+            };
+            let weight = lambda * entropy * evidence * (0.1 + 0.9 * confidence) * context_weight;
             let loyalty = if personal && text.chars().count() >= 2 && recent.contains(text) {
                 2.5
             } else if personal {

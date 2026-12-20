@@ -10,6 +10,7 @@ mod predict;
 mod qwerty;
 mod scheme;
 mod session;
+mod typing_lm;
 mod user_dict;
 
 pub use fuzzy::FuzzyConfig;

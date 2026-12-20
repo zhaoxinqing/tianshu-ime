@@ -10,6 +10,7 @@ use crate::{
     full_pinyin::SyllableEdge,
     fuzzy::FuzzyConfig,
     session::{CommittedSegment, InputMode},
+    typing_lm::{Tail, MAX_GAIN},
     user_dict::{now, pinyin_text, UserRow},
     Candidate, CandidateKind, InputSession, PinyinCandidate, Result, ShuangpinScheme, SyllableId,
     UserWord,
@@ -25,6 +26,7 @@ const MAX_SINGLE_CHAR_EDGES: usize = 256;
 // Calibrated so high-frequency 2-char sequences beat obscure 120k tail words (freq <= 10),
 // while genuine multi-char words and bigram collocations remain strongly favored.
 const WORD_PENALTY: f32 = 1.25;
+const MIN_EDITOR_GAIN: f32 = 1.25;
 const BIGRAM_WEIGHT: f32 = 0.55;
 const UNSEEN_BIGRAM: f32 = -2.6;
 const RARE_WORD_THRESHOLD: f32 = -14.6;
@@ -45,6 +47,7 @@ struct Edge<'a> {
     pinned: bool,
     corrected: bool,
     user_boosted: bool,
+    exact: bool,
     mixed_suffix: bool,
 }
 
@@ -73,11 +76,32 @@ struct Path {
     previous_node: usize,
     previous_path: usize,
     edge: usize,
-    previous: PreviousWord,
+    previous: History,
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) enum PreviousWord {
+struct History {
+    word: PreviousWord,
+    tail: Tail,
+}
+
+impl History {
+    fn apply_context(self, edges: &mut [Edge<'_>]) {
+        for edge in edges {
+            if edge.exact && edge.ids.len() >= 2 {
+                // A confirmed word keeps the same transition as an unsplit
+                // path. A raw editor fragment needs stronger evidence.
+                let gain = self.tail.gain(edge.word);
+                if matches!(self.word, PreviousWord::Word(_)) || gain >= MIN_EDITOR_GAIN {
+                    edge.score += gain;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+enum PreviousWord {
     #[default]
     Start,
     Word(Option<u32>),
@@ -108,6 +132,10 @@ pub(crate) fn decode(
         .unwrap_or_else(|| {
             last_committed_static_id.map_or(PreviousWord::Start, |id| PreviousWord::Word(Some(id)))
         });
+    let previous = History {
+        word: previous,
+        tail: Tail::from_text(context),
+    };
     let total = session.total_units();
     let mut spans = Vec::new();
     let (mut results, readings) = match session.mode {
@@ -262,7 +290,7 @@ fn decode_shuangpin(
     scheme: &ShuangpinScheme,
     dictionary: &StaticDictionary,
     user_cache: &UserCache,
-    previous: PreviousWord,
+    previous: History,
 ) -> Result<(Vec<Candidate>, Vec<PinyinCandidate>)> {
     let size = session.total_units().div_ceil(2);
     if size == 0 {
@@ -333,6 +361,9 @@ fn decode_shuangpin(
                 });
             }
         }
+        if start == 0 {
+            previous.apply_context(&mut edges);
+        }
         sort_edges(&mut edges);
         lattice.push(edges);
     }
@@ -356,7 +387,7 @@ fn decode_shuangpin(
                 .iter()
                 .map(|path| {
                     path.score - beams[slot][0].score
-                        + transition(dictionary, path.previous, edge.static_id)
+                        + transition(dictionary, path.previous.word, edge.static_id)
                 })
                 .max_by(f32::total_cmp)
                 .unwrap_or(0.0);
@@ -600,7 +631,7 @@ fn decode_dag(
     dag: &[Vec<SyllableEdge>],
     dictionary: &StaticDictionary,
     user_cache: &UserCache,
-    previous: PreviousWord,
+    previous: History,
     fuzzy: FuzzyConfig,
     filter_pos: Option<usize>,
     qwerty_mixed: Option<(&str, &[usize], &[(usize, usize, SyllableId)])>,
@@ -693,6 +724,7 @@ fn decode_dag(
                                 pinned: state.pinned,
                                 corrected: corr,
                                 user_boosted: true,
+                                exact: false,
                                 mixed_suffix: false,
                             });
                         }
@@ -739,6 +771,7 @@ fn decode_dag(
                             pinned: false,
                             corrected: false,
                             user_boosted: false,
+                            exact: false,
                             mixed_suffix: true,
                         });
                     }
@@ -758,6 +791,7 @@ fn decode_dag(
                             pinned: false,
                             corrected: false,
                             user_boosted: false,
+                            exact: false,
                             mixed_suffix: false,
                         });
                     }
@@ -765,6 +799,9 @@ fn decode_dag(
             }
         }
         if !edges.is_empty() {
+            if start == 0 {
+                previous.apply_context(&mut edges);
+            }
             dedup_and_trim_edges(&mut edges, start == 0);
         }
         lattice.push(edges);
@@ -1419,6 +1456,7 @@ fn static_dag_edges<'a>(
                     pinned: false,
                     corrected: next_corr,
                     user_boosted: false,
+                    exact: next_penalty == 0.0,
                     mixed_suffix: false,
                 });
             }
@@ -1470,6 +1508,7 @@ fn static_shuangpin_edges<'a>(
                 pinned: false,
                 corrected: false,
                 user_boosted: false,
+                exact: next_pen == 0.0,
                 mixed_suffix: false,
             });
         }
@@ -1518,6 +1557,7 @@ fn apply_user_states<'a>(
                 pinned: state.pinned,
                 corrected: false,
                 user_boosted: true,
+                exact: false,
                 mixed_suffix: false,
             });
         }
@@ -1888,6 +1928,13 @@ fn collect_candidates(
             }
         }
     }
+    // Keep alternate segmentations from the beam selectable without taking
+    // slots away from direct words, prefix choices or learned combinations.
+    for item in full_pool {
+        if item.kind == CandidateKind::WholeSentence && item.consumed_syllables >= 2 {
+            emit(item);
+        }
+    }
     results
 }
 
@@ -1943,7 +1990,7 @@ enum Search<'a> {
 fn viterbi(
     lattice: &[Vec<Edge<'_>>],
     dict: &StaticDictionary,
-    context: PreviousWord,
+    context: History,
     search: Search<'_>,
 ) -> Vec<Vec<Path>> {
     let mut beams = vec![Vec::new(); lattice.len() + 1];
@@ -1967,6 +2014,8 @@ fn viterbi(
             }
             let beam = &mut later[edge.end - node - 1];
             let edge_score = edge.path_score(node, lattice.len());
+            let use_history = node != 0 && edge.exact;
+            let upper_bound = if use_history { MAX_GAIN } else { 0.0 };
             for (path_index, path) in earlier[node].iter().enumerate() {
                 let mut unigram_score = path.score + edge_score - WORD_PENALTY;
                 if edge.mixed_suffix {
@@ -1979,10 +2028,15 @@ fn viterbi(
                     let head = &lattice[path.previous_node][path.edge];
                     unigram_score +=
                         english::suffix_context_bonus(head.word, head.score, edge.word);
-                } else if beam.len() == BEAM && unigram_score <= beam[BEAM - 1].score {
+                } else if beam.len() == BEAM && unigram_score + upper_bound <= beam[BEAM - 1].score
+                {
                     break;
                 }
-                let score = unigram_score + transition(dict, path.previous, edge.static_id);
+                let mut score =
+                    unigram_score + transition(dict, path.previous.word, edge.static_id);
+                if use_history {
+                    score += path.previous.tail.gain(edge.word);
+                }
                 if beam.len() == BEAM && score <= beam[BEAM - 1].score {
                     continue;
                 }
@@ -1997,7 +2051,10 @@ fn viterbi(
                         previous_node: node,
                         previous_path: path_index,
                         edge: index,
-                        previous: PreviousWord::Word(edge.static_id),
+                        previous: History {
+                            word: PreviousWord::Word(edge.static_id),
+                            tail: path.previous.tail.append(edge.word),
+                        },
                     },
                 );
             }
@@ -2119,7 +2176,7 @@ fn unrelated_rows_do_not_reach_dag_matcher() {
         &dag,
         &dictionary,
         &cache,
-        PreviousWord::Start,
+        History::default(),
         FuzzyConfig::default(),
         None,
         None,

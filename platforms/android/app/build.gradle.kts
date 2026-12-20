@@ -40,8 +40,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.2.14"
+        versionCode = 26
+        versionName = "1.2.15"
     }
     buildFeatures { buildConfig = true }
     if (releaseSigningFile.isPresent) {
@@ -205,6 +205,7 @@ val bundleImeAssets by tasks.registering(BundleImeAssets::class) {
     assets.from(workspace.file("shared-assets/dict_src/LICENSE-rime-stroke"),
         workspace.file("shared-assets/dict_src/LICENSE-unicode"),
         workspace.file("shared-assets/dict_src/LICENSE-pinyin-data"),
+        workspace.file("shared-assets/dict_src/LICENSE-lccc"),
         workspace.file("shared-assets/dict_src/AUTHORS-rime-stroke"), workspace.file("LICENSE"))
     destination.set(layout.buildDirectory.dir("generated/imeAssets"))
 }
@@ -213,6 +214,7 @@ val buildRustJni by tasks.registering(BuildRustJni::class) {
     sources.from(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/dict_src/modern_daily.tsv"),
         workspace.file("shared-assets/dict_src/standard_readings.tsv"),
+        workspace.file("shared-assets/dict_src/typing.bin"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"))
@@ -242,6 +244,7 @@ val buildHostJni by tasks.registering(Exec::class) {
     inputs.files(workspace.file("Cargo.lock"), workspace.file("Cargo.toml"), workspace.dir("crates"),
         workspace.file("shared-assets/dict_src/modern_daily.tsv"),
         workspace.file("shared-assets/dict_src/standard_readings.tsv"),
+        workspace.file("shared-assets/dict_src/typing.bin"),
         workspace.file("shared-assets/schemes/qwerty-shuangpin.json"),
         workspace.file("shared-assets/schemes/migala3.json"), workspace.file("shared-assets/schemes/mandarin-syllables.txt"),
         workspace.file("shared-assets/dicts/en_dict.bin"))
