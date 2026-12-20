@@ -1,8 +1,8 @@
-# 天枢输入法 · v1.2.13
+# 天枢输入法 · v1.2.14
 
 天枢是一款离线中文输入法，内置词库，支持全拼和双拼。
 
-**[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.13/tianshu-ime-v1.2.13-release.apk)** · **[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.13/TianshuIME-iOS-v1.2.13-build147.ipa)**
+**[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.14/tianshu-ime-v1.2.14-release.apk)** · **[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.14/TianshuIME-iOS-v1.2.14-build148.ipa)**
 
 **14 键 · 小鹤双拼**　「天气」排在候选栏首位，字母下方的可用韵母以蓝色原位高亮。点候选栏右侧的下箭头，在左栏选音，再点候选上屏。
 
@@ -28,7 +28,7 @@
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-voice-preview.png"><img src="docs/images/tianshu-voice-preview.png" width="560" alt="语音面板显示正在录音、松开上屏，转写示例为「今天天气真好，我们去公园散步吧。」"></a>
 
-[正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.13) · [可选文字重排模型](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.13/tianshu-qwen3-distil-q4.zip) · [SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.13/SHA256SUMS.txt)
+[正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.14) · [可选文字重排模型](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.14/tianshu-qwen3-distil-q4.zip) · [SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.14/SHA256SUMS.txt)
 
 ## 快速开始
 
