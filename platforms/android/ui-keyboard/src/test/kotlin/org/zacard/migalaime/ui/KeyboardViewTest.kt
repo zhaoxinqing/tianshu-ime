@@ -194,9 +194,34 @@ class KeyboardViewTest {
         view.render(state.copy(composition = base.composition.copy(preedit = "jie")))
         assertEquals(0f, view.firstVisible(Gesture.GridScroll).second.left, .01f)
         assertTrue(view.keys.none { it.gesture == Gesture.SideScroll })
-        view.render(state.copy(composition = state.composition.copy(candidates = emptyList())))
+        view.render(state.copy(composition = state.composition.copy(preedit = "jie", candidates = emptyList())))
+        assertTrue(view.keys.any { it.label == "∧" })
+        assertTrue(view.keys.any { it.gesture == Gesture.SideScroll })
+        view.tapControl("expand")
         assertTrue(view.keys.none { it.control == "expand" || it.gesture == Gesture.SideScroll })
         assertTrue(view.keys.any { it.action == KeyboardAction.Clear })
+    }
+
+    @Test fun fourteenKeepsScrolledPageOnReadingChangeAndExposesClearAction() {
+        val view = keyboard(Panels.FullPinyin)
+        val base = scrollState()
+        val state = base.copy(settings = KeyboardSettings(chineseMode = ChineseInputMode.FourteenQuanpin),
+            composition = base.composition.copy(pinyinChoices = listOf(PinyinChoice(0, "shi"))))
+        view.render(state)
+        view.scrollCandidates()
+        val page = view.firstVisible(Gesture.GridScroll)
+        assertTrue(page.first > 0)
+        view.tap("shi")
+        assertEquals(KeyboardAction.Lock(state.composition.pinyinChoices.first()), actions.single())
+        assertTrue(view.keys.any { it.label == "∧" })
+        view.render(state.copy(composition = state.composition.copy(locks = mapOf(0 to "shi"))))
+        assertEquals(page, view.firstVisible(Gesture.GridScroll))
+        val clear = view.createAccessibilityNodeInfo().actionList.single { it.label == "清空" }
+        assertTrue(view.performAccessibilityAction(clear.id, null))
+        assertEquals(KeyboardAction.Clear, actions.last())
+        view.render(state.copy(composition = Composition()))
+        assertTrue(view.keys.none { it.label == "∧" || it.label == "清空" })
+        assertFalse(view.performAccessibilityAction(clear.id, null))
     }
 
     @Test fun middleRowEdgeTapsReachNearestLetterWithoutMovingKeycaps() {

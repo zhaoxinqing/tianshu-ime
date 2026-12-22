@@ -148,6 +148,7 @@ data class Composition(
 
     fun utility(mode: ChineseInputMode): UtilityKind = when {
         !active -> UtilityKind.Comma
+        mode.isFourteen -> UtilityKind.Clear
         mode.isLetterShuangpin && preedit.count { it != '\'' } % 2 == 1 -> UtilityKind.Clear
         else -> UtilityKind.Split
     }

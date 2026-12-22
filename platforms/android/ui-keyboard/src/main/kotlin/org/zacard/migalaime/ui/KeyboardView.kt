@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -26,6 +27,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
 import android.widget.PopupMenu
 import org.zacard.migalaime.spi.MixedPosition
@@ -345,8 +347,9 @@ internal class KeyboardView(
         val old = previous.composition
         val composition = state.composition
         val modeChanged = previous.settings.chineseMode != state.settings.chineseMode || previous.voiceStatus != state.voiceStatus
-        val contextChanged = modeChanged || old.locks != composition.locks ||
-            (old.candidates.isNotEmpty() && composition.candidates.isEmpty())
+        val readingPanel = state.settings.chineseMode.isFourteen && composition.active
+        val contextChanged = modeChanged || (!readingPanel && old.locks != composition.locks) ||
+            (!readingPanel && old.candidates.isNotEmpty() && composition.candidates.isEmpty())
         // A digit queued before expanding may finish decoding after the grid opens. Existing slots stay valid.
         val appendedDigits = composition.digits.size > old.digits.size &&
             composition.digits.subList(0, old.digits.size) == old.digits
@@ -370,7 +373,7 @@ internal class KeyboardView(
         if (old.pinyinChoices != state.composition.pinyinChoices || old.active != state.composition.active || parityChanged) {
             sideOffset = 0f
         }
-        if (state.composition.candidates.isEmpty()) expanded = false
+        if (composition.candidates.isEmpty() && !readingPanel) expanded = false
         rebuild()
     }
 
@@ -469,6 +472,24 @@ internal class KeyboardView(
         stripOffset = stripOffset.coerceAtMost(layout.stripLimit)
         if (expanded) gridOffset = gridOffset.coerceAtMost(layout.gridLimit)
         invalidate()
+    }
+
+    private fun clearKey(): Key? {
+        if (!state.settings.chineseMode.isFourteen || !state.composition.active) return null
+        return keys.firstOrNull {
+            it.action == KeyboardAction.Clear || (it.action as? KeyboardAction.Utility)?.kind == UtilityKind.Clear
+        }
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        clearKey()?.let { info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.clear_composition, it.label)) }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (action != R.id.clear_composition) return super.performAccessibilityAction(action, arguments)
+        onAction(clearKey()?.action ?: return false)
+        return true
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -766,7 +787,7 @@ internal class KeyboardView(
                 val cy = bounds.centerY()
                 canvas.drawRect(bounds.right - 0.7f * dp, cy - 6.5f * dp, bounds.right, cy + 6.5f * dp, paint)
             }
-            if (key.control == "expand" || key.control == "clear_predictions") {
+            if (key.control == "expand" || key.control == "clear_predictions" || key.action == KeyboardAction.Clear) {
                 paint.color = candidateDivider
                 val cy = bounds.centerY()
                 canvas.drawRect(bounds.left, cy - 8 * dp, bounds.left + 0.7f * dp, cy + 8 * dp, paint)
@@ -1647,7 +1668,7 @@ internal class KeyboardView(
                     selectedSuffix = if (consumed != null && consumed in 1 until code.length) code.drop(consumed) else null
                 }
                 val finishSelection = key.action is KeyboardAction.Select && selectedSuffix == null
-                if (expanded && (finishSelection || (key.action is KeyboardAction.Lock && state.settings.chineseMode.isFourteen))) {
+                if (expanded && finishSelection && !state.settings.chineseMode.isFourteen) {
                     expanded = false
                     rebuild()
                 }

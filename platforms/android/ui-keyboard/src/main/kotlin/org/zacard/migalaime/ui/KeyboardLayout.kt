@@ -407,15 +407,22 @@ internal class KeyboardLayout(
         }
         val menuWidth = if (state.allowChinese && !state.privateInput) 44 * dp else 0f
         val expandWidth = 44 * dp
+        val candidates = state.composition.candidates
+        val readingPanel = expanded && state.settings.chineseMode.isFourteen && state.composition.active
+        val hasArrow = candidates.isNotEmpty() || readingPanel
         if (menuWidth > 0f) {
-            val right = width - if (state.composition.candidates.isEmpty()) 56 * dp else expandWidth
+            val right = width - if (hasArrow) expandWidth else 56 * dp
             keys += Key("${state.settings.chineseMode.shortLabel} ▾", RectF(right - menuWidth, 0f, right, headerHeight),
                 control = "mode_icon", plain = true)
         }
-        val candidates = state.composition.candidates
         val indices = candidates.indices
-        if (candidates.isNotEmpty()) {
-            val edge = (width - expandWidth - menuWidth).coerceAtLeast(0f)
+        if (hasArrow) {
+            val menuLeft = width - expandWidth - menuWidth
+            val edge = (menuLeft - if (readingPanel) 48 * dp else 0f).coerceAtLeast(0f)
+            if (readingPanel) {
+                keys += Key("清空", RectF(edge, 0f, menuLeft, headerHeight), KeyboardAction.Clear,
+                    plain = true, mutedText = true)
+            }
             val strip = RectF(0f, 0f, edge, headerHeight)
             val widths = FloatArray(candidates.size) { index ->
                 val cand = candidates[index]
@@ -442,7 +449,7 @@ internal class KeyboardLayout(
             }
             keys += Key(
                 if (expanded) "∧" else "∨",
-                RectF(edge + menuWidth, 0f, width, headerHeight),
+                RectF(width - expandWidth, 0f, width, headerHeight),
                 control = "expand",
                 plain = true,
             )
@@ -456,7 +463,7 @@ internal class KeyboardLayout(
                 mutedText = true,
             )
         }
-        if (expanded && candidates.isNotEmpty()) {
+        if (expanded && hasArrow) {
             val gridTop = headerHeight
             val viewport = RectF(gridLeft, gridTop, width, height)
             val availableWidth = viewport.width().coerceAtLeast(1f)
@@ -663,7 +670,7 @@ internal class KeyboardLayout(
         val mode = state.settings.chineseMode
         val composition = state.composition
         // Only the expanded candidate grid shares space with the reading list.
-        val showReadings = expanded && mode.isFourteen && composition.pinyinChoices.isNotEmpty() && composition.candidates.isNotEmpty()
+        val showReadings = expanded && mode.isFourteen && composition.pinyinChoices.isNotEmpty()
         val side = if (showReadings) maxOf(56 * dp, width * .15f) else 0f
         if (side > 0f) {
             val items = composition.pinyinChoices.map { choice ->
