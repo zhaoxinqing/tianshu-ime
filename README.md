@@ -1,10 +1,10 @@
-# 天枢输入法 · v1.2.15
+# 天枢输入法 · v1.2.16
 
 天枢是一款离线中文输入法，内置词库，支持全拼和双拼。
 
-**[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/tianshu-ime-v1.2.15-release.apk)** · **[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/TianshuIME-iOS-v1.2.15-build149.ipa)**
+**[下载 Android APK](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/tianshu-ime-v1.2.16-release.apk)** · **[下载 iOS IPA](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/TianshuIME-iOS-v1.2.16-build150.ipa)**
 
-**14 键 · 小鹤双拼**　「天气」排在候选栏首位，字母下方的可用韵母以蓝色原位高亮。点候选栏右侧的下箭头，在左栏选音，再点候选上屏。
+**14 键 · 小鹤双拼**　「天气」排在候选栏首位，字母下方的可用韵母以蓝色原位高亮。点候选栏右侧的下箭头，可在左栏连续选音、滑动浏览或分段选词。点上箭头收起并保留输入，点「清空」取消本次输入。
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-14-xiaohe.png"><img src="docs/images/tianshu-14-xiaohe.png" width="560" alt="14 键输入 tian 和 QW，候选有天气、天文、甜味，字母下方的可用韵母以蓝色高亮"></a>
 
@@ -28,7 +28,7 @@
 
 <a href="https://raw.githubusercontent.com/zhaoxinqing/tianshu-ime/main/docs/images/tianshu-voice-preview.png"><img src="docs/images/tianshu-voice-preview.png" width="560" alt="语音面板显示正在录音、松开上屏，转写示例为「今天天气真好，我们去公园散步吧。」"></a>
 
-[正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.15) · [选择离线打字模型](#导入文字重排模型) · [SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/SHA256SUMS.txt)
+[正式版说明](https://github.com/zhaoxinqing/tianshu-ime/releases/tag/v1.2.16) · [选择离线打字模型](#导入文字重排模型) · [SHA-256 校验值](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/SHA256SUMS.txt)
 
 ## 快速开始
 
@@ -50,11 +50,11 @@ Android 8.0 及以上可直接安装签名 APK。
 
 ### 导入文字重排模型
 
-升级后，内置离线引擎会参考前文和常用搭配，改善整句连打。想进一步调整候选排序，可以从下列三款模型中选一款。Android 与 iOS 共用同一份 ZIP。
+内置离线引擎会参考前文和常用搭配，改善整句连打。想进一步调整候选排序，可以从下列三款模型中选一款。Android 与 iOS 共用同一份 ZIP。
 
-- **[25M 精度优先](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/tianshu-msime-25m-int8-v1.zip)**（19.8 MiB）　适合经常连打整句或用前文选词，在本次口语测试中首选命中率最高。
-- **[8M 轻量版](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/tianshu-msime-8m-int8-v1.zip)**（6.5 MiB）　下载体积最小，在本次测试中响应最快。
-- **[Q4 原版](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.15/tianshu-qwen3-distil-q4.zip)**（19.1 MiB）　已导入的原模型可继续使用，也可用此包切回。
+- **[25M 精度优先](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/tianshu-msime-25m-int8-v1.zip)**（19.8 MiB）　适合经常连打整句或用前文选词，侧重上下文选词。
+- **[8M 轻量版](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/tianshu-msime-8m-int8-v1.zip)**（6.5 MiB）　下载体积最小，适合看重响应速度的用户。
+- **[Q4 原版](https://github.com/zhaoxinqing/tianshu-ime/releases/download/v1.2.16/tianshu-qwen3-distil-q4.zip)**（19.1 MiB）　已导入的原模型可继续使用，也可用此包切回。
 
 导入新模型会替换当前模型。将下载的 ZIP 原样保存在设备上。Android 在 App 的「文字重排模型」中导入，iOS 在 App 的「文字智能」中导入。导入成功后，打开相应的重排开关。
 
