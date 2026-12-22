@@ -75,7 +75,8 @@ func verifyNarrowKeys() {
                     for expanded in [true, false] {
                         let visible = layout.build(panel: mode.panelId, width: width, height: 266, state: state,
                                                    expanded: expanded, stripOffset: 138, candidateWidth: { _ in 60 })
-                        verify(abs(layout.stripLimit - (80 * 60 - first.clip!.width)) < 0.01, "full strip scroll range")
+                        let stripWidth = first.clip!.width - (expanded ? 48 : 0)
+                        verify(abs(layout.stripLimit - (80 * 60 - stripWidth)) < 0.01, "full strip scroll range")
                         verify(visible.contains { $0.gesture == .sideScroll } == expanded, "reading rail only in grid")
                         for y in [CGFloat(0.5), 13.5, 32, 49.5] {
                             for dx in [CGFloat(0.5), 41, 43, 53.5] {
@@ -214,7 +215,11 @@ func verifyViewport() {
         viewport = initial
         if mode.isFourteen {
             viewport.willSend(.lock(base.composition.pinyinChoices[0]), mode: mode)
-            if viewport.expanded || viewport.gridOffset != 129 { failures.append("reading lock") }
+            var locked = base
+            locked.composition = Composition(preedit: base.composition.preedit, locks: [0: "ni"],
+                                             candidates: base.composition.candidates, pinyinChoices: base.composition.pinyinChoices)
+            viewport.update(from: base, panel: panel, to: locked, panel: panel)
+            if !viewport.expanded || viewport.gridOffset != 129 { failures.append("reading lock") }
         }
         for event in ["append", "delete", "finish", "session", "panel", "voice", "mode"] {
             viewport = initial

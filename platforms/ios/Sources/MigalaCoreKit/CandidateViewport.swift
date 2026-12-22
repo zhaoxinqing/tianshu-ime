@@ -33,7 +33,9 @@ public struct CandidateViewport: Equatable {
             gridOffset = 0
         }
         if previous.pinyinChoices != next.pinyinChoices { sideOffset = 0 }
-        if next.candidates.isEmpty { expanded = false }
+        if next.candidates.isEmpty && !(state.settings.chineseMode.isFourteen && next.active) {
+            expanded = false
+        }
     }
 
     public mutating func toggle() {
@@ -41,7 +43,7 @@ public struct CandidateViewport: Equatable {
     }
 
     public mutating func willSend(_ action: KeyboardAction, mode: MigalaInputMode) {
-        if case .lock = action, mode.isFourteen { expanded = false }
+        if action == .clear && mode.isFourteen { self = CandidateViewport() }
     }
 
     // A partial selection can shrink the result set. Start the next drag at the

@@ -71,6 +71,31 @@ final class MigalaCoreKitTests: XCTestCase {
         repoRoot.appendingPathComponent("shared-assets/schemes/migala3.json")
     }
 
+    func testFourteenReadingPanelKeepsExitControlsWhenFilteringEmptiesGrid() throws {
+        let layout = KeyboardLayoutEngine()
+        for mode in MigalaInputMode.allCases where mode.isFourteen {
+            var state = KeyboardUiState(settings: KeyboardSettings(chineseMode: mode))
+            let choice = PinyinChoice(slot: 0, spelling: "ni")
+            state.composition = Composition(preedit: "BU", pinyinChoices: [choice])
+            let keys = layout.build(panel: mode.panelId, width: 320, height: 266, state: state, candidateWidth: { _ in 56 })
+            XCTAssertFalse(keys.contains { $0.label == "分词" })
+            XCTAssertTrue(keys.contains { $0.label == "清空" && $0.action == .utility(.clear, 0, mode) })
+            var viewport = CandidateViewport()
+            viewport.toggle()
+            viewport.willSend(.lock(choice), mode: mode)
+            viewport.update(from: state, panel: mode.panelId, to: state, panel: mode.panelId)
+            XCTAssertTrue(viewport.expanded)
+            let grid = layout.build(panel: mode.panelId, width: 320, height: 266, state: state,
+                                    expanded: viewport.expanded, candidateWidth: { _ in 56 })
+            XCTAssertTrue(grid.contains { $0.action == .lock(choice) })
+            XCTAssertTrue(grid.contains { $0.label == "∧" })
+            XCTAssertTrue(grid.contains { $0.label == "清空" && $0.action == .clear })
+            viewport.willSend(.clear, mode: mode)
+            XCTAssertEqual(viewport, CandidateViewport())
+        }
+        XCTAssertEqual(Composition(preedit: "ni").utility(in: .xiaohe), .split)
+    }
+
     func testToolbarKeepsWorkingControlsWithoutSettingsButton() throws {
         let layout = KeyboardLayoutEngine()
         var state = KeyboardUiState()

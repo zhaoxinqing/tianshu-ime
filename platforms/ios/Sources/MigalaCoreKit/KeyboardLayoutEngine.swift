@@ -617,16 +617,24 @@ public final class KeyboardLayoutEngine {
         // thumb taps NEVER misfire `focusSlot` or hit a dead zone; every candidate & `[∨]` gets the
         // full `0..headerHeight` (`50pt`) vertical touch hit-box!
         let menuWidth: CGFloat = state.allowChinese && !state.privateInput ? 44 * pt : 0
+        let candidates = state.composition.candidates
+        let readingPanel = expanded && state.settings.chineseMode.isFourteen && state.composition.active
+        let hasArrow = !candidates.isEmpty || readingPanel
         if menuWidth > 0 {
-            let right = width - (state.composition.candidates.isEmpty ? 56 : 44) * pt
+            let right = width - (hasArrow ? 44 : 56) * pt
             keys.append(LayoutKey(label: "\(state.settings.chineseMode.shortLabel) ▾",
                 bounds: CGRect(x: right - menuWidth, y: 0, width: menuWidth, height: headerHeight),
                 control: "mode_icon", plain: true))
         }
-        let candidates = state.composition.candidates
         let indices = candidates.indices
-        if !candidates.isEmpty {
-            let edge = max(0, width - 44 * pt - menuWidth)
+        if hasArrow {
+            let menuLeft = width - 44 * pt - menuWidth
+            let edge = max(0, menuLeft - (readingPanel ? 48 * pt : 0))
+            if readingPanel {
+                keys.append(LayoutKey(label: "清空",
+                    bounds: CGRect(x: edge, y: 0, width: menuLeft - edge, height: headerHeight),
+                    action: .clear, plain: true, mutedText: true))
+            }
             let stripRect = CGRect(x: 0, y: 0, width: edge, height: headerHeight)
             let widths = indices.map { index -> CGFloat in
                 let cand = candidates[index]
@@ -656,7 +664,7 @@ public final class KeyboardLayoutEngine {
             }
             keys.append(LayoutKey(
                 label: expanded ? "∧" : "∨",
-                bounds: CGRect(x: edge + menuWidth, y: 0, width: width - edge - menuWidth, height: headerHeight),
+                bounds: CGRect(x: width - 44 * pt, y: 0, width: 44 * pt, height: headerHeight),
                 control: "expand",
                 plain: true
             ))
@@ -670,7 +678,7 @@ public final class KeyboardLayoutEngine {
             ))
         }
 
-        if expanded && !candidates.isEmpty {
+        if expanded && hasArrow {
             let gridTop = headerHeight
             let viewport = CGRect(x: gridLeft, y: gridTop, width: width - gridLeft, height: height - gridTop)
             let availableWidth = max(1, viewport.width)
@@ -950,7 +958,7 @@ public final class KeyboardLayoutEngine {
         let top = headerHeight
         let row = max(0, height - top) / 4.0
         let composition = state.composition
-        let showReadings = expanded && mode.isFourteen && !composition.pinyinChoices.isEmpty && !composition.candidates.isEmpty
+        let showReadings = expanded && mode.isFourteen && !composition.pinyinChoices.isEmpty
         let side = showReadings ? max(54 * pt, width * 0.15) : 0
         if side > 0 {
             let items = composition.pinyinChoices.map { choice in

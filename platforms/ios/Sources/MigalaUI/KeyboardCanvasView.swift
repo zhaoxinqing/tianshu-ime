@@ -327,6 +327,34 @@ public final class KeyboardCanvasView: UIView {
         }
     }
 
+    private final class ClearButton: UIAccessibilityElement {
+        var activate: (() -> Bool)?
+        override func accessibilityActivate() -> Bool { activate?() ?? false }
+    }
+
+    private lazy var clearButton = ClearButton(accessibilityContainer: self)
+
+    private func updateClearButton() {
+        guard uiState.settings.chineseMode.isFourteen, uiState.composition.active,
+              let key = keys.first(where: {
+                  if case .utility(.clear, _, _) = $0.action { return true }
+                  return $0.action == .clear
+              }), let action = key.action else {
+            clearButton.activate = nil
+            accessibilityElements = nil
+            return
+        }
+        clearButton.accessibilityLabel = key.label
+        clearButton.accessibilityTraits = .button
+        clearButton.accessibilityFrameInContainerSpace = key.bounds
+        clearButton.activate = { [weak self] in
+            guard let send = self?.onAction else { return false }
+            send(action)
+            return true
+        }
+        accessibilityElements = [clearButton]
+    }
+
     private func rebuildKeys() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         lazy var candFont = UIFont.systemFont(ofSize: 17.5 * theme.fontScale, weight: .regular)
@@ -347,6 +375,7 @@ public final class KeyboardCanvasView: UIView {
             }
         )
         viewport.constrain(to: layoutEngine)
+        updateClearButton()
     }
 
     // MARK: - Palette (`KeyboardView.kt` 1:1 Surface Tokens)
@@ -837,7 +866,7 @@ public final class KeyboardCanvasView: UIView {
                 ctx.setFillColor(p.candidateDivider.cgColor)
                 ctx.fill(CGRect(x: visualBounds.maxX - 0.7, y: visualBounds.midY - 6.5, width: 0.7, height: 13))
             }
-            if key.control == "expand" || key.control == "clear_predictions" {
+            if key.control == "expand" || key.control == "clear_predictions" || key.action == .clear {
                 ctx.setFillColor(p.candidateDivider.cgColor)
                 ctx.fill(CGRect(x: visualBounds.minX, y: visualBounds.midY - 8, width: 0.7, height: 16))
             }

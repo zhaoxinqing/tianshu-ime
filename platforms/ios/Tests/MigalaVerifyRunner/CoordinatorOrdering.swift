@@ -1449,15 +1449,48 @@ private func verifyReadingTouches() {
         viewport.update(from: before, panel: panel, to: h.coordinator.state, panel: h.coordinator.panel)
     }
     for label in ["BN", "UI", "GH", "CV", "∨", "∧", "∨", "ni"] { tap(label) }
-    verify(!viewport.expanded && h.coordinator.state.composition.locks[0] == "ni" && h.editor.inserted.isEmpty,
-           "reading touch locks without committing")
+    verify(viewport.expanded && h.coordinator.state.composition.locks[0] == "ni" && h.editor.inserted.isEmpty,
+           "reading touch locks without committing or closing the grid")
+    tap("hao")
+    verify(viewport.expanded && h.coordinator.state.composition.locks[1] == "hao", "lock the second reading")
     tap("你好")
     verify(h.editor.inserted == ["你好"] && viewport == CandidateViewport(), "14-key target commits once")
     for label in ["BN", "UI", "∨", "ni"] { tap(label) }
+    tap("∧")
+    verify(!viewport.expanded && h.coordinator.state.composition.locks[0] == "ni", "manual collapse preserves reading")
     let first = h.coordinator.state.composition.candidates[0].text
     tap(first, at: CGPoint(x: 2, y: 5))
     verify(h.editor.inserted == ["你好", first] && viewport == CandidateViewport(), "leading header commits first candidate")
-    print("  PASS 320 pt 14-key hits, reading lock and candidate commit")
+    for expanded in [false, true] {
+        for label in ["BN", "UI", "GH", "CV", "∨"] { tap(label) }
+        for slot in 0...1 {
+            guard let choice = h.coordinator.state.composition.pinyinChoices.first else {
+                verify(false, "Missing reading")
+                return
+            }
+            tap(choice.spelling)
+            verify(choice.slot == slot && h.coordinator.state.composition.locks[slot] == choice.spelling && viewport.expanded,
+                   "first visible reading advances within the grid")
+        }
+        if !expanded { tap("∧") }
+        verify(!render().contains { $0.label == "分词" }, "no split key while composing")
+        tap("清空")
+        let cleared = h.coordinator.state.composition
+        verify(!cleared.active && cleared.locks.isEmpty && cleared.candidates.isEmpty && cleared.pinyinChoices.isEmpty,
+               "clear resets composition and reading filters")
+        verify(viewport == CandidateViewport() && h.editor.inserted == ["你好", first], "clear exits without writing")
+    }
+    h.input("nihc")
+    h.pump()
+    tap("∨")
+    let before = h.coordinator.state
+    _ = h.choose("你")
+    h.pump()
+    viewport.update(from: before, panel: panel, to: h.coordinator.state, panel: panel)
+    verify(viewport.expanded && h.coordinator.state.composition.preedit == "hc", "partial 14-key commit keeps grid")
+    tap("好")
+    verify(!viewport.expanded && h.editor.inserted.suffix(2) == ["你", "好"], "last segment closes grid")
+    print("  PASS 320 pt 14-key hits, consecutive readings, clear and candidate commit")
 }
 
 private func verifyPartialSelectionViewport() {

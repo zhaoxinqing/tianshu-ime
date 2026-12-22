@@ -357,6 +357,7 @@ public struct Composition: Equatable, Sendable {
 
     public func utility(in mode: MigalaInputMode) -> UtilityKind {
         guard active else { return .comma }
+        if mode.isFourteen { return .clear }
         if mode.isLetterShuangpin && preedit.filter({ $0 != "'" }).count % 2 == 1 { return .clear }
         return .split
     }
